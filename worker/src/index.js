@@ -4,7 +4,7 @@
 
 import { parseFeed } from "./rss.js";
 
-const VERSION = "0.11";
+const VERSION = "0.12";
 const CATEGORIES = ["Brasil", "Economia", "Mercados", "Futebol", "F1", "Esportes", "Mundo", "Tecnologia", "Geral"];
 const SPORT_CATEGORIES = ["Futebol", "F1", "Esportes"];
 const FINANCE_CATEGORIES = ["Economia", "Mercados"];
@@ -901,19 +901,145 @@ async function getLeagueStandings(env, slug) {
   }
 }
 
-async function getSportsMatches(env) {
-  const cached = await kvGet(env, "sports:matches:v5");
-  if (cached && now() - cached.updated_at < 3 * 60e3) return cached.value;
+// ---------------------------------------------------------------- Placar ao vivo turbo (v0.12)
+// Cada campeonato tem o próprio cache do scoreboard do ESPN. Quando há jogo rolando
+// (ou prestes a começar) o cache dura só LIVE_TTL_MS; sem jogo, IDLE_TTL_MS.
+const LIVE_TTL_MS = 15e3;
+const IDLE_TTL_MS = 3 * 60e3;
+// Se o ESPN deixar um jogo "travado" como ao vivo, depois desse tempo do início tratamos como encerrado.
+const STALE_LIVE_MS = 4 * 3600e3;
 
+function brtDayLabel(iso) {
+  const dt = new Date(iso);
+  const brt = new Date(dt.getTime() - 3 * 3600e3);
+  const nowBrt = new Date(Date.now() - 3 * 3600e3);
+  const dm = (d) => `${String(d.getUTCDate()).padStart(2, "0")}/${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
+  const hh = String(brt.getUTCHours()).padStart(2, "0");
+  const mm = String(brt.getUTCMinutes()).padStart(2, "0");
+  const dStr = dm(brt);
+  const dayLabel = dStr === dm(nowBrt) ? "Hoje" : dStr === dm(new Date(nowBrt.getTime() + 86400e3)) ? "Amanhã" : dStr;
+  return `${dayLabel} · ${hh}:${mm}`;
+}
+
+// Converte o status do ESPN em { state, status_text, clock }.
+function matchStatus(statusObj, dateIso) {
+  const st = statusObj?.type || {};
+  const name = String(st.name || "").toUpperCase();
+  let state = st.state || "pre";
+  const clock = String(statusObj?.displayClock || "");
+  const kickoff = Date.parse(dateIso || "");
+
+  if (state === "in" && !Number.isNaN(kickoff) && Date.now() - kickoff > STALE_LIVE_MS) state = "post";
+  if (st.completed === true && state !== "post") state = "post";
+
+  let text = st.shortDetail || st.detail || "";
+  if (state === "pre") {
+    if (name.includes("POSTPONED")) text = "Adiado";
+    else if (name.includes("CANCEL")) text = "Cancelado";
+    else if (dateIso) { try { text = brtDayLabel(dateIso); } catch (_) {} }
+  } else if (state === "post") {
+    if (name.includes("POSTPONED")) text = "Adiado";
+    else if (name.includes("CANCEL")) text = "Cancelado";
+    else if (name.includes("ABANDON")) text = "Interrompido";
+    else if (name.includes("PEN") || name.includes("SHOOTOUT")) text = "Encerrado (pênaltis)";
+    else if (name.includes("AET") || name.includes("EXTRA")) text = "Encerrado (prorrogação)";
+    else text = "Encerrado";
+  } else {
+    if (name.includes("HALFTIME")) text = "Intervalo";
+    else if (name.includes("END_OF_REGULATION") || name.includes("END_REGULATION")) text = "Fim do tempo normal";
+    else if (name.includes("SHOOTOUT")) text = "Pênaltis";
+    else if (clock) text = clock;
+  }
+  return { state, status_text: text, clock: state === "in" ? clock : "" };
+}
+
+// Lances (gols e cartões) a partir de competitions[0].details — é o que o ESPN atualiza primeiro.
+function parseScoreboardDetails(comp, homeId) {
+  const out = [];
+  for (const d of comp?.details || []) {
+    const t = String(d?.type?.text || "").toLowerCase();
+    const isGoal = d?.scoringPlay === true || t.includes("goal") || t.includes("gol");
+    const isRed = d?.redCard === true || t.includes("red") || t.includes("vermelho");
+    const isYellow = !isRed && (d?.yellowCard === true || t.includes("yellow") || t.includes("amarelo"));
+    if (!isGoal && !isYellow && !isRed) continue;
+    const teamId = String(d?.team?.id || "");
+    let player = d?.athletesInvolved?.[0]?.displayName || d?.athletesInvolved?.[0]?.shortName || "";
+    if (isGoal && d?.ownGoal) player = player ? `${player} (contra)` : "Gol contra";
+    else if (isGoal && d?.penaltyKick) player = player ? `${player} (pên.)` : "Pênalti";
+    out.push({
+      clock: String(d?.clock?.displayValue || ""),
+      kind: isGoal ? "goal" : isRed ? "red" : "yellow",
+      side: teamId && teamId === homeId ? "home" : "away",
+      player: String(player).slice(0, 60),
+    });
+  }
+  return out;
+}
+
+async function getLeagueScoreboard(env, lg, opts = {}) {
+  const key = `sports:sb:${lg.slug}:v1`;
+  const cached = await kvGet(env, key);
+  if (cached) {
+    const age = now() - cached.updated_at;
+    const hot = !!cached.value?.hot;
+    // "force" (puxar para atualizar no app) ainda respeita 5 s para não martelar o ESPN
+    const maxAge = opts.force ? 5e3 : hot ? LIVE_TTL_MS : IDLE_TTL_MS;
+    if (age < maxAge) return cached.value;
+  }
+  try {
+    const data = await getJson(`https://site.api.espn.com/apis/site/v2/sports/soccer/${lg.slug}/scoreboard?lang=pt`, 8000);
+    const events = [];
+    let hot = false;
+    for (const ev of data?.events || []) {
+      const comp = ev.competitions?.[0];
+      const comps = comp?.competitors || [];
+      const home = comps.find((c) => c.homeAway === "home") || comps[0];
+      const away = comps.find((c) => c.homeAway === "away") || comps[1];
+      if (!home || !away) continue;
+      const date = ev.date || comp?.date || "";
+      const stInfo = matchStatus(comp?.status || ev.status, date);
+      const kickoff = Date.parse(date);
+      // "Quente": jogo rolando ou começando nos próximos 15 min / começou há menos de 3h e ainda não fechou
+      if (stInfo.state === "in") hot = true;
+      else if (stInfo.state === "pre" && !Number.isNaN(kickoff) && kickoff - now() < 15 * 60e3 && now() - kickoff < 3 * 3600e3) hot = true;
+      const bNames = [];
+      for (const b of comp?.broadcasts || []) for (const n of b?.names || []) if (n && !bNames.includes(n)) bNames.push(n);
+      for (const gb of comp?.geoBroadcasts || []) {
+        const n = gb?.media?.shortName || gb?.media?.longName;
+        if (n && !bNames.includes(n)) bNames.push(n);
+      }
+      const homeId = String(home.team?.id || home.id || "");
+      events.push({
+        id: String(ev.id || ""),
+        date,
+        home_id: homeId,
+        away_id: String(away.team?.id || away.id || ""),
+        home: home.team?.shortDisplayName || home.team?.displayName || "",
+        home_logo: home.team?.logo || "",
+        home_score: String(home.score ?? ""),
+        away: away.team?.shortDisplayName || away.team?.displayName || "",
+        away_logo: away.team?.logo || "",
+        away_score: String(away.score ?? ""),
+        raw_stage: comp?.notes?.[0]?.headline || comp?.series?.title || ev?.season?.slug || "",
+        broadcasts: bNames,
+        ...stInfo,
+        events: parseScoreboardDetails(comp, homeId),
+      });
+    }
+    const value = { hot, events };
+    await kvSet(env, key, value);
+    return value;
+  } catch (e) {
+    // Sem rede no ESPN: devolve o último cache que tivermos (melhor que nada)
+    if (cached) return cached.value;
+    throw e;
+  }
+}
+
+async function getSportsMatches(env, opts = {}) {
   const [res, standingsRes] = await Promise.all([
-    Promise.allSettled(
-      SOCCER_LEAGUES.map((lg) =>
-        getJson(`https://site.api.espn.com/apis/site/v2/sports/soccer/${lg.slug}/scoreboard?lang=pt`, 8000)
-      )
-    ),
-    Promise.allSettled(
-      SOCCER_LEAGUES.map((lg) => getLeagueStandings(env, lg.slug))
-    ),
+    Promise.allSettled(SOCCER_LEAGUES.map((lg) => getLeagueScoreboard(env, lg, opts))),
+    Promise.allSettled(SOCCER_LEAGUES.map((lg) => getLeagueStandings(env, lg.slug))),
   ]);
 
   const rankMaps = standingsRes.map((sr) => {
@@ -940,79 +1066,81 @@ async function getSportsMatches(env) {
         // Ignora jogos antigos (>14h atrás) ou muito distantes (>42h à frente)
         if (!Number.isNaN(evMs) && (diffH < -14 || diffH > 42)) continue;
       }
-      const comp = ev.competitions?.[0];
-      const comps = comp?.competitors || [];
-      const home = comps.find((c) => c.homeAway === "home") || comps[0];
-      const away = comps.find((c) => c.homeAway === "away") || comps[1];
-      if (!home || !away) continue;
-      const st = comp?.status?.type || {};
-      const state = st.state || "pre";
-      let statusText = st.shortDetail || st.detail || "";
-      if (state === "pre" && ev.date) {
-        try {
-          const dt = new Date(ev.date);
-          const brt = new Date(dt.getTime() - 3 * 3600e3);
-          const nowBrt = new Date(Date.now() - 3 * 3600e3);
-          const hh = String(brt.getUTCHours()).padStart(2, "0");
-          const mm = String(brt.getUTCMinutes()).padStart(2, "0");
-          const dStr = `${String(brt.getUTCDate()).padStart(2, "0")}/${String(brt.getUTCMonth() + 1).padStart(2, "0")}`;
-          const todayStr = `${String(nowBrt.getUTCDate()).padStart(2, "0")}/${String(nowBrt.getUTCMonth() + 1).padStart(2, "0")}`;
-          const tomBrt = new Date(nowBrt.getTime() + 86400e3);
-          const tomStr = `${String(tomBrt.getUTCDate()).padStart(2, "0")}/${String(tomBrt.getUTCMonth() + 1).padStart(2, "0")}`;
-          const dayLabel = dStr === todayStr ? "Hoje" : dStr === tomStr ? "Amanhã" : dStr;
-          statusText = `${dayLabel} · ${hh}:${mm}`;
-        } catch (_) {}
-      } else if (state === "post") {
-        statusText = "Encerrado";
-      }
-      const bNames = [];
-      for (const b of comp?.broadcasts || []) {
-        for (const n of b?.names || []) if (n && !bNames.includes(n)) bNames.push(n);
-      }
-      for (const gb of comp?.geoBroadcasts || []) {
-        const n = gb?.media?.shortName || gb?.media?.longName;
-        if (n && !bNames.includes(n)) bNames.push(n);
-      }
-      const homeName = home.team?.shortDisplayName || home.team?.displayName || "";
-      const awayName = away.team?.shortDisplayName || away.team?.displayName || "";
-      const homeRank = lg.knockout ? 0 : (rMap.byId.get(String(home.team?.id || "")) || rMap.byName.get(homeName.toLowerCase()) || 0);
-      const awayRank = lg.knockout ? 0 : (rMap.byId.get(String(away.team?.id || "")) || rMap.byName.get(awayName.toLowerCase()) || 0);
-      const rawStage = comp?.notes?.[0]?.headline || comp?.series?.title || ev?.season?.slug || "";
-      const stage = lg.knockout ? translateStageText(rawStage) : "";
+      const homeRank = lg.knockout ? 0 : (rMap.byId.get(ev.home_id) || rMap.byName.get(ev.home.toLowerCase()) || 0);
+      const awayRank = lg.knockout ? 0 : (rMap.byId.get(ev.away_id) || rMap.byName.get(ev.away.toLowerCase()) || 0);
       matches.push({
-        id: String(ev.id || `${lg.slug}_${matches.length}`),
+        id: ev.id || `${lg.slug}_${matches.length}`,
         league: lg.label,
         league_slug: lg.slug,
-        home: homeName,
-        home_logo: home.team?.logo || "",
-        home_score: String(home.score ?? ""),
+        home: ev.home,
+        home_logo: ev.home_logo,
+        home_score: ev.home_score,
         home_rank: homeRank,
-        away: awayName,
-        away_logo: away.team?.logo || "",
-        away_score: String(away.score ?? ""),
+        away: ev.away,
+        away_logo: ev.away_logo,
+        away_score: ev.away_score,
         away_rank: awayRank,
-        stage,
-        state,
-        status_text: statusText,
-        broadcast: bNames.slice(0, 2).join(", ") || (lg.slug.startsWith("bra.") ? "Premiere / Globo (a confirmar)" : "ESPN / Disney+ (a confirmar)"),
+        stage: lg.knockout ? translateStageText(ev.raw_stage) : "",
+        state: ev.state,
+        status_text: ev.status_text,
+        clock: ev.clock || "",
+        broadcast: (ev.broadcasts || []).slice(0, 2).join(", ") || (lg.slug.startsWith("bra.") ? "Premiere / Globo (a confirmar)" : "ESPN / Disney+ (a confirmar)"),
         date_iso: ev.date || "",
       });
     }
   });
   const rank = { in: 0, pre: 1, post: 2 };
   matches.sort((a, b) => (rank[a.state] ?? 9) - (rank[b.state] ?? 9));
-  const out = matches.slice(0, 40);
-  await kvSet(env, "sports:matches:v5", out);
-  return out;
+  return matches.slice(0, 40);
 }
 
-
-
 async function getMatchDetail(env, slug, eventId) {
-  const key = `sports:match:${slug}:${eventId}:v1`;
-  const cached = await kvGet(env, key);
-  if (cached && now() - cached.updated_at < 60e3) return cached.value;
+  const lg = SOCCER_LEAGUES.find((x) => x.slug === slug) || { slug, label: slug };
+  // 1) Placar/status/lances pelo scoreboard (atualiza primeiro no ESPN)
+  let sb = null;
+  try {
+    const board = await getLeagueScoreboard(env, lg);
+    sb = (board?.events || []).find((e) => e.id === String(eventId)) || null;
+  } catch (_) {}
 
+  // 2) Estatísticas/estádio pelo summary — cache curto se ao vivo, longo se encerrado
+  const key = `sports:match:${slug}:${eventId}:v2`;
+  const cached = await kvGet(env, key);
+  const live = !sb || sb.state === "in" || (cached?.value?.state === "in");
+  const ttl = live ? LIVE_TTL_MS : sb?.state === "post" ? 30 * 60e3 : 5 * 60e3;
+  let base = cached && now() - cached.updated_at < ttl ? cached.value : null;
+
+  if (!base) {
+    try {
+      base = await fetchMatchSummary(slug, eventId);
+      await kvSet(env, key, base);
+    } catch (e) {
+      base = cached?.value || null;
+      if (!base && !sb) throw e;
+    }
+  }
+  base = base || { id: String(eventId), league_slug: slug, venue: "", events: [], stats: [] };
+
+  // Junta: lances do scoreboard costumam estar mais completos; se o summary tiver mais, usa o summary.
+  const sbEvents = sb?.events || [];
+  const events = sbEvents.length >= (base.events?.length || 0) ? sbEvents : base.events;
+
+  return {
+    ...base,
+    id: String(eventId),
+    league_slug: slug,
+    state: sb?.state || base.state || "",
+    status_text: sb?.status_text || base.status_text || "",
+    clock: sb?.clock || base.clock || "",
+    home_score: sb?.home_score ?? base.home_score ?? "",
+    away_score: sb?.away_score ?? base.away_score ?? "",
+    events: (events || []).slice(0, 30),
+    refresh_s: (sb?.state || base.state) === "in" ? 15 : 0,
+    updated_at: now(),
+  };
+}
+
+async function fetchMatchSummary(slug, eventId) {
   const data = await getJson(`https://site.api.espn.com/apis/site/v2/sports/soccer/${encodeURIComponent(slug)}/summary?event=${encodeURIComponent(eventId)}&lang=pt`, 9000);
   const comp = data?.header?.competitions?.[0] || {};
   const comps = comp?.competitors || [];
@@ -1021,6 +1149,7 @@ async function getMatchDetail(env, slug, eventId) {
   const homeId = String(home?.id || home?.team?.id || "");
   const venue = data?.gameInfo?.venue?.fullName || "";
   const city = data?.gameInfo?.venue?.address?.city || "";
+  const stInfo = matchStatus(comp?.status, comp?.date || "");
 
   const events = [];
   for (const ev of data?.keyEvents || []) {
@@ -1033,12 +1162,7 @@ async function getMatchDetail(env, slug, eventId) {
     const teamId = String(ev?.team?.id || "");
     const side = teamId && teamId === homeId ? "home" : "away";
     const player = ev?.participants?.[0]?.athlete?.displayName || ev?.shortText || ev?.text || "";
-    events.push({
-      clock: ev?.clock?.displayValue || "",
-      kind,
-      side,
-      player: String(player).slice(0, 60),
-    });
+    events.push({ clock: ev?.clock?.displayValue || "", kind, side, player: String(player).slice(0, 60) });
   }
 
   const bsTeams = data?.boxscore?.teams || [];
@@ -1051,23 +1175,27 @@ async function getMatchDetail(env, slug, eventId) {
     }
     return "0";
   };
+  const pct = (v) => v + (v.includes("%") ? "" : "%");
   const stats = [
-    { label: "Posse de bola", home: findStat(hBs, ["possessionPct"]) + (findStat(hBs, ["possessionPct"]).includes("%") ? "" : "%"), away: findStat(aBs, ["possessionPct"]) + (findStat(aBs, ["possessionPct"]).includes("%") ? "" : "%") },
+    { label: "Posse de bola", home: pct(findStat(hBs, ["possessionPct"])), away: pct(findStat(aBs, ["possessionPct"])) },
     { label: "Finalizações", home: findStat(hBs, ["totalShots"]), away: findStat(aBs, ["totalShots"]) },
     { label: "No gol", home: findStat(hBs, ["shotsOnTarget"]), away: findStat(aBs, ["shotsOnTarget"]) },
     { label: "Escanteios", home: findStat(hBs, ["wonCorners"]), away: findStat(aBs, ["wonCorners"]) },
     { label: "Faltas", home: findStat(hBs, ["foulsCommitted"]), away: findStat(aBs, ["foulsCommitted"]) },
   ];
 
-  const out = {
+  return {
     id: String(eventId),
     league_slug: slug,
     venue: [venue, city].filter(Boolean).join(" · "),
-    events: events.slice(0, 24),
+    state: stInfo.state,
+    status_text: stInfo.status_text,
+    clock: stInfo.clock,
+    home_score: String(home?.score ?? ""),
+    away_score: String(away?.score ?? ""),
+    events: events.slice(0, 30),
     stats,
   };
-  await kvSet(env, key, out);
-  return out;
 }
 
 // ---------------------------------------------------------------- Harpia Pro (v0.6 — revisado)
@@ -1763,7 +1891,9 @@ async function handlePublic(env, url, path) {
   }
   if (path === "/api/sports/matches") {
     try {
-      return json({ items: await getSportsMatches(env) }, 200, { "Cache-Control": "public, max-age=60" });
+      const items = await getSportsMatches(env, { force: url.searchParams.get("force") === "1" });
+      const anyLive = items.some((x) => x.state === "in");
+      return json({ items, live: anyLive, refresh_s: anyLive ? 20 : 120, updated_at: now() }, 200, { "Cache-Control": anyLive ? "no-store" : "public, max-age=30" });
     } catch (_) {
       return json({ items: [] });
     }
@@ -1773,7 +1903,8 @@ async function handlePublic(env, url, path) {
     const id = url.searchParams.get("id") || "";
     if (!id) return err("ID da partida ausente");
     try {
-      return json(await getMatchDetail(env, slug, id), 200, { "Cache-Control": "public, max-age=30" });
+      const d = await getMatchDetail(env, slug, id);
+      return json(d, 200, { "Cache-Control": d.state === "in" ? "no-store" : "public, max-age=30" });
     } catch (e) {
       return json({ id, league_slug: slug, venue: "", events: [], stats: [] });
     }
@@ -2057,6 +2188,7 @@ async function handleAdmin(env, request, url, path) {
     await env.DB.batch([
       env.DB.prepare("DELETE FROM articles WHERE pinned=0"),
       env.DB.prepare("DELETE FROM kv WHERE k LIKE 'weather:%'"),
+      env.DB.prepare("DELETE FROM kv WHERE k LIKE 'sports:sb:%' OR k LIKE 'sports:match:%'"),
     ]);
     return json(await adminStatus(env));
   }

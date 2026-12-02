@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.outlined.Stadium
 import androidx.compose.material.icons.outlined.Tv
 import androidx.compose.material3.CircularProgressIndicator
@@ -33,6 +34,8 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -45,7 +48,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import coil.compose.AsyncImage
+import kotlinx.coroutines.delay
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import com.harpia.noticias.data.Api
 import com.harpia.noticias.data.MatchDetail
 import com.harpia.noticias.data.SportMatch
@@ -58,14 +68,40 @@ fun MatchDetailScreen(
 ) {
     var detail by remember { mutableStateOf<MatchDetail?>(null) }
     var loading by remember { mutableStateOf(true) }
+    var lastUpdate by remember { mutableLongStateOf(0L) }
+    var manualTick by remember { mutableIntStateOf(0) }
+    val lifecycleOwner = LocalLifecycleOwner.current
 
-    LaunchedEffect(match.id) {
-        loading = true
-        detail = runCatching { Api.matchDetail(match.leagueSlug.ifBlank { "bra.1" }, match.id) }.getOrNull()
-        loading = false
+    // v0.12 — atualização ao vivo: enquanto a tela estiver visível, busca de novo
+    // a cada ~15 s se o jogo estiver rolando (ou prestes a começar). Para sozinho
+    // quando o jogo termina ou o app vai para segundo plano.
+    LaunchedEffect(match.id, manualTick) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                val fresh = runCatching { Api.matchDetail(match.leagueSlug.ifBlank { "bra.1" }, match.id) }.getOrNull()
+                if (fresh != null) {
+                    detail = fresh
+                    lastUpdate = System.currentTimeMillis()
+                }
+                loading = false
+                val st = fresh?.state?.ifBlank { null } ?: detail?.state?.ifBlank { null } ?: match.state
+                val waitS = when {
+                    st == "in" -> (fresh?.refreshS ?: 0).takeIf { it > 0 } ?: 15
+                    st == "pre" && startsSoon(match.dateIso) -> 30
+                    fresh == null -> 20 // falhou a rede: tenta de novo logo
+                    else -> break // encerrado ou longe de começar: não precisa ficar consultando
+                }
+                delay(waitS * 1000L)
+            }
+        }
     }
 
-    val live = match.state == "in"
+    val d0 = detail
+    val state = d0?.state?.ifBlank { null } ?: match.state
+    val statusText = d0?.statusText?.ifBlank { null } ?: match.statusText
+    val homeScore = d0?.homeScore?.ifBlank { null } ?: match.homeScore
+    val awayScore = d0?.awayScore?.ifBlank { null } ?: match.awayScore
+    val live = state == "in"
     val headerTitle = if (match.stage.isNotBlank()) "${match.league} · ${match.stage}" else match.league
 
     Scaffold(
@@ -75,6 +111,9 @@ fun MatchDetailScreen(
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = LocalNewsColors.current.card),
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Filled.ArrowBack, "Voltar") } },
                 title = { Text(headerTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1) },
+                actions = {
+                    IconButton(onClick = { manualTick++ }) { Icon(Icons.Filled.Refresh, "Atualizar placar") }
+                },
             )
         },
     ) { pad ->
@@ -92,7 +131,7 @@ fun MatchDetailScreen(
                             color = if (live) Color(0x33E53935) else MaterialTheme.colorScheme.secondaryContainer,
                         ) {
                             Text(
-                                if (live) "AO VIVO · ${match.statusText}" else match.statusText,
+                                if (live) "AO VIVO · $statusText" else statusText,
                                 color = if (live) Color(0xFFFF6B6B) else MaterialTheme.colorScheme.onSecondaryContainer,
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
@@ -103,12 +142,20 @@ fun MatchDetailScreen(
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             TeamBigCol(match.home, match.homeLogo, match.homeRank, Modifier.weight(1f))
                             Text(
-                                if (match.state == "pre") "x" else "${match.homeScore}  -  ${match.awayScore}",
+                                if (state == "pre") "x" else "$homeScore  -  $awayScore",
                                 style = MaterialTheme.typography.headlineMedium,
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier.padding(horizontal = 10.dp),
                             )
                             TeamBigCol(match.away, match.awayLogo, match.awayRank, Modifier.weight(1f))
+                        }
+                        if (lastUpdate > 0 && (live || state == "pre")) {
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                (if (live) "Atualizando ao vivo · " else "Atualizado ") + "às " + hhmmss(lastUpdate),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
                         Spacer(Modifier.height(14.dp))
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -198,7 +245,7 @@ fun MatchDetailScreen(
                             }
                         }
                     }
-                } else if (match.state == "pre") {
+                } else if (state == "pre") {
                     item {
                         Surface(shape = RoundedCornerShape(20.dp), color = LocalNewsColors.current.card, modifier = Modifier.fillMaxWidth()) {
                             Text(
@@ -228,3 +275,16 @@ private fun TeamBigCol(name: String, logo: String, rank: Int, modifier: Modifier
         }
     }
 }
+
+/** Jogo marcado para começar nos próximos 20 min (ou que já deveria ter começado). */
+private fun startsSoon(dateIso: String): Boolean {
+    if (dateIso.isBlank()) return false
+    val ms = runCatching { java.time.Instant.parse(dateIso).toEpochMilli() }.getOrNull()
+        ?: runCatching { java.time.OffsetDateTime.parse(dateIso).toInstant().toEpochMilli() }.getOrNull()
+        ?: runCatching { java.time.Instant.parse(dateIso.replace(Regex("Z$"), ":00Z")).toEpochMilli() }.getOrNull()
+        ?: return false
+    val diff = ms - System.currentTimeMillis()
+    return diff < 20 * 60_000L && diff > -3 * 3600_000L
+}
+
+private fun hhmmss(ms: Long): String = SimpleDateFormat("HH:mm:ss", Locale("pt", "BR")).format(Date(ms))

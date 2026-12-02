@@ -108,7 +108,16 @@ data class MatchDetail(
     val venue: String,
     val events: List<MatchEvent>,
     val stats: List<MatchStat>,
+    // v0.12 — placar/status vindos junto com o detalhe (atualizam sozinhos na tela do jogo)
+    val state: String = "",
+    val statusText: String = "",
+    val homeScore: String = "",
+    val awayScore: String = "",
+    val refreshS: Int = 0,
 )
+
+/** Lista de jogos + intervalo sugerido pelo Worker para a próxima atualização. */
+data class MatchesFeed(val items: List<SportMatch>, val refreshS: Int)
 
 data class ProConfig(
     val freeMaxAlerts: Int = 2,
@@ -224,6 +233,11 @@ object Api {
             conn.connectTimeout = 12_000
             conn.readTimeout = 20_000
             conn.setRequestProperty("Accept", "application/json")
+            if (path.startsWith("/api/sports/")) {
+                // Placar ao vivo: nunca aceitar resposta guardada em cache no caminho
+                conn.useCaches = false
+                conn.setRequestProperty("Cache-Control", "no-cache")
+            }
             if (proToken.isNotBlank()) conn.setRequestProperty("X-Pro-Token", proToken)
             val code = conn.responseCode
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
@@ -303,8 +317,18 @@ object Api {
         )
     }
 
-    suspend fun sportsMatches(): List<SportMatch> {
-        val arr = get("/api/sports/matches").optJSONArray("items") ?: JSONArray()
+    suspend fun sportsMatches(): List<SportMatch> = sportsFeed().items
+
+    suspend fun sportsFeed(force: Boolean = false): MatchesFeed {
+        val j = get(if (force) "/api/sports/matches?force=1" else "/api/sports/matches")
+        val arr = j.optJSONArray("items") ?: JSONArray()
+        val items = parseMatches(arr)
+        val live = items.any { it.state == "in" }
+        val refresh = j.optInt("refresh_s", 0).takeIf { it > 0 } ?: if (live) 20 else 120
+        return MatchesFeed(items, refresh)
+    }
+
+    private fun parseMatches(arr: JSONArray): List<SportMatch> {
         return (0 until arr.length()).mapNotNull { i ->
             val o = arr.optJSONObject(i) ?: return@mapNotNull null
             SportMatch(
@@ -440,7 +464,18 @@ object Api {
             val o = sa.optJSONObject(i) ?: return@mapNotNull null
             MatchStat(o.optString("label"), o.optString("home"), o.optString("away"))
         }
-        return MatchDetail(j.optString("id", eventId), j.optString("league_slug", leagueSlug), j.optString("venue"), events, stats)
+        return MatchDetail(
+            id = j.optString("id", eventId),
+            leagueSlug = j.optString("league_slug", leagueSlug),
+            venue = j.optString("venue"),
+            events = events,
+            stats = stats,
+            state = j.optString("state"),
+            statusText = j.optString("status_text"),
+            homeScore = j.optString("home_score"),
+            awayScore = j.optString("away_score"),
+            refreshS = j.optInt("refresh_s", 0),
+        )
     }
 
     suspend fun neuralTts(text: String, voice: String = "female", rate: Float = 1.0f): ByteArray? = withContext(Dispatchers.IO) {

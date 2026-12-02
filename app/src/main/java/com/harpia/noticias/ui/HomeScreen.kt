@@ -97,15 +97,11 @@ fun HomeScreen(
     onRequestLocation: () -> Unit,
 ) {
     val d = state.data
-    var homeMatches by remember { mutableStateOf<List<SportMatch>>(emptyList()) }
+    val homeMatches = rememberLiveMatches()
     var shelfArticles by remember { mutableStateOf<Map<String, List<Article>>>(emptyMap()) }
     var showCustomizeShelves by remember { mutableStateOf(false) }
     var showAlertsCenter by remember { mutableStateOf(false) }
     val selectedShelves = Store.homeShelves.value
-
-    LaunchedEffect(Unit) {
-        homeMatches = runCatching { Api.sportsMatches() }.getOrDefault(emptyList())
-    }
 
     LaunchedEffect(selectedShelves) {
         val map = mutableMapOf<String, List<Article>>()

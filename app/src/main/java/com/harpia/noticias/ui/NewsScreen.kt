@@ -93,13 +93,7 @@ fun NewsScreen(title: String, state: NewsState, onOpen: (Article) -> Unit, onOpe
     val isSports = title == tr("tab_sports") || title == "Esportes"
     val favTeams = Store.favoriteTeams.value
     val badges = Store.teamBadges.value
-    var matches by remember { mutableStateOf<List<SportMatch>>(emptyList()) }
-
-    if (isSports) {
-        LaunchedEffect(Unit) {
-            matches = runCatching { Api.sportsMatches() }.getOrDefault(emptyList())
-        }
-    }
+    val matches = rememberLiveMatches(enabled = isSports)
 
     if (isSports && badges.isEmpty()) {
         LaunchedEffect(Unit) {

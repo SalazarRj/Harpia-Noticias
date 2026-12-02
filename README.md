@@ -38,3 +38,10 @@ O admin grava o push no Worker; o app cliente consulta a cada ~15 min (WorkManag
 - **Leitor interno:** Ao tocar em uma notícia no app cliente, a matéria abre dentro do próprio aplicativo (Modo Leitor limpo via `/api/article`, com botão para alternar para WebView interna caso haja paywall).
 - **Release pelo Worker / Auto-Update:** Ao final de cada build no GitHub Actions, o workflow registra as versões em `/admin/release` no Worker. Tanto o app cliente quanto o app admin verificam `/api/update` ao abrir e baixam via `/api/download/app` e `/api/download/admin`.
   - **Se o repositório for privado:** configure a variável `R2_BUCKET` (com binding `RELEASES_BUCKET` no `wrangler.toml`) **ou** o secret `GH_RELEASE_TOKEN` (PAT com permissão *Contents: Read*) para o Worker servir os APKs diretamente.
+
+## Placar ao vivo turbo (v0.12)
+
+- **Worker:** cada campeonato tem cache próprio do scoreboard do ESPN — **15 s** quando há jogo rolando ou começando, 3 min quando não há. O status agora respeita `completed`/`STATUS_FULL_TIME` (vira "Encerrado" na hora), traduz "Intervalo", "Adiado", "Encerrado (pênaltis)" etc., e um jogo que o ESPN deixar "travado" como ao vivo por mais de 4 h é tratado como encerrado.
+- **Tela do jogo:** `/api/sports/match` devolve placar, status e lances junto com as estatísticas (os lances vêm do scoreboard, que o ESPN atualiza antes do summary). O app busca de novo a cada ~15 s enquanto o jogo está rolando, para sozinho quando acaba ou quando o app vai para segundo plano, e tem botão de atualizar no topo.
+- **Início e Esportes:** os cards de jogos se atualizam sozinhos (~20 s com jogo ao vivo, ~2 min sem).
+- "Limpar cache" no admin também apaga o cache de placares.
