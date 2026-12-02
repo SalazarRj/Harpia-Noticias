@@ -92,11 +92,23 @@ jobs:
         run: |
           echo "WORKER_URL embutida: ${WORKER_URL:-padrão do gradle.properties}"
           chmod +x gradlew
-          ./gradlew --no-daemon --stacktrace :app:assembleRelease :admin:assembleRelease
+          set -o pipefail
+          ./gradlew --no-daemon --console=plain :app:assembleRelease :admin:assembleRelease 2>&1 | tee build.log
           mkdir -p out
           cp app/build/outputs/apk/release/app-release.apk "out/harpia-noticias-v${{ steps.v.outputs.app }}.apk"
           cp admin/build/outputs/apk/release/admin-release.apk "out/harpia-noticias-admin-v${{ steps.v.outputs.adm }}.apk"
           ls -la out
+
+      - name: Resumo do erro
+        if: failure()
+        run: |
+          {
+            echo "## ❌ Erro no build"
+            echo '```'
+            grep -E "^e: |^w: .*error|What went wrong|^> |error:|Exception:|Could not|not found|FAILED" build.log | grep -v "^> Task" | head -60
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          grep -nE "^e: |What went wrong" -A6 build.log | head -80 || true
 
       - uses: actions/upload-artifact@v4
         with:

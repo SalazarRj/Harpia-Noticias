@@ -87,7 +87,7 @@ fun ProfileScreen(
                                     selected = sel,
                                     onClick = { Store.toggleTopic(t) },
                                     label = { Text(t) },
-                                    leadingIcon = if (sel) ({ Icon(Icons.Filled.Check, null) }) else null,
+                                    leadingIcon = checkIcon(sel),
                                     shape = RoundedCornerShape(50),
                                 )
                             }
@@ -146,3 +146,10 @@ fun ProfileScreen(
         }
     }
 }
+
+private fun checkIcon(selected: Boolean): (@Composable () -> Unit)? =
+    if (selected) {
+        { Icon(Icons.Filled.Check, null) }
+    } else {
+        null
+    }

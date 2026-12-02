@@ -1,4 +1,4 @@
-# Harpia Notícias — v0.1
+# Harpia Notícias — v0.2
 
 Dois apps Android (Kotlin + Jetpack Compose) e um Worker na Cloudflare:
 
@@ -16,7 +16,7 @@ Dois apps Android (Kotlin + Jetpack Compose) e um Worker na Cloudflare:
    - `CLOUDFLARE_ACCOUNT_ID`
    - `ADMIN_KEY` — uma senha qualquer; é ela que você digita no app admin
    - `BRAPI_TOKEN` *(opcional)* — libera mais ações em "Maiores Altas"
-3. Rode o workflow **Deploy Worker + Build APKs** (ou faça um push). Ele cria o banco D1, publica o Worker, embute a URL nos apps e gera a release `v0.1` com os dois APKs.
+3. Rode o workflow **Deploy Worker + Build APKs** (ou faça um push). Ele cria o banco D1, publica o Worker, embute a URL nos apps e gera a release `v0.2` com os dois APKs.
 4. No app admin, toque no avatar → informe a URL do Worker (aparece no resumo do workflow) e a `ADMIN_KEY`.
 
 Opcional: a variável de repositório `WORKER_URL` fixa a URL embutida nos apps (útil se usar domínio próprio).

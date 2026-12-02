@@ -68,7 +68,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         Store.init(this)
         enableEdgeToEdge()
-        setContent { NewsTheme { NewsApp() } }
+        setContent { NewsTheme { NewsRoot() } }
     }
 }
 
@@ -97,7 +97,7 @@ private fun lastLocation(ctx: Context): Location? {
 }
 
 @Composable
-private fun NewsApp() {
+private fun NewsRoot() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var tab by rememberSaveable { mutableIntStateOf(0) }

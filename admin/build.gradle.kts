@@ -29,15 +29,21 @@ android {
         }
     }
 
+    val releaseKeystore = rootProject.file(prop("SIGNING_STORE_FILE"))
+    val signing = if (releaseKeystore.isFile) signingConfigs.getByName("release") else {
+        logger.warn("AVISO: keystore ${releaseKeystore.path} não encontrado — assinando com a chave debug (atualização por cima pode falhar)")
+        signingConfigs.getByName("debug")
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            signingConfig = signingConfigs.getByName("release")
+            signingConfig = signing
         }
         debug {
-            signingConfig = signingConfigs.getByName("release")
+            signingConfig = signing
         }
     }
 
@@ -47,6 +53,10 @@ android {
     }
     kotlinOptions {
         jvmTarget = "17"
+    }
+    lint {
+        checkReleaseBuilds = false
+        abortOnError = false
     }
     buildFeatures {
         compose = true

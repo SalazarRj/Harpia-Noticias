@@ -55,6 +55,7 @@ class PushWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
         }
     }
 
+    @android.annotation.SuppressLint("MissingPermission")
     private fun notify(id: Long, title: String, body: String, link: String) {
         val ctx = applicationContext
         if (Build.VERSION.SDK_INT >= 33 &&
