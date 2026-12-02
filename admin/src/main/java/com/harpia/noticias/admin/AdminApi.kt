@@ -52,6 +52,8 @@ data class SentPush(val id: Long, val title: String, val body: String, val topic
 
 data class FeedTest(val ok: Boolean, val count: Int, val sample: List<String>, val message: String)
 
+data class AdminUpdateInfo(val versionCode: Int, val versionName: String, val notes: String, val downloadUrl: String)
+
 class AdminException(message: String) : Exception(message)
 
 object AdminPrefs {
@@ -209,6 +211,24 @@ object AdminApi {
         return (0 until arr.length()).map { i ->
             val o = arr.getJSONObject(i)
             SentPush(o.optLong("id"), o.optString("title"), o.optString("body"), o.optString("topic"), o.optLong("created_at"))
+        }
+    }
+
+    suspend fun checkUpdate(): AdminUpdateInfo? = withContext(Dispatchers.IO) {
+        val base = AdminPrefs.workerUrl.trimEnd('/')
+        if (!base.startsWith("http")) return@withContext null
+        val conn = URL("$base/api/update?target=admin").openConnection() as HttpURLConnection
+        try {
+            conn.connectTimeout = 10_000
+            conn.readTimeout = 15_000
+            if (conn.responseCode !in 200..299) return@withContext null
+            val j = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+            val code = j.optInt("version_code", 0)
+            val url = j.optString("download_url")
+            if (code <= 0 || url.isBlank()) null
+            else AdminUpdateInfo(code, j.optString("version_name"), j.optString("notes"), url)
+        } finally {
+            conn.disconnect()
         }
     }
 }
