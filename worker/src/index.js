@@ -4,7 +4,7 @@
 
 import { parseFeed } from "./rss.js";
 
-const VERSION = "0.10";
+const VERSION = "0.10.1";
 const CATEGORIES = ["Brasil", "Economia", "Mercados", "Futebol", "F1", "Esportes", "Mundo", "Tecnologia", "Geral"];
 const SPORT_CATEGORIES = ["Futebol", "F1", "Esportes"];
 const FINANCE_CATEGORIES = ["Economia", "Mercados"];
@@ -874,7 +874,7 @@ async function getLeagueStandings(env, slug) {
 }
 
 async function getSportsMatches(env) {
-  const cached = await kvGet(env, "sports:matches:v4");
+  const cached = await kvGet(env, "sports:matches:v5");
   if (cached && now() - cached.updated_at < 3 * 60e3) return cached.value;
 
   const [res, standingsRes] = await Promise.all([
@@ -906,6 +906,12 @@ async function getSportsMatches(env) {
     const lg = SOCCER_LEAGUES[i];
     const rMap = rankMaps[i];
     for (const ev of r.value?.events || []) {
+      if (ev.date) {
+        const evMs = Date.parse(ev.date);
+        const diffH = (evMs - Date.now()) / 3600e3;
+        // Ignora jogos antigos (>14h atrás) ou muito distantes (>42h à frente)
+        if (!Number.isNaN(evMs) && (diffH < -14 || diffH > 42)) continue;
+      }
       const comp = ev.competitions?.[0];
       const comps = comp?.competitors || [];
       const home = comps.find((c) => c.homeAway === "home") || comps[0];
@@ -941,8 +947,8 @@ async function getSportsMatches(env) {
       }
       const homeName = home.team?.shortDisplayName || home.team?.displayName || "";
       const awayName = away.team?.shortDisplayName || away.team?.displayName || "";
-      const homeRank = rMap.byId.get(String(home.team?.id || "")) || rMap.byName.get(homeName.toLowerCase()) || 0;
-      const awayRank = rMap.byId.get(String(away.team?.id || "")) || rMap.byName.get(awayName.toLowerCase()) || 0;
+      const homeRank = lg.knockout ? 0 : (rMap.byId.get(String(home.team?.id || "")) || rMap.byName.get(homeName.toLowerCase()) || 0);
+      const awayRank = lg.knockout ? 0 : (rMap.byId.get(String(away.team?.id || "")) || rMap.byName.get(awayName.toLowerCase()) || 0);
       const rawStage = comp?.notes?.[0]?.headline || comp?.series?.title || ev?.season?.slug || "";
       const stage = lg.knockout ? translateStageText(rawStage) : "";
       matches.push({
@@ -968,7 +974,7 @@ async function getSportsMatches(env) {
   const rank = { in: 0, pre: 1, post: 2 };
   matches.sort((a, b) => (rank[a.state] ?? 9) - (rank[b.state] ?? 9));
   const out = matches.slice(0, 40);
-  await kvSet(env, "sports:matches:v4", out);
+  await kvSet(env, "sports:matches:v5", out);
   return out;
 }
 
@@ -1072,6 +1078,15 @@ async function ensureProSchema(env) {
   } catch (_) {}
   try {
     await db.prepare("ALTER TABLE subscribers ADD COLUMN channel TEXT NOT NULL DEFAULT 'stable'").run();
+  } catch (_) {}
+  try {
+    await db.prepare(`CREATE TABLE IF NOT EXISTS devices (
+      device_id TEXT PRIMARY KEY,
+      label TEXT DEFAULT '',
+      app_version TEXT DEFAULT '',
+      channel TEXT NOT NULL DEFAULT 'stable',
+      last_seen INTEGER NOT NULL
+    )`).run();
   } catch (_) {}
   proSchemaReady = true;
 }
@@ -1432,6 +1447,7 @@ async function handleProAdmin(env, request, path) {
       let devLabel = cur.device_label;
       let tv = Number(cur.token_version || 1);
       let sc = Number(cur.device_switch_count || 0);
+      let ch = cur.channel || "stable";
 
       if (b.action === "suspend") { status = "suspended"; tv++; }
       if (b.action === "activate") { status = "active"; }
@@ -1446,10 +1462,16 @@ async function handleProAdmin(env, request, path) {
         tv++;
         sc = 0;
       }
+      if (b.action === "set_channel") {
+        ch = b.channel === "alpha" || b.channel === "beta" ? b.channel : "stable";
+        if (devId) {
+          await env.DB.prepare("UPDATE devices SET channel=? WHERE device_id=?").bind(ch, devId).run();
+        }
+      }
 
       await env.DB.prepare(
-        "UPDATE subscribers SET status=?, expires_at=?, active_device_id=?, device_label=?, token_version=?, device_switch_count=?, updated_at=? WHERE id=?"
-      ).bind(status, exp, devId, devLabel, tv, sc, t, id).run();
+        "UPDATE subscribers SET status=?, expires_at=?, active_device_id=?, device_label=?, token_version=?, device_switch_count=?, channel=?, updated_at=? WHERE id=?"
+      ).bind(status, exp, devId, devLabel, tv, sc, ch, t, id).run();
       const upd = await env.DB.prepare("SELECT * FROM subscribers WHERE id=?").bind(id).first();
       return json({ subscriber: { ...upd, effective_status: subEffectiveStatus(upd) } });
     }
@@ -1834,16 +1856,28 @@ async function handlePublic(env, url, path) {
     const target = url.searchParams.get("target") === "admin" ? "admin" : "app";
     let rawCh = (url.searchParams.get("channel") || "").toLowerCase();
     const devId = (url.searchParams.get("device_id") || "").trim();
-    if (!rawCh && devId) {
+    const devLabel = (url.searchParams.get("label") || "").trim().slice(0, 60);
+    const devVer = (url.searchParams.get("v") || "").trim().slice(0, 20);
+    if (devId && target === "app") {
       try {
         await ensureProSchema(env);
-        const sub = await env.DB.prepare("SELECT channel FROM subscribers WHERE active_device_id=? LIMIT 1").bind(devId).first();
-        if (sub?.channel) rawCh = String(sub.channel).toLowerCase();
+        await env.DB.prepare(
+          `INSERT INTO devices (device_id, label, app_version, channel, last_seen)
+           VALUES (?, ?, ?, 'stable', ?)
+           ON CONFLICT(device_id) DO UPDATE SET
+             label = CASE WHEN excluded.label != '' THEN excluded.label ELSE devices.label END,
+             app_version = CASE WHEN excluded.app_version != '' THEN excluded.app_version ELSE devices.app_version END,
+             last_seen = excluded.last_seen`
+        ).bind(devId, devLabel, devVer, now()).run();
+        if (!rawCh) {
+          const dRow = await env.DB.prepare("SELECT channel FROM devices WHERE device_id=? LIMIT 1").bind(devId).first();
+          if (dRow?.channel) rawCh = String(dRow.channel).toLowerCase();
+        }
+        if (!rawCh) {
+          const sub = await env.DB.prepare("SELECT channel FROM subscribers WHERE active_device_id=? LIMIT 1").bind(devId).first();
+          if (sub?.channel) rawCh = String(sub.channel).toLowerCase();
+        }
       } catch (_) {}
-      if (!rawCh) {
-        const kvCh = (await kvGet(env, `device_channel:${devId}`))?.value;
-        if (kvCh) rawCh = String(kvCh).toLowerCase();
-      }
     }
     const reqChannel = rawCh === "alpha" || rawCh === "beta" ? rawCh : "stable";
     const channelsToCheck = reqChannel === "alpha" ? ["alpha", "beta", "stable"] : reqChannel === "beta" ? ["beta", "stable"] : ["stable"];
@@ -2140,6 +2174,29 @@ async function handleAdmin(env, request, url, path) {
     await kvSet(env, `release:${target}:${channel}`, info);
     if (channel === "stable") await kvSet(env, `release:${target}`, info);
     return json({ ok: true, release: info });
+  }
+
+  if (path === "/admin/devices" && m === "GET") {
+    await ensureProSchema(env);
+    const { results } = await env.DB.prepare(
+      `SELECT d.device_id, d.label, d.app_version, d.channel, d.last_seen,
+              COALESCE(s.email, '') AS email
+       FROM devices d
+       LEFT JOIN subscribers s ON s.active_device_id = d.device_id
+       ORDER BY d.last_seen DESC LIMIT 100`
+    ).all();
+    return json({ devices: results || [] });
+  }
+
+  if (path === "/admin/devices" && m === "POST") {
+    await ensureProSchema(env);
+    const b = await readBody(request);
+    const devId = String(b.device_id || "").trim();
+    if (!devId) return err("device_id obrigatório");
+    const ch = b.channel === "alpha" || b.channel === "beta" ? b.channel : "stable";
+    await env.DB.prepare("UPDATE devices SET channel=? WHERE device_id=?").bind(ch, devId).run();
+    await env.DB.prepare("UPDATE subscribers SET channel=?, updated_at=? WHERE active_device_id=?").bind(ch, now(), devId).run();
+    return json({ ok: true, device_id: devId, channel: ch });
   }
 
   if (path === "/admin/release/promote" && m === "POST") {

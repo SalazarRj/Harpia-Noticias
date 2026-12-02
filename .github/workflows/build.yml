@@ -9,7 +9,7 @@ on:
       release_channel:
         description: 'Canal de distribuição (stable, beta ou alpha)'
         required: false
-        default: 'stable'
+        default: 'alpha'
         type: choice
         options:
           - stable
@@ -101,7 +101,7 @@ jobs:
           echo "app=$(grep '^APP_VERSION_NAME=' gradle.properties | cut -d= -f2 | tr -d '\r')" >> "$GITHUB_OUTPUT"
           echo "app_code=$(grep '^APP_VERSION_CODE=' gradle.properties | cut -d= -f2 | tr -d '\r')" >> "$GITHUB_OUTPUT"
           CH="${{ github.event.inputs.release_channel }}"
-          if [ -z "$CH" ]; then CH="$(grep '^RELEASE_CHANNEL=' gradle.properties | cut -d= -f2 | tr -d '\r' || echo stable)"; fi
+          if [ -z "$CH" ]; then CH="$(grep '^RELEASE_CHANNEL=' gradle.properties | cut -d= -f2 | tr -d '\r' || echo alpha)"; fi
           echo "channel=${CH:-stable}" >> "$GITHUB_OUTPUT"
       - name: Build release Cliente
         env:
@@ -227,7 +227,7 @@ jobs:
           APP_API=$(echo "$REL_JSON" | jq -r --arg n "$APP_APK" '.assets[]? | select(.name==$n) | .url' | head -1)
           ADM_API=$(echo "$REL_JSON" | jq -r --arg n "$ADM_APK" '.assets[]? | select(.name==$n) | .url' | head -1)
 
-          CH="${{ needs.build_client.outputs.channel || 'stable' }}"
+          CH="${{ needs.build_client.outputs.channel || 'alpha' }}"
           RES_APP=$(curl -sS -X POST "$WORKER_URL/admin/release" \
             -H "Content-Type: application/json" \
             -H "X-Admin-Key: $ADMIN_KEY" \

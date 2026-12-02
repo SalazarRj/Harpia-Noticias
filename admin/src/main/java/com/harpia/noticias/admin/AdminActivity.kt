@@ -207,12 +207,14 @@ private fun AdminApp() {
 private fun ReleasesScreen(snack: (String) -> Unit) {
     val scope = rememberCoroutineScope()
     var channels by remember { mutableStateOf<ReleaseChannels?>(null) }
+    var devices by remember { mutableStateOf<List<DeviceItem>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var busy by remember { mutableStateOf(false) }
 
     fun load() = scope.launch {
         loading = true
         channels = runCatching { AdminApi.releaseChannels() }.getOrNull()
+        devices = runCatching { AdminApi.devices() }.getOrDefault(emptyList())
         loading = false
     }
     LaunchedEffect(Unit) { load() }
@@ -227,7 +229,6 @@ private fun ReleasesScreen(snack: (String) -> Unit) {
             val ch = channels
             ReleaseTargetCard(
                 title = "App Cliente",
-                target = "app",
                 alpha = ch?.appAlpha,
                 beta = ch?.appBeta,
                 stable = ch?.appStable,
@@ -235,7 +236,7 @@ private fun ReleasesScreen(snack: (String) -> Unit) {
                 onPromote = { from, to ->
                     scope.launch {
                         busy = true
-                        runCatching { AdminApi.promoteRelease("app", from, to); snack("Cliente promovido de $from para $to!"); load() }
+                        runCatching { AdminApi.promoteRelease("app", from, to); snack("Cliente promovido: $from → $to!"); load() }
                             .onFailure { snack("Erro: ${it.message}") }
                         busy = false
                     }
@@ -243,7 +244,6 @@ private fun ReleasesScreen(snack: (String) -> Unit) {
             )
             ReleaseTargetCard(
                 title = "App Admin",
-                target = "admin",
                 alpha = ch?.adminAlpha,
                 beta = ch?.adminBeta,
                 stable = ch?.adminStable,
@@ -251,17 +251,70 @@ private fun ReleasesScreen(snack: (String) -> Unit) {
                 onPromote = { from, to ->
                     scope.launch {
                         busy = true
-                        runCatching { AdminApi.promoteRelease("admin", from, to); snack("Admin promovido de $from para $to!"); load() }
+                        runCatching { AdminApi.promoteRelease("admin", from, to); snack("Admin promovido: $from → $to!"); load() }
                             .onFailure { snack("Erro: ${it.message}") }
                         busy = false
                     }
                 },
             )
+
             Panel {
-                Text("Como usar os canais", style = MaterialTheme.typography.titleMedium)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Aparelhos / Clientes (${devices.size})", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                    TextButton(onClick = { load() }) { Text("Atualizar", fontSize = 12.sp) }
+                }
+                if (devices.isEmpty()) {
+                    Text(
+                        "Assim que um celular abrir o Harpia Notícias v0.10.1+, ele aparece aqui (como Lançamento por padrão) para você marcar quem é Alpha ou Beta.",
+                        color = AdminColors.muted,
+                        fontSize = 12.sp,
+                    )
+                } else {
+                    Spacer(Modifier.height(6.dp))
+                    devices.forEach { d ->
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = AdminColors.tile,
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                        ) {
+                            Column(Modifier.padding(12.dp)) {
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    Text(d.label, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                                    if (d.appVersion.isNotBlank()) {
+                                        Text("v${d.appVersion}", color = AdminColors.muted, fontSize = 12.sp)
+                                    }
+                                }
+                                if (d.email.isNotBlank()) {
+                                    Text(d.email, color = AdminColors.gold, fontSize = 11.sp)
+                                }
+                                Text("Visto ${ago(d.lastSeen)} · ID ${d.deviceId.take(8)}", color = AdminColors.muted, fontSize = 11.sp)
+                                Spacer(Modifier.height(6.dp))
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    listOf("stable" to "Lançamento", "beta" to "Beta", "alpha" to "Alpha").forEach { (key, lbl) ->
+                                        FilterChip(
+                                            selected = d.channel == key,
+                                            onClick = {
+                                                scope.launch {
+                                                    runCatching { AdminApi.setDeviceChannel(d.deviceId, key); snack("${d.label} movido para $lbl"); load() }
+                                                        .onFailure { snack("Erro: ${it.message}") }
+                                                }
+                                            },
+                                            label = { Text(lbl, fontSize = 11.sp) },
+                                            shape = RoundedCornerShape(50),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Panel {
+                Text("Fluxo de publicação", style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "Ao disparar o build no GitHub Actions, escolha Alpha ou Beta para testar só no seu celular (trocando o canal em Perfil > Sobre). Quando aprovar, toque em Promover para Lançamento acima.",
+                    "Todo push no GitHub cai automaticamente em Alpha. Só os celulares marcados como Alpha recebem o teste. Quando aprovar, use Promover acima para liberar em Beta ou Lançamento.",
                     color = AdminColors.muted,
                     fontSize = 13.sp,
                 )
@@ -273,7 +326,6 @@ private fun ReleasesScreen(snack: (String) -> Unit) {
 @Composable
 private fun ReleaseTargetCard(
     title: String,
-    target: String,
     alpha: ChannelRelease?,
     beta: ChannelRelease?,
     stable: ChannelRelease?,
@@ -302,20 +354,20 @@ private fun ReleaseTargetCard(
             }
         }
         Spacer(Modifier.height(10.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (alpha != null) {
+        if (alpha != null) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(enabled = !busy, onClick = { onPromote("alpha", "beta") }, modifier = Modifier.weight(1f)) {
-                    Text("Alpha → Beta", fontSize = 11.sp)
+                    Text("Promover p/ Beta", fontSize = 11.sp)
+                }
+                Button(enabled = !busy, onClick = { onPromote("alpha", "stable") }, modifier = Modifier.weight(1f)) {
+                    Text("Promover p/ Lançar", fontSize = 11.sp)
                 }
             }
-            if (beta != null) {
-                Button(enabled = !busy, onClick = { onPromote("beta", "stable") }, modifier = Modifier.weight(1f)) {
-                    Text("Beta → Lançar", fontSize = 11.sp)
-                }
-            } else if (alpha != null) {
-                Button(enabled = !busy, onClick = { onPromote("alpha", "stable") }, modifier = Modifier.weight(1f)) {
-                    Text("Alpha → Lançar", fontSize = 11.sp)
-                }
+        }
+        if (beta != null) {
+            Spacer(Modifier.height(6.dp))
+            Button(enabled = !busy, onClick = { onPromote("beta", "stable") }, modifier = Modifier.fillMaxWidth()) {
+                Text("Promover Beta → Lançamento", fontSize = 12.sp)
             }
         }
     }

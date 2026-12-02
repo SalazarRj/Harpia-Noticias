@@ -203,9 +203,10 @@ fun ProAdminScreen(snack: (String) -> Unit) {
                             FilterChip(
                                 selected = s.channel == ch,
                                 onClick = {
+                                    subs = subs.map { if (it.id == s.id) it.copy(channel = ch) else it }
                                     scope.launch {
-                                        runCatching { AdminApi.setSubscriberChannel(s.id, ch); snack("Canal de ${s.email} alterado para $lbl"); reload() }
-                                            .onFailure { snack("Erro: ${it.message}") }
+                                        runCatching { AdminApi.setSubscriberChannel(s.id, ch); snack("Canal de ${s.email} alterado para $lbl") }
+                                            .onFailure { snack("Erro: ${it.message}"); reload() }
                                     }
                                 },
                                 label = { Text(lbl, fontSize = 11.sp) },

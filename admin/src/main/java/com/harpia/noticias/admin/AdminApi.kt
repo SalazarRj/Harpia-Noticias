@@ -101,6 +101,15 @@ data class ReleaseChannels(
     val adminAlpha: ChannelRelease?,
 )
 
+data class DeviceItem(
+    val deviceId: String,
+    val label: String,
+    val appVersion: String,
+    val channel: String,
+    val lastSeen: Long,
+    val email: String,
+)
+
 data class AdminProPost(
     val id: Long,
     val title: String,
@@ -385,6 +394,25 @@ object AdminApi {
 
     suspend fun promoteRelease(target: String, from: String, to: String) {
         call("POST", "/admin/release/promote", JSONObject().put("target", target).put("from", from).put("to", to))
+    }
+
+    suspend fun devices(): List<DeviceItem> {
+        val arr = call("GET", "/admin/devices").optJSONArray("devices") ?: JSONArray()
+        return (0 until arr.length()).map { i ->
+            val o = arr.getJSONObject(i)
+            DeviceItem(
+                deviceId = o.optString("device_id"),
+                label = o.optString("label").ifBlank { "Celular Android" },
+                appVersion = o.optString("app_version"),
+                channel = o.optString("channel", "stable").ifBlank { "stable" },
+                lastSeen = o.optLong("last_seen"),
+                email = o.optString("email"),
+            )
+        }
+    }
+
+    suspend fun setDeviceChannel(deviceId: String, channel: String) {
+        call("POST", "/admin/devices", JSONObject().put("device_id", deviceId).put("channel", channel))
     }
 
     suspend fun generateAutoBriefing() {

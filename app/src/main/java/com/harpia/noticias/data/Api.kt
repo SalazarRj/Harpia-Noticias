@@ -1,5 +1,7 @@
 package com.harpia.noticias.data
 
+import android.os.Build
+import com.harpia.noticias.BuildConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -457,7 +459,8 @@ object Api {
     }
 
     suspend fun checkUpdate(target: String = "app"): UpdateInfo? {
-        val j = get("/api/update?target=${enc(target)}&device_id=${enc(Store.deviceId())}")
+        val lbl = "${Build.MANUFACTURER} ${Build.MODEL}".trim()
+        val j = get("/api/update?target=${enc(target)}&device_id=${enc(Store.deviceId())}&label=${enc(lbl)}&v=${enc(BuildConfig.VERSION_NAME)}")
         val code = j.optInt("version_code", 0)
         val url = j.optString("download_url")
         if (code <= 0 || url.isBlank()) return null
