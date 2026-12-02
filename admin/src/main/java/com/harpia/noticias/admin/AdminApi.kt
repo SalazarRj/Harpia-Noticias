@@ -1,0 +1,214 @@
+package com.harpia.noticias.admin
+
+import android.content.Context
+import android.content.SharedPreferences
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+
+data class JobStatus(val ok: Boolean, val message: String, val lastRun: Long, val lastOk: Long)
+
+data class Status(
+    val version: String,
+    val serverTime: Long,
+    val rss: JobStatus,
+    val finance: JobStatus,
+    val weather: JobStatus,
+    val rssErrors: List<String>,
+    val cacheItems: Int,
+    val articles: Int,
+    val pinned: Int,
+    val sources: Int,
+    val enabledSources: Int,
+    val pushes: Int,
+)
+
+data class Source(
+    val id: Long,
+    val name: String,
+    val url: String,
+    val category: String,
+    val enabled: Boolean,
+    val lastFetch: Long,
+    val lastStatus: String,
+    val itemCount: Int,
+)
+
+data class AdminArticle(
+    val id: Long,
+    val title: String,
+    val link: String,
+    val category: String,
+    val published: Long,
+    val pinned: Boolean,
+    val source: String,
+)
+
+data class SentPush(val id: Long, val title: String, val body: String, val topic: String, val createdAt: Long)
+
+data class FeedTest(val ok: Boolean, val count: Int, val sample: List<String>, val message: String)
+
+class AdminException(message: String) : Exception(message)
+
+object AdminPrefs {
+    private lateinit var p: SharedPreferences
+    fun init(ctx: Context) {
+        if (!::p.isInitialized) p = ctx.applicationContext.getSharedPreferences("admin", Context.MODE_PRIVATE)
+    }
+    var workerUrl: String
+        get() = p.getString("url", "").orEmpty().ifBlank { BuildConfig.WORKER_URL }
+        set(v) = p.edit().putString("url", v.trim()).apply()
+    var adminKey: String
+        get() = p.getString("key", "").orEmpty()
+        set(v) = p.edit().putString("key", v.trim()).apply()
+    val configured: Boolean get() = adminKey.isNotBlank() && !workerUrl.contains("SEU-SUBDOMINIO")
+}
+
+object AdminApi {
+
+    val CATEGORIES = listOf("Brasil", "Economia", "Mercados", "Futebol", "F1", "Esportes", "Mundo", "Tecnologia", "Geral")
+    val TOPICS = listOf("Geral", "Brasil", "Economia", "Mercados", "Finanças", "Futebol", "F1", "Esportes", "Mundo", "Tecnologia")
+
+    private suspend fun call(method: String, path: String, body: JSONObject? = null): JSONObject = withContext(Dispatchers.IO) {
+        val conn = URL(AdminPrefs.workerUrl.trimEnd('/') + path).openConnection() as HttpURLConnection
+        try {
+            conn.requestMethod = method
+            conn.connectTimeout = 15_000
+            conn.readTimeout = 60_000
+            conn.setRequestProperty("Accept", "application/json")
+            conn.setRequestProperty("X-Admin-Key", AdminPrefs.adminKey)
+            if (body != null) {
+                conn.doOutput = true
+                conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+            }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val text = stream?.bufferedReader()?.use { it.readText() } ?: ""
+            if (code !in 200..299) {
+                val msg = runCatching { JSONObject(text).optString("error") }.getOrNull()
+                throw AdminException(msg?.takeIf { it.isNotBlank() } ?: "Erro HTTP $code")
+            }
+            if (text.isBlank()) JSONObject() else JSONObject(text)
+        } catch (e: java.net.UnknownHostException) {
+            throw AdminException("Servidor não encontrado. Confira a URL do Worker.")
+        } catch (e: java.net.SocketTimeoutException) {
+            throw AdminException("O servidor demorou para responder.")
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
+
+    // ---------------------------------------------------------------- status
+
+    suspend fun status() = parseStatus(call("GET", "/admin/status"))
+    suspend fun refresh() = parseStatus(call("POST", "/admin/refresh"))
+    suspend fun clearCache() = parseStatus(call("POST", "/admin/cache/clear"))
+
+    private fun job(o: JSONObject?) = JobStatus(
+        ok = o?.optBoolean("ok") ?: false,
+        message = o?.optString("message").orEmpty(),
+        lastRun = o?.optLong("last_run") ?: 0,
+        lastOk = o?.optLong("last_ok") ?: 0,
+    )
+
+    private fun parseStatus(j: JSONObject): Status {
+        val jobs = j.optJSONObject("jobs")
+        val c = j.optJSONObject("cache") ?: JSONObject()
+        val errs = j.optJSONArray("rss_errors") ?: JSONArray()
+        return Status(
+            version = j.optString("version"),
+            serverTime = j.optLong("server_time", System.currentTimeMillis()),
+            rss = job(jobs?.optJSONObject("rss")),
+            finance = job(jobs?.optJSONObject("finance")),
+            weather = job(jobs?.optJSONObject("weather")),
+            rssErrors = (0 until errs.length()).map { errs.optString(it) },
+            cacheItems = c.optInt("items"),
+            articles = c.optInt("articles"),
+            pinned = c.optInt("pinned"),
+            sources = c.optInt("sources"),
+            enabledSources = c.optInt("enabled_sources"),
+            pushes = c.optInt("pushes"),
+        )
+    }
+
+    // ---------------------------------------------------------------- fontes
+
+    suspend fun sources(): List<Source> {
+        val arr = call("GET", "/admin/sources").optJSONArray("sources") ?: JSONArray()
+        return (0 until arr.length()).map { i ->
+            val o = arr.getJSONObject(i)
+            Source(
+                id = o.optLong("id"),
+                name = o.optString("name"),
+                url = o.optString("url"),
+                category = o.optString("category"),
+                enabled = o.optBoolean("enabled"),
+                lastFetch = o.optLong("last_fetch"),
+                lastStatus = o.optString("last_status"),
+                itemCount = o.optInt("item_count"),
+            )
+        }
+    }
+
+    suspend fun addSource(name: String, url: String, category: String) {
+        call("POST", "/admin/sources", JSONObject().put("name", name).put("url", url).put("category", category).put("enabled", true))
+    }
+
+    suspend fun updateSource(id: Long, name: String? = null, url: String? = null, category: String? = null, enabled: Boolean? = null) {
+        val b = JSONObject()
+        if (name != null) b.put("name", name)
+        if (url != null) b.put("url", url)
+        if (category != null) b.put("category", category)
+        if (enabled != null) b.put("enabled", enabled)
+        call("PUT", "/admin/sources/$id", b)
+    }
+
+    suspend fun deleteSource(id: Long) {
+        call("DELETE", "/admin/sources/$id")
+    }
+
+    suspend fun testFeed(url: String): FeedTest {
+        val j = call("POST", "/admin/sources/test", JSONObject().put("url", url))
+        val s = j.optJSONArray("sample") ?: JSONArray()
+        return FeedTest(j.optBoolean("ok"), j.optInt("count"), (0 until s.length()).map { s.optString(it) }, j.optString("message"))
+    }
+
+    // ---------------------------------------------------------------- curadoria
+
+    suspend fun articles(query: String = "", pinnedOnly: Boolean = false, limit: Int = 40): List<AdminArticle> {
+        val params = mutableListOf("limit=$limit")
+        if (query.isNotBlank()) params += "q=${enc(query)}"
+        if (pinnedOnly) params += "pinned=1"
+        val arr = call("GET", "/admin/articles?" + params.joinToString("&")).optJSONArray("items") ?: JSONArray()
+        return (0 until arr.length()).map { i ->
+            val o = arr.getJSONObject(i)
+            AdminArticle(
+                o.optLong("id"), o.optString("title"), o.optString("link"), o.optString("category"),
+                o.optLong("published"), o.optBoolean("pinned"), o.optString("source"),
+            )
+        }
+    }
+
+    suspend fun setPinned(id: Long, pinned: Boolean) {
+        call("POST", "/admin/articles/$id/pin", JSONObject().put("pinned", pinned))
+    }
+
+    suspend fun sendPush(title: String, body: String, topic: String, link: String) {
+        call("POST", "/admin/push", JSONObject().put("title", title).put("body", body).put("topic", topic).put("link", link))
+    }
+
+    suspend fun pushes(): List<SentPush> {
+        val arr = call("GET", "/admin/push").optJSONArray("items") ?: JSONArray()
+        return (0 until arr.length()).map { i ->
+            val o = arr.getJSONObject(i)
+            SentPush(o.optLong("id"), o.optString("title"), o.optString("body"), o.optString("topic"), o.optLong("created_at"))
+        }
+    }
+}

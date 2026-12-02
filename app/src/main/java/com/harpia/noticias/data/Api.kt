@@ -1,0 +1,198 @@
+package com.harpia.noticias.data
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+
+data class Article(
+    val id: Long,
+    val title: String,
+    val link: String,
+    val summary: String,
+    val image: String,
+    val category: String,
+    val published: Long,
+    val pinned: Boolean,
+    val source: String,
+    val brand: String,
+    val color: String,
+)
+
+data class Weather(
+    val temp: Int,
+    val feels: Int,
+    val description: String,
+    val icon: String,
+    val isDay: Boolean,
+    val max: Int,
+    val min: Int,
+)
+
+data class TickerItem(val label: String, val value: String, val change: Double)
+
+data class Quote(
+    val symbol: String,
+    val name: String,
+    val value: Double,
+    val display: String,
+    val change: Double,
+    val points: List<Double>,
+)
+
+data class Mover(val symbol: String, val name: String, val value: Double, val change: Double)
+
+data class HomeData(
+    val weather: Weather?,
+    val ticker: List<TickerItem>,
+    val featured: List<Article>,
+    val latest: List<Article>,
+)
+
+data class FinanceData(
+    val quotes: List<Quote>,
+    val movers: List<Mover>,
+    val news: List<Article>,
+)
+
+data class PushMsg(val id: Long, val title: String, val body: String, val topic: String, val link: String)
+
+data class PushResult(val latestId: Long, val items: List<PushMsg>)
+
+class ApiException(message: String) : Exception(message)
+
+object Api {
+
+    private fun base(): String = Store.workerUrl().trimEnd('/')
+
+    private suspend fun get(path: String): JSONObject = withContext(Dispatchers.IO) {
+        val conn = URL(base() + path).openConnection() as HttpURLConnection
+        try {
+            conn.connectTimeout = 12_000
+            conn.readTimeout = 20_000
+            conn.setRequestProperty("Accept", "application/json")
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val text = stream?.bufferedReader()?.use { it.readText() } ?: ""
+            if (code !in 200..299) {
+                val msg = runCatching { JSONObject(text).optString("error") }.getOrNull()
+                throw ApiException(msg?.takeIf { it.isNotBlank() } ?: "Erro HTTP $code")
+            }
+            JSONObject(text)
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
+
+    // ---------------------------------------------------------------- endpoints
+
+    suspend fun home(lat: Double?, lon: Double?): HomeData {
+        val q = if (lat != null && lon != null) "?lat=$lat&lon=$lon" else ""
+        val j = get("/api/home$q")
+        Store.cacheHome(j.toString())
+        return parseHome(j)
+    }
+
+    fun cachedHome(): HomeData? = Store.cachedHome()?.let { runCatching { parseHome(JSONObject(it)) }.getOrNull() }
+
+    suspend fun news(category: String?, group: String?, query: String?, before: Long?): List<Article> {
+        val params = mutableListOf("limit=30")
+        if (!category.isNullOrBlank()) params += "category=${enc(category)}"
+        if (!group.isNullOrBlank()) params += "group=${enc(group)}"
+        if (!query.isNullOrBlank()) params += "q=${enc(query)}"
+        if (before != null) params += "before=$before"
+        return parseArticles(get("/api/news?" + params.joinToString("&")).optJSONArray("items"))
+    }
+
+    suspend fun finance(): FinanceData {
+        val j = get("/api/finance")
+        Store.cacheFinance(j.toString())
+        return parseFinance(j)
+    }
+
+    fun cachedFinance(): FinanceData? = Store.cachedFinance()?.let { runCatching { parseFinance(JSONObject(it)) }.getOrNull() }
+
+    suspend fun push(since: Long): PushResult {
+        val j = get("/api/push?since=$since")
+        val arr = j.optJSONArray("items") ?: JSONArray()
+        val items = (0 until arr.length()).map { i ->
+            val o = arr.getJSONObject(i)
+            PushMsg(o.optLong("id"), o.optString("title"), o.optString("body"), o.optString("topic", "Geral"), o.optString("link"))
+        }
+        return PushResult(j.optLong("latest_id"), items)
+    }
+
+    // ---------------------------------------------------------------- parsing
+
+    private fun parseHome(j: JSONObject): HomeData {
+        val w = j.optJSONObject("weather")
+        val weather = w?.let {
+            Weather(
+                temp = it.optInt("temp"),
+                feels = it.optInt("feels"),
+                description = it.optString("description"),
+                icon = it.optString("icon", "cloud"),
+                isDay = it.optBoolean("is_day", true),
+                max = it.optInt("max"),
+                min = it.optInt("min"),
+            )
+        }
+        val t = j.optJSONArray("ticker") ?: JSONArray()
+        val ticker = (0 until t.length()).map { i ->
+            val o = t.getJSONObject(i)
+            TickerItem(o.optString("label"), o.optString("value"), o.optDouble("change", 0.0))
+        }
+        return HomeData(weather, ticker, parseArticles(j.optJSONArray("featured")), parseArticles(j.optJSONArray("latest")))
+    }
+
+    private fun parseFinance(j: JSONObject): FinanceData {
+        val qa = j.optJSONArray("quotes") ?: JSONArray()
+        val quotes = (0 until qa.length()).map { i ->
+            val o = qa.getJSONObject(i)
+            val pa = o.optJSONArray("points") ?: JSONArray()
+            Quote(
+                symbol = o.optString("symbol"),
+                name = o.optString("name"),
+                value = o.optDouble("value", 0.0),
+                display = o.optString("display"),
+                change = o.optDouble("change", 0.0),
+                points = (0 until pa.length()).map { k -> pa.optDouble(k, 0.0) },
+            )
+        }
+        val ma = j.optJSONArray("movers") ?: JSONArray()
+        val movers = (0 until ma.length()).map { i ->
+            val o = ma.getJSONObject(i)
+            Mover(o.optString("symbol"), o.optString("name"), o.optDouble("value", 0.0), o.optDouble("change", 0.0))
+        }
+        return FinanceData(quotes, movers, parseArticles(j.optJSONArray("news")))
+    }
+
+    fun parseArticles(arr: JSONArray?): List<Article> {
+        if (arr == null) return emptyList()
+        return (0 until arr.length()).mapNotNull { i -> arr.optJSONObject(i)?.let { articleFrom(it) } }
+    }
+
+    fun articleFrom(o: JSONObject) = Article(
+        id = o.optLong("id"),
+        title = o.optString("title"),
+        link = o.optString("link"),
+        summary = o.optString("summary"),
+        image = o.optString("image"),
+        category = o.optString("category"),
+        published = o.optLong("published"),
+        pinned = o.optBoolean("pinned"),
+        source = o.optString("source"),
+        brand = o.optString("brand"),
+        color = o.optString("color", "#3F5878"),
+    )
+
+    fun articleToJson(a: Article): JSONObject = JSONObject()
+        .put("id", a.id).put("title", a.title).put("link", a.link).put("summary", a.summary)
+        .put("image", a.image).put("category", a.category).put("published", a.published)
+        .put("pinned", a.pinned).put("source", a.source).put("brand", a.brand).put("color", a.color)
+}

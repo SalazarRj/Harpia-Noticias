@@ -1,0 +1,733 @@
+// Harpia Notícias — Worker (Cloudflare Workers + D1)
+// Rotas públicas: /api/home, /api/news, /api/finance, /api/weather, /api/push, /api/categories
+// Rotas admin (header X-Admin-Key): /admin/status, /admin/refresh, /admin/sources, /admin/articles, /admin/push
+
+import { parseFeed } from "./rss.js";
+
+const VERSION = "0.1";
+const CATEGORIES = ["Brasil", "Economia", "Mercados", "Futebol", "F1", "Esportes", "Mundo", "Tecnologia", "Geral"];
+const SPORT_CATEGORIES = ["Futebol", "F1", "Esportes"];
+const FINANCE_CATEGORIES = ["Economia", "Mercados"];
+const PUSH_TOPICS = ["Geral", ...CATEGORIES.filter((c) => c !== "Geral"), "Finanças"];
+
+const DEFAULT_SOURCES = [
+  ["G1 - Brasil", "https://g1.globo.com/rss/g1/politica/", "Brasil", 1],
+  ["G1 - Economia", "https://g1.globo.com/rss/g1/economia/", "Economia", 1],
+  ["Globo Esporte", "https://ge.globo.com/rss/ge/futebol/", "Futebol", 1],
+  ["ge - Fórmula 1", "https://ge.globo.com/rss/ge/motor/formula-1/", "F1", 1],
+  ["InfoMoney", "https://www.infomoney.com.br/feed/", "Mercados", 1],
+  ["G1 - Mundo", "https://g1.globo.com/rss/g1/mundo/", "Mundo", 1],
+  ["G1 - Tecnologia", "https://g1.globo.com/rss/g1/tecnologia/", "Tecnologia", 1],
+  ["O Globo", "https://oglobo.globo.com/rss/oglobo", "Geral", 0],
+];
+
+const STOCKS = ["PETR4", "VALE3", "ITUB4", "MGLU3", "BBDC4", "BBAS3", "WEGE3", "ABEV3"];
+const FREE_STOCKS = ["PETR4", "VALE3", "ITUB4", "MGLU3"];
+const KEEP_ARTICLES_DAYS = 7;
+const MAX_ARTICLES = 3000;
+
+// ---------------------------------------------------------------- util
+
+const CORS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "GET,POST,PUT,DELETE,OPTIONS",
+  "Access-Control-Allow-Headers": "Content-Type,X-Admin-Key",
+};
+
+function json(data, status = 200, extra = {}) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { "Content-Type": "application/json; charset=utf-8", ...CORS, ...extra },
+  });
+}
+
+const err = (message, status = 400) => json({ error: message }, status);
+const now = () => Date.now();
+
+async function fetchWithTimeout(url, opts = {}, ms = 12000) {
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), ms);
+  try {
+    return await fetch(url, {
+      ...opts,
+      signal: ctrl.signal,
+      headers: { "User-Agent": "Mozilla/5.0 (HarpiaNoticias/" + VERSION + ")", Accept: "*/*", ...(opts.headers || {}) },
+    });
+  } finally {
+    clearTimeout(t);
+  }
+}
+
+async function getJson(url, ms) {
+  const r = await fetchWithTimeout(url, {}, ms);
+  if (!r.ok) throw new Error(`HTTP ${r.status} em ${new URL(url).host}`);
+  return r.json();
+}
+
+function brandFor(name) {
+  const n = (name || "").toLowerCase();
+  if (/(^|\W)(ge|globo esporte)(\W|$)/.test(n) || n.startsWith("ge ")) return { brand: "ge", color: "#06AA48" };
+  if (/\bg1\b/.test(n)) return { brand: "G1", color: "#C4170C" };
+  if (n.includes("o globo")) return { brand: "O GLOBO", color: "#1A4B8C" };
+  if (n.includes("infomoney")) return { brand: "InfoMoney", color: "#0B2F5B" };
+  if (n.includes("uol")) return { brand: "UOL", color: "#E6A100" };
+  if (n.includes("folha")) return { brand: "Folha", color: "#003F7F" };
+  if (n.includes("estad")) return { brand: "Estadão", color: "#1C1C1C" };
+  if (n.includes("cnn")) return { brand: "CNN", color: "#CC0000" };
+  if (n.includes("bbc")) return { brand: "BBC", color: "#B80000" };
+  const word = (name || "?").split(/[\s\-–|]+/)[0].slice(0, 12);
+  let h = 0;
+  for (const c of word) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  const palette = ["#3559E0", "#00897B", "#8E24AA", "#E65100", "#5D4037", "#2E7D32", "#AD1457", "#455A64"];
+  return { brand: word, color: palette[h % palette.length] };
+}
+
+// ---------------------------------------------------------------- schema
+
+let schemaReady = false;
+
+async function ensureSchema(env) {
+  if (schemaReady) return;
+  const db = env.DB;
+  await db.batch([
+    db.prepare(`CREATE TABLE IF NOT EXISTS sources (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, url TEXT NOT NULL UNIQUE,
+      category TEXT NOT NULL DEFAULT 'Geral', enabled INTEGER NOT NULL DEFAULT 1,
+      last_fetch INTEGER DEFAULT 0, last_status TEXT DEFAULT '', item_count INTEGER DEFAULT 0,
+      created_at INTEGER NOT NULL)`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS articles (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, source_id INTEGER NOT NULL, title TEXT NOT NULL,
+      link TEXT NOT NULL UNIQUE, summary TEXT DEFAULT '', image TEXT DEFAULT '',
+      category TEXT NOT NULL, published INTEGER NOT NULL, fetched_at INTEGER NOT NULL,
+      pinned INTEGER NOT NULL DEFAULT 0, pinned_at INTEGER DEFAULT 0, hidden INTEGER NOT NULL DEFAULT 0)`),
+    db.prepare(`CREATE INDEX IF NOT EXISTS idx_articles_pub ON articles(published DESC)`),
+    db.prepare(`CREATE INDEX IF NOT EXISTS idx_articles_cat ON articles(category, published DESC)`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS pushes (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, body TEXT NOT NULL,
+      topic TEXT NOT NULL DEFAULT 'Geral', link TEXT DEFAULT '', created_at INTEGER NOT NULL)`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL, updated_at INTEGER NOT NULL)`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS finance_history (
+      symbol TEXT NOT NULL, value REAL NOT NULL, ts INTEGER NOT NULL)`),
+    db.prepare(`CREATE INDEX IF NOT EXISTS idx_fin_hist ON finance_history(symbol, ts)`),
+  ]);
+  const c = await db.prepare("SELECT COUNT(*) AS n FROM sources").first();
+  if (!c || c.n === 0) {
+    const t = now();
+    await db.batch(
+      DEFAULT_SOURCES.map(([name, url, cat, en]) =>
+        db.prepare("INSERT OR IGNORE INTO sources (name,url,category,enabled,created_at) VALUES (?,?,?,?,?)").bind(name, url, cat, en, t)
+      )
+    );
+  }
+  schemaReady = true;
+}
+
+async function kvGet(env, k) {
+  const r = await env.DB.prepare("SELECT v, updated_at FROM kv WHERE k=?").bind(k).first();
+  if (!r) return null;
+  try {
+    return { value: JSON.parse(r.v), updated_at: r.updated_at };
+  } catch {
+    return null;
+  }
+}
+
+async function kvSet(env, k, value) {
+  await env.DB.prepare("INSERT INTO kv (k,v,updated_at) VALUES (?,?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v, updated_at=excluded.updated_at")
+    .bind(k, JSON.stringify(value), now())
+    .run();
+}
+
+async function setJob(env, job, ok, message) {
+  const prev = (await kvGet(env, "job:" + job))?.value || {};
+  await kvSet(env, "job:" + job, {
+    ok,
+    message: message || (ok ? "OK" : "Erro"),
+    last_run: now(),
+    last_ok: ok ? now() : prev.last_ok || 0,
+  });
+}
+
+// ---------------------------------------------------------------- jobs: RSS
+
+async function fetchSource(env, src) {
+  const r = await fetchWithTimeout(src.url, { headers: { Accept: "application/rss+xml, application/atom+xml, application/xml, text/xml, */*" } });
+  if (!r.ok) throw new Error("HTTP " + r.status);
+  const xml = await r.text();
+  const items = parseFeed(xml).slice(0, 40);
+  if (!items.length) throw new Error("Feed vazio ou inválido");
+  const t = now();
+  const stmt = env.DB.prepare(
+    `INSERT INTO articles (source_id,title,link,summary,image,category,published,fetched_at)
+     VALUES (?,?,?,?,?,?,?,?)
+     ON CONFLICT(link) DO UPDATE SET title=excluded.title, summary=excluded.summary,
+       image=CASE WHEN excluded.image<>'' THEN excluded.image ELSE articles.image END,
+       category=excluded.category, source_id=excluded.source_id`
+  );
+  await env.DB.batch(
+    items.map((it) =>
+      stmt.bind(src.id, it.title, it.link, it.summary, it.image, src.category, it.published && it.published <= t + 3600e3 ? it.published : t, t)
+    )
+  );
+  return items.length;
+}
+
+async function runRss(env, onlyId) {
+  const q = onlyId
+    ? env.DB.prepare("SELECT * FROM sources WHERE id=?").bind(onlyId)
+    : env.DB.prepare("SELECT * FROM sources WHERE enabled=1");
+  const { results: sources } = await q.all();
+  let ok = 0, fail = 0, total = 0;
+  const errors = [];
+  // até 6 fontes em paralelo
+  for (let i = 0; i < sources.length; i += 6) {
+    const chunk = sources.slice(i, i + 6);
+    const res = await Promise.allSettled(chunk.map((s) => fetchSource(env, s)));
+    const upd = [];
+    res.forEach((r, j) => {
+      const s = chunk[j];
+      if (r.status === "fulfilled") {
+        ok++;
+        total += r.value;
+        upd.push(env.DB.prepare("UPDATE sources SET last_fetch=?, last_status='OK', item_count=? WHERE id=?").bind(now(), r.value, s.id));
+      } else {
+        fail++;
+        const msg = String(r.reason?.message || r.reason).slice(0, 120);
+        errors.push(`${s.name}: ${msg}`);
+        upd.push(env.DB.prepare("UPDATE sources SET last_fetch=?, last_status=? WHERE id=?").bind(now(), "Erro: " + msg, s.id));
+      }
+    });
+    if (upd.length) await env.DB.batch(upd);
+  }
+  if (!onlyId) {
+    const cutoff = now() - KEEP_ARTICLES_DAYS * 86400e3;
+    await env.DB.batch([
+      env.DB.prepare("DELETE FROM articles WHERE pinned=0 AND published < ?").bind(cutoff),
+      env.DB.prepare(
+        `DELETE FROM articles WHERE pinned=0 AND id NOT IN (SELECT id FROM articles ORDER BY published DESC LIMIT ${MAX_ARTICLES})`
+      ),
+    ]);
+    const okAll = sources.length === 0 || ok > 0;
+    const message = sources.length === 0 ? "Nenhuma fonte ativa" : fail ? `${ok}/${sources.length} fontes OK` : "OK";
+    await setJob(env, "rss", okAll, message);
+    if (errors.length) await kvSet(env, "rss:errors", errors.slice(0, 20));
+    else await kvSet(env, "rss:errors", []);
+  }
+  return { ok, fail, total, errors };
+}
+
+// ---------------------------------------------------------------- jobs: finanças
+
+function fmtBRL(v, digits = 2) {
+  return "R$ " + Number(v).toLocaleString("pt-BR", { minimumFractionDigits: digits, maximumFractionDigits: digits });
+}
+function fmtPts(v) {
+  return Math.round(Number(v)).toLocaleString("pt-BR") + " pts";
+}
+
+async function fetchIbovespa(env) {
+  const token = env.BRAPI_TOKEN ? `?token=${env.BRAPI_TOKEN}` : "";
+  try {
+    const d = await getJson(`https://brapi.dev/api/quote/%5EBVSP${token}`, 10000);
+    const q = d.results?.[0];
+    if (q && q.regularMarketPrice) return { value: q.regularMarketPrice, change: q.regularMarketChangePercent ?? 0 };
+  } catch (_) {}
+  const d = await getJson("https://query1.finance.yahoo.com/v8/finance/chart/%5EBVSP?range=1d&interval=15m", 10000);
+  const m = d.chart?.result?.[0]?.meta;
+  if (!m?.regularMarketPrice) throw new Error("Ibovespa indisponível");
+  const prev = m.chartPreviousClose || m.previousClose || m.regularMarketPrice;
+  return { value: m.regularMarketPrice, change: ((m.regularMarketPrice - prev) / prev) * 100 };
+}
+
+async function fetchStocks(env) {
+  const list = env.BRAPI_TOKEN ? STOCKS : FREE_STOCKS;
+  const token = env.BRAPI_TOKEN ? `?token=${env.BRAPI_TOKEN}` : "";
+  const out = [];
+  try {
+    const d = await getJson(`https://brapi.dev/api/quote/${list.join(",")}${token}`, 10000);
+    for (const q of d.results || []) {
+      if (q.regularMarketPrice == null) continue;
+      out.push({ symbol: q.symbol, name: q.shortName || q.symbol, value: q.regularMarketPrice, change: q.regularMarketChangePercent ?? 0 });
+    }
+  } catch (_) {
+    // brapi sem token às vezes só aceita 1 ticker por chamada
+    const res = await Promise.allSettled(list.map((s) => getJson(`https://brapi.dev/api/quote/${s}${token}`, 8000)));
+    for (const r of res) {
+      const q = r.status === "fulfilled" ? r.value.results?.[0] : null;
+      if (q?.regularMarketPrice != null)
+        out.push({ symbol: q.symbol, name: q.shortName || q.symbol, value: q.regularMarketPrice, change: q.regularMarketChangePercent ?? 0 });
+    }
+  }
+  return out;
+}
+
+async function runFinance(env) {
+  const quotes = [];
+  const problems = [];
+  try {
+    const d = await getJson("https://economia.awesomeapi.com.br/json/last/USD-BRL,EUR-BRL,BTC-BRL", 10000);
+    const map = [
+      ["USDBRL", "USD", "Dólar", 2],
+      ["EURBRL", "EUR", "Euro", 2],
+      ["BTCBRL", "BTC", "Bitcoin", 0],
+    ];
+    for (const [k, sym, name, dg] of map) {
+      const q = d[k];
+      if (!q) continue;
+      const v = parseFloat(q.bid);
+      quotes.push({ symbol: sym, name, value: v, display: fmtBRL(v, dg), change: parseFloat(q.pctChange) || 0 });
+    }
+  } catch (e) {
+    problems.push("Câmbio: " + e.message);
+  }
+  try {
+    const ib = await fetchIbovespa(env);
+    quotes.unshift({ symbol: "IBOV", name: "Ibovespa", value: ib.value, display: fmtPts(ib.value), change: ib.change });
+  } catch (e) {
+    problems.push("Ibovespa: " + e.message);
+  }
+  let stocks = [];
+  try {
+    stocks = await fetchStocks(env);
+  } catch (e) {
+    problems.push("Ações: " + e.message);
+  }
+  if (!quotes.length && !stocks.length) {
+    await setJob(env, "finance", false, problems.join(" | ") || "Sem dados");
+    return;
+  }
+  // ordem fixa: IBOV, USD, BTC, EUR
+  const order = { IBOV: 0, USD: 1, BTC: 2, EUR: 3 };
+  quotes.sort((a, b) => (order[a.symbol] ?? 9) - (order[b.symbol] ?? 9));
+  const prev = (await kvGet(env, "finance"))?.value || {};
+  const keepOld = (list, old) => {
+    const have = new Set(list.map((q) => q.symbol));
+    return [...list, ...(old || []).filter((q) => !have.has(q.symbol))];
+  };
+  await kvSet(env, "finance", {
+    quotes: keepOld(quotes, prev.quotes),
+    stocks: stocks.length ? stocks : prev.stocks || [],
+    updated_at: now(),
+  });
+  const t = now();
+  await env.DB.batch([
+    ...quotes.map((q) => env.DB.prepare("INSERT INTO finance_history (symbol,value,ts) VALUES (?,?,?)").bind(q.symbol, q.value, t)),
+    env.DB.prepare("DELETE FROM finance_history WHERE ts < ?").bind(t - 3 * 86400e3),
+  ]);
+  await setJob(env, "finance", true, problems.length ? "Parcial: " + problems.join(" | ") : "OK");
+}
+
+// ---------------------------------------------------------------- jobs: clima
+
+const WEATHER = {
+  0: ["Céu limpo", "sun"], 1: ["Predomínio de sol", "sun"], 2: ["Parcialmente nublado", "partly"], 3: ["Nublado", "cloud"],
+  45: ["Neblina", "fog"], 48: ["Neblina", "fog"], 51: ["Garoa fraca", "drizzle"], 53: ["Garoa", "drizzle"], 55: ["Garoa forte", "drizzle"],
+  56: ["Garoa congelante", "drizzle"], 57: ["Garoa congelante", "drizzle"], 61: ["Chuva fraca", "rain"], 63: ["Chuva", "rain"],
+  65: ["Chuva forte", "rain"], 66: ["Chuva congelante", "rain"], 67: ["Chuva congelante", "rain"], 71: ["Neve fraca", "snow"],
+  73: ["Neve", "snow"], 75: ["Neve forte", "snow"], 77: ["Granizo fino", "snow"], 80: ["Pancadas de chuva", "rain"],
+  81: ["Pancadas de chuva", "rain"], 82: ["Pancadas fortes", "rain"], 85: ["Neve", "snow"], 86: ["Neve forte", "snow"],
+  95: ["Trovoadas", "storm"], 96: ["Trovoadas com granizo", "storm"], 99: ["Trovoadas com granizo", "storm"],
+};
+
+async function getWeather(env, lat, lon, force = false) {
+  const la = Math.round(lat * 10) / 10;
+  const lo = Math.round(lon * 10) / 10;
+  const key = `weather:${la},${lo}`;
+  const cached = await kvGet(env, key);
+  if (!force && cached && now() - cached.updated_at < 20 * 60e3) return cached.value;
+  const d = await getJson(
+    `https://api.open-meteo.com/v1/forecast?latitude=${la}&longitude=${lo}&current=temperature_2m,weather_code,is_day,relative_humidity_2m,apparent_temperature&daily=temperature_2m_max,temperature_2m_min&forecast_days=1&timezone=auto`,
+    10000
+  );
+  const c = d.current;
+  const [desc, icon] = WEATHER[c.weather_code] || ["—", "cloud"];
+  const w = {
+    temp: Math.round(c.temperature_2m),
+    feels: Math.round(c.apparent_temperature),
+    humidity: c.relative_humidity_2m,
+    description: desc,
+    icon,
+    is_day: c.is_day === 1,
+    max: Math.round(d.daily?.temperature_2m_max?.[0] ?? c.temperature_2m),
+    min: Math.round(d.daily?.temperature_2m_min?.[0] ?? c.temperature_2m),
+    updated_at: now(),
+  };
+  await kvSet(env, key, w);
+  return w;
+}
+
+function defaultLatLon(env) {
+  return [parseFloat(env.DEFAULT_LAT || "-23.55"), parseFloat(env.DEFAULT_LON || "-46.63")];
+}
+
+async function runWeather(env) {
+  try {
+    const [la, lo] = defaultLatLon(env);
+    await getWeather(env, la, lo, true);
+    await setJob(env, "weather", true, "OK");
+  } catch (e) {
+    await setJob(env, "weather", false, String(e.message || e));
+  }
+}
+
+async function runAll(env) {
+  const results = await Promise.allSettled([runRss(env), runFinance(env), runWeather(env)]);
+  if (results[0].status === "rejected") await setJob(env, "rss", false, String(results[0].reason?.message || results[0].reason));
+  if (results[1].status === "rejected") await setJob(env, "finance", false, String(results[1].reason?.message || results[1].reason));
+}
+
+// ---------------------------------------------------------------- consultas
+
+const ARTICLE_COLS = `a.id, a.title, a.link, a.summary, a.image, a.category, a.published, a.pinned, s.name AS source`;
+
+function shapeArticle(r) {
+  const b = brandFor(r.source);
+  return {
+    id: r.id,
+    title: r.title,
+    link: r.link,
+    summary: r.summary || "",
+    image: r.image || "",
+    category: r.category,
+    published: r.published,
+    pinned: !!r.pinned,
+    source: r.source || "",
+    brand: b.brand,
+    color: b.color,
+  };
+}
+
+async function queryArticles(env, { categories, q, limit = 30, before, withImage, includeHidden = false, pinnedOnly = false }) {
+  const where = [];
+  const binds = [];
+  if (!includeHidden) where.push("a.hidden=0");
+  if (pinnedOnly) where.push("a.pinned=1");
+  if (categories && categories.length) {
+    where.push(`a.category IN (${categories.map(() => "?").join(",")})`);
+    binds.push(...categories);
+  }
+  if (q) {
+    where.push("(a.title LIKE ? OR a.summary LIKE ?)");
+    binds.push(`%${q}%`, `%${q}%`);
+  }
+  if (before) {
+    where.push("a.published < ?");
+    binds.push(Number(before));
+  }
+  if (withImage) where.push("a.image <> ''");
+  const sql = `SELECT ${ARTICLE_COLS} FROM articles a LEFT JOIN sources s ON s.id=a.source_id
+    ${where.length ? "WHERE " + where.join(" AND ") : ""}
+    ORDER BY ${pinnedOnly ? "a.pinned_at DESC" : "a.published DESC"} LIMIT ${Math.min(Math.max(1, Number(limit) || 30), 100)}`;
+  const { results } = await env.DB.prepare(sql).bind(...binds).all();
+  return results.map(shapeArticle);
+}
+
+async function financeData(env) {
+  const f = (await kvGet(env, "finance"))?.value || { quotes: [], stocks: [] };
+  const since = now() - 30 * 3600e3;
+  const { results } = await env.DB.prepare("SELECT symbol, value FROM finance_history WHERE ts > ? ORDER BY ts ASC").bind(since).all();
+  const hist = {};
+  for (const r of results) (hist[r.symbol] ||= []).push(r.value);
+  const quotes = (f.quotes || []).map((q) => {
+    let pts = hist[q.symbol] || [];
+    if (pts.length > 60) {
+      const step = pts.length / 60;
+      pts = Array.from({ length: 60 }, (_, i) => pts[Math.floor(i * step)]).concat(pts[pts.length - 1]);
+    }
+    return { ...q, points: pts };
+  });
+  const movers = [...(f.stocks || [])].sort((a, b) => b.change - a.change);
+  return { quotes, movers, updated_at: f.updated_at || 0 };
+}
+
+function tickerFrom(fin) {
+  return fin.quotes.map((q) => ({
+    label: q.symbol === "USD" ? "Dólar" : q.symbol === "EUR" ? "Euro" : q.symbol,
+    value: q.symbol === "USD" || q.symbol === "EUR" ? q.display : "",
+    change: q.change,
+  }));
+}
+
+async function weatherFor(env, url) {
+  const la = parseFloat(url.searchParams.get("lat"));
+  const lo = parseFloat(url.searchParams.get("lon"));
+  const [dla, dlo] = defaultLatLon(env);
+  try {
+    return await getWeather(env, Number.isFinite(la) ? la : dla, Number.isFinite(lo) ? lo : dlo);
+  } catch (e) {
+    return null;
+  }
+}
+
+// ---------------------------------------------------------------- rotas
+
+async function handlePublic(env, url, path) {
+  if (path === "/api/categories") {
+    return json({ categories: CATEGORIES, sports: SPORT_CATEGORIES, finance: FINANCE_CATEGORIES, topics: PUSH_TOPICS });
+  }
+  if (path === "/api/home") {
+    const [pinned, withImg, latest, fin, weather] = await Promise.all([
+      queryArticles(env, { pinnedOnly: true, limit: 5 }),
+      queryArticles(env, { withImage: true, limit: 10 }),
+      queryArticles(env, { limit: 25 }),
+      financeData(env),
+      weatherFor(env, url),
+    ]);
+    const seen = new Set();
+    const featured = [];
+    for (const a of [...pinned, ...withImg]) {
+      if (seen.has(a.id)) continue;
+      seen.add(a.id);
+      featured.push(a);
+      if (featured.length >= 8) break;
+    }
+    return json(
+      { weather, ticker: tickerFrom(fin), featured, latest: latest.filter((a) => !seen.has(a.id)) },
+      200,
+      { "Cache-Control": "public, max-age=60" }
+    );
+  }
+  if (path === "/api/news") {
+    const cat = url.searchParams.get("category");
+    const group = url.searchParams.get("group");
+    let categories = cat && cat !== "Tudo" ? cat.split(",") : null;
+    if (!categories && group === "sports") categories = SPORT_CATEGORIES;
+    if (!categories && group === "finance") categories = FINANCE_CATEGORIES;
+    const items = await queryArticles(env, {
+      categories,
+      q: (url.searchParams.get("q") || "").trim().slice(0, 80) || null,
+      limit: url.searchParams.get("limit") || 30,
+      before: url.searchParams.get("before"),
+    });
+    return json({ items }, 200, { "Cache-Control": "public, max-age=60" });
+  }
+  if (path === "/api/finance") {
+    const [fin, news] = await Promise.all([financeData(env), queryArticles(env, { categories: FINANCE_CATEGORIES, limit: 20 })]);
+    return json({ ...fin, news }, 200, { "Cache-Control": "public, max-age=60" });
+  }
+  if (path === "/api/weather") {
+    const w = await weatherFor(env, url);
+    return w ? json(w) : err("Clima indisponível", 503);
+  }
+  if (path === "/api/push") {
+    const since = Number(url.searchParams.get("since") || 0);
+    const latest = await env.DB.prepare("SELECT COALESCE(MAX(id),0) AS id FROM pushes").first();
+    const { results } = await env.DB.prepare(
+      "SELECT id,title,body,topic,link,created_at FROM pushes WHERE id > ? AND created_at > ? ORDER BY id ASC LIMIT 20"
+    )
+      .bind(since, now() - 2 * 86400e3)
+      .all();
+    return json({ latest_id: latest?.id || 0, items: results });
+  }
+  if (path === "/" || path === "/api") {
+    return json({ name: "Harpia Notícias Worker", version: VERSION, ok: true });
+  }
+  return null;
+}
+
+async function readBody(request) {
+  try {
+    return await request.json();
+  } catch {
+    return {};
+  }
+}
+
+async function adminStatus(env) {
+  const [rss, finance, weather, errors, counts] = await Promise.all([
+    kvGet(env, "job:rss"),
+    kvGet(env, "job:finance"),
+    kvGet(env, "job:weather"),
+    kvGet(env, "rss:errors"),
+    env.DB.prepare(
+      `SELECT (SELECT COUNT(*) FROM articles) AS articles, (SELECT COUNT(*) FROM articles WHERE pinned=1) AS pinned,
+              (SELECT COUNT(*) FROM sources) AS sources, (SELECT COUNT(*) FROM sources WHERE enabled=1) AS enabled,
+              (SELECT COUNT(*) FROM pushes) AS pushes, (SELECT COUNT(*) FROM kv) AS kv,
+              (SELECT COUNT(*) FROM finance_history) AS history`
+    ).first(),
+  ]);
+  const job = (j) => j?.value || { ok: false, message: "Ainda não executado", last_run: 0, last_ok: 0 };
+  return {
+    version: VERSION,
+    server_time: now(),
+    jobs: { rss: job(rss), finance: job(finance), weather: job(weather) },
+    rss_errors: errors?.value || [],
+    cache: {
+      items: (counts.articles || 0) + (counts.kv || 0) + (counts.history || 0),
+      articles: counts.articles,
+      pinned: counts.pinned,
+      sources: counts.sources,
+      enabled_sources: counts.enabled,
+      pushes: counts.pushes,
+    },
+  };
+}
+
+async function handleAdmin(env, request, url, path) {
+  const key = request.headers.get("X-Admin-Key") || "";
+  if (!env.ADMIN_KEY) return err("ADMIN_KEY não configurada no Worker", 500);
+  if (key !== env.ADMIN_KEY) return err("Chave de admin inválida", 401);
+  const m = request.method;
+
+  if (path === "/admin/status" && m === "GET") return json(await adminStatus(env));
+
+  if (path === "/admin/refresh" && m === "POST") {
+    await runAll(env);
+    return json(await adminStatus(env));
+  }
+
+  if (path === "/admin/cache/clear" && m === "POST") {
+    await env.DB.batch([
+      env.DB.prepare("DELETE FROM articles WHERE pinned=0"),
+      env.DB.prepare("DELETE FROM kv WHERE k LIKE 'weather:%'"),
+    ]);
+    return json(await adminStatus(env));
+  }
+
+  if (path === "/admin/sources" && m === "GET") {
+    const { results } = await env.DB.prepare("SELECT * FROM sources ORDER BY enabled DESC, name ASC").all();
+    return json({ sources: results.map((s) => ({ ...s, enabled: !!s.enabled, ...brandFor(s.name) })), categories: CATEGORIES });
+  }
+
+  if (path === "/admin/sources/test" && m === "POST") {
+    const b = await readBody(request);
+    if (!/^https?:\/\//i.test(b.url || "")) return err("URL inválida");
+    try {
+      const r = await fetchWithTimeout(b.url);
+      if (!r.ok) return json({ ok: false, message: "HTTP " + r.status });
+      const items = parseFeed(await r.text());
+      return json({ ok: items.length > 0, count: items.length, sample: items.slice(0, 3).map((i) => i.title), message: items.length ? "OK" : "Nenhum item encontrado" });
+    } catch (e) {
+      return json({ ok: false, message: String(e.message || e) });
+    }
+  }
+
+  if (path === "/admin/sources" && m === "POST") {
+    const b = await readBody(request);
+    const name = String(b.name || "").trim().slice(0, 80);
+    const surl = String(b.url || "").trim();
+    const cat = CATEGORIES.includes(b.category) ? b.category : "Geral";
+    if (!name || !/^https?:\/\//i.test(surl)) return err("Nome e URL válidos são obrigatórios");
+    try {
+      const r = await env.DB.prepare("INSERT INTO sources (name,url,category,enabled,created_at) VALUES (?,?,?,?,?) RETURNING id")
+        .bind(name, surl, cat, b.enabled === false ? 0 : 1, now())
+        .first();
+      if (b.enabled !== false) {
+        try {
+          await runRss(env, r.id);
+        } catch (_) {}
+      }
+      return json({ ok: true, id: r.id });
+    } catch (e) {
+      return err(/UNIQUE/i.test(String(e)) ? "Essa URL já está cadastrada" : String(e.message || e));
+    }
+  }
+
+  const sm = path.match(/^\/admin\/sources\/(\d+)$/);
+  if (sm) {
+    const id = Number(sm[1]);
+    if (m === "DELETE") {
+      await env.DB.batch([
+        env.DB.prepare("DELETE FROM articles WHERE source_id=? AND pinned=0").bind(id),
+        env.DB.prepare("DELETE FROM sources WHERE id=?").bind(id),
+      ]);
+      return json({ ok: true });
+    }
+    if (m === "PUT") {
+      const b = await readBody(request);
+      const cur = await env.DB.prepare("SELECT * FROM sources WHERE id=?").bind(id).first();
+      if (!cur) return err("Fonte não encontrada", 404);
+      const name = b.name != null ? String(b.name).trim().slice(0, 80) : cur.name;
+      const surl = b.url != null ? String(b.url).trim() : cur.url;
+      const cat = b.category != null && CATEGORIES.includes(b.category) ? b.category : cur.category;
+      const enabled = b.enabled != null ? (b.enabled ? 1 : 0) : cur.enabled;
+      if (!name || !/^https?:\/\//i.test(surl)) return err("Nome e URL válidos são obrigatórios");
+      try {
+        await env.DB.prepare("UPDATE sources SET name=?, url=?, category=?, enabled=? WHERE id=?").bind(name, surl, cat, enabled, id).run();
+      } catch (e) {
+        return err(/UNIQUE/i.test(String(e)) ? "Essa URL já está cadastrada" : String(e.message || e));
+      }
+      if (cat !== cur.category) await env.DB.prepare("UPDATE articles SET category=? WHERE source_id=?").bind(cat, id).run();
+      if (enabled && (!cur.enabled || surl !== cur.url)) {
+        try {
+          await runRss(env, id);
+        } catch (_) {}
+      }
+      return json({ ok: true });
+    }
+  }
+
+  if (path === "/admin/articles" && m === "GET") {
+    const items = await queryArticles(env, {
+      q: (url.searchParams.get("q") || "").trim() || null,
+      limit: url.searchParams.get("limit") || 40,
+      pinnedOnly: url.searchParams.get("pinned") === "1",
+      includeHidden: true,
+    });
+    return json({ items });
+  }
+
+  const am = path.match(/^\/admin\/articles\/(\d+)\/(pin|hide)$/);
+  if (am && m === "POST") {
+    const b = await readBody(request);
+    const id = Number(am[1]);
+    if (am[2] === "pin") {
+      const on = b.pinned !== false;
+      await env.DB.prepare("UPDATE articles SET pinned=?, pinned_at=? WHERE id=?").bind(on ? 1 : 0, on ? now() : 0, id).run();
+    } else {
+      await env.DB.prepare("UPDATE articles SET hidden=? WHERE id=?").bind(b.hidden === false ? 0 : 1, id).run();
+    }
+    return json({ ok: true });
+  }
+
+  if (path === "/admin/push" && m === "GET") {
+    const { results } = await env.DB.prepare("SELECT * FROM pushes ORDER BY id DESC LIMIT 30").all();
+    return json({ items: results, topics: PUSH_TOPICS });
+  }
+
+  if (path === "/admin/push" && m === "POST") {
+    const b = await readBody(request);
+    const title = String(b.title || "").trim().slice(0, 120);
+    const body = String(b.body || "").trim().slice(0, 500);
+    const topic = PUSH_TOPICS.includes(b.topic) ? b.topic : "Geral";
+    const link = /^https?:\/\//i.test(b.link || "") ? b.link : "";
+    if (!title || !body) return err("Título e mensagem são obrigatórios");
+    const r = await env.DB.prepare("INSERT INTO pushes (title,body,topic,link,created_at) VALUES (?,?,?,?,?) RETURNING id")
+      .bind(title, body, topic, link, now())
+      .first();
+    return json({ ok: true, id: r.id });
+  }
+
+  return err("Rota não encontrada", 404);
+}
+
+export default {
+  async fetch(request, env, ctx) {
+    if (request.method === "OPTIONS") return new Response(null, { headers: CORS });
+    const url = new URL(request.url);
+    const path = url.pathname.replace(/\/+$/, "") || "/";
+    try {
+      await ensureSchema(env);
+      if (path.startsWith("/admin")) return await handleAdmin(env, request, url, path);
+      if (request.method === "GET") {
+        // primeira execução: popula em segundo plano
+        const res = await handlePublic(env, url, path);
+        if (res) {
+          if (path === "/api/home") {
+            const j = await kvGet(env, "job:rss");
+            if (!j || now() - j.value.last_run > 30 * 60e3) ctx.waitUntil(runAll(env));
+          }
+          return res;
+        }
+      }
+      return err("Rota não encontrada", 404);
+    } catch (e) {
+      return err("Erro interno: " + String(e.message || e), 500);
+    }
+  },
+
+  async scheduled(event, env, ctx) {
+    await ensureSchema(env);
+    ctx.waitUntil(runAll(env));
+  },
+};

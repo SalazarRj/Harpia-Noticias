@@ -1,0 +1,22 @@
+name = "harpia-noticias"
+main = "src/index.js"
+compatibility_date = "2024-11-01"
+
+# A cada 10 minutos: RSS, cotações e clima
+[triggers]
+crons = ["*/10 * * * *"]
+
+[vars]
+# Cidade padrão do clima (São Paulo). O app manda a localização do usuário quando permitido.
+DEFAULT_LAT = "-23.55"
+DEFAULT_LON = "-46.63"
+
+# O workflow deploy-worker.yml preenche o database_id automaticamente.
+[[d1_databases]]
+binding = "DB"
+database_name = "harpia-noticias"
+database_id = "__D1_DATABASE_ID__"
+
+# Segredos (wrangler secret put):
+#   ADMIN_KEY   -> chave usada pelo app admin (obrigatória)
+#   BRAPI_TOKEN -> opcional, libera mais ações/índices na brapi.dev

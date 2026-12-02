@@ -1,0 +1,200 @@
+package com.harpia.noticias
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.pm.PackageManager
+import android.location.Location
+import android.location.LocationManager
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Article as ArticleFilled
+import androidx.compose.material.icons.filled.SportsSoccer
+import androidx.compose.material.icons.filled.TrendingUp
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Article as ArticleOutlined
+import androidx.compose.material.icons.outlined.SportsSoccer
+import androidx.compose.material.icons.outlined.TrendingUp
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import com.harpia.noticias.data.Article
+import com.harpia.noticias.data.Store
+import com.harpia.noticias.push.PushWorker
+import com.harpia.noticias.ui.Chip
+import com.harpia.noticias.ui.FinanceScreen
+import com.harpia.noticias.ui.FinanceState
+import com.harpia.noticias.ui.HomeScreen
+import com.harpia.noticias.ui.HomeState
+import com.harpia.noticias.ui.LocalNewsColors
+import com.harpia.noticias.ui.NewsScreen
+import com.harpia.noticias.ui.NewsState
+import com.harpia.noticias.ui.NewsTheme
+import com.harpia.noticias.ui.ProfileScreen
+import com.harpia.noticias.ui.openLink
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        Store.init(this)
+        enableEdgeToEdge()
+        setContent { NewsTheme { NewsApp() } }
+    }
+}
+
+private data class Tab(val label: String, val icon: ImageVector, val selectedIcon: ImageVector)
+
+private val TABS = listOf(
+    Tab("Início", Icons.Outlined.Home, Icons.Filled.Home),
+    Tab("Notícias", Icons.Outlined.ArticleOutlined, Icons.Filled.ArticleFilled),
+    Tab("Esportes", Icons.Outlined.SportsSoccer, Icons.Filled.SportsSoccer),
+    Tab("Finanças", Icons.Outlined.TrendingUp, Icons.Filled.TrendingUp),
+)
+
+private fun hasPermission(ctx: Context, p: String) = ContextCompat.checkSelfPermission(ctx, p) == PackageManager.PERMISSION_GRANTED
+
+@SuppressLint("MissingPermission")
+private fun lastLocation(ctx: Context): Location? {
+    if (!hasPermission(ctx, Manifest.permission.ACCESS_COARSE_LOCATION)) return null
+    val lm = ctx.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return null
+    return try {
+        listOf(LocationManager.NETWORK_PROVIDER, LocationManager.PASSIVE_PROVIDER, LocationManager.GPS_PROVIDER)
+            .mapNotNull { runCatching { lm.getLastKnownLocation(it) }.getOrNull() }
+            .maxByOrNull { it.time }
+    } catch (_: SecurityException) {
+        null
+    }
+}
+
+@Composable
+private fun NewsApp() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var tab by rememberSaveable { mutableIntStateOf(0) }
+    var showProfile by rememberSaveable { mutableStateOf(false) }
+
+    val home = remember { HomeState(scope) }
+    val news = remember {
+        NewsState(
+            scope, null,
+            listOf(
+                Chip("Tudo", null), Chip("Brasil", "Brasil"), Chip("Economia", "Economia"), Chip("Futebol", "Futebol"),
+                Chip("F1", "F1"), Chip("Mercados", "Mercados"), Chip("Mundo", "Mundo"), Chip("Tecnologia", "Tecnologia"),
+            ),
+        )
+    }
+    val sports = remember {
+        NewsState(scope, "sports", listOf(Chip("Tudo", null), Chip("Futebol", "Futebol"), Chip("F1", "F1"), Chip("Mais esportes", "Esportes")))
+    }
+    val finance = remember { FinanceState(scope) }
+
+    var hasLocation by remember { mutableStateOf(hasPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION)) }
+
+    fun reloadHome() {
+        lastLocation(context)?.let { home.lat = it.latitude; home.lon = it.longitude }
+        home.load()
+    }
+
+    val locationLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        hasLocation = granted
+        if (granted) reloadHome()
+    }
+    val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
+    fun askNotifications(force: Boolean) {
+        if (Build.VERSION.SDK_INT >= 33 && !hasPermission(context, Manifest.permission.POST_NOTIFICATIONS)) {
+            if (force || !Store.askedNotificationPermission()) {
+                Store.setAskedNotificationPermission()
+                notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        reloadHome()
+        askNotifications(false)
+    }
+
+    val onOpen: (Article) -> Unit = { openLink(context, it.link) }
+
+    BackHandler(enabled = showProfile || tab != 0) {
+        if (showProfile) showProfile = false else tab = 0
+    }
+
+    if (showProfile) {
+        Scaffold { pad ->
+            Box(Modifier.padding(pad)) {
+                ProfileScreen(
+                    onBack = { showProfile = false },
+                    onOpen = onOpen,
+                    onEnableNotifications = { askNotifications(true) },
+                    onServerChanged = {
+                        reloadHome()
+                        news.load(); sports.load(); finance.load()
+                        PushWorker.schedule(context)
+                    },
+                )
+            }
+        }
+        return
+    }
+
+    Scaffold(
+        bottomBar = {
+            NavigationBar(containerColor = LocalNewsColors.current.card, tonalElevation = 0.dp) {
+                TABS.forEachIndexed { i, t ->
+                    val sel = tab == i
+                    NavigationBarItem(
+                        selected = sel,
+                        onClick = { tab = i },
+                        icon = { Icon(if (sel) t.selectedIcon else t.icon, t.label) },
+                        label = { Text(t.label, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal) },
+                        colors = NavigationBarItemDefaults.colors(indicatorColor = MaterialTheme.colorScheme.secondaryContainer),
+                    )
+                }
+            }
+        },
+    ) { pad ->
+        Box(Modifier.fillMaxSize().padding(pad)) {
+            when (tab) {
+                0 -> HomeScreen(home, hasLocation, onProfile = { showProfile = true }, onOpen = onOpen, onRequestLocation = {
+                    locationLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
+                })
+                1 -> NewsScreen("Notícias e Esportes", news, onOpen)
+                2 -> NewsScreen("Esportes", sports, onOpen)
+                else -> FinanceScreen(finance, onOpen)
+            }
+        }
+    }
+}
+
