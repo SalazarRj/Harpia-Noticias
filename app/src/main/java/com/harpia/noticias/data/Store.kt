@@ -6,16 +6,87 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import com.harpia.noticias.BuildConfig
 import org.json.JSONArray
+import org.json.JSONObject
 
-/** Preferências locais: servidor, salvos, tópicos de notificação e cache offline. */
+data class TeamInfo(
+    val name: String,
+    val abbr: String,
+    val league: String,
+    val primaryHex: Long,
+    val secondaryHex: Long,
+    val apiName: String = name,
+)
+
+data class CurrencyOption(val symbol: String, val name: String)
+
+data class PriceAlert(
+    val id: String,
+    val symbol: String,
+    val name: String,
+    val targetPrice: Double,
+    val isBuyBelow: Boolean,
+    val enabled: Boolean = true,
+)
+
+/** Preferências locais: servidor, salvos, tópicos, moedas, alertas e times favoritos. */
 object Store {
     private lateinit var prefs: SharedPreferences
 
     val ALL_TOPICS = listOf("Geral", "Brasil", "Economia", "Mercados", "Finanças", "Futebol", "F1", "Esportes", "Mundo", "Tecnologia")
+    val DEFAULT_QUOTES = setOf("IBOV", "USD", "BTC", "EUR")
+    val DEFAULT_CURRENCIES = listOf("USD", "EUR", "BTC")
+    val CURRENCY_PRESETS = listOf(
+        CurrencyOption("USD", "Dólar"),
+        CurrencyOption("EUR", "Euro"),
+        CurrencyOption("BTC", "Bitcoin"),
+        CurrencyOption("GBP", "Libra"),
+        CurrencyOption("ARS", "Peso Arg."),
+        CurrencyOption("JPY", "Iene"),
+        CurrencyOption("CAD", "Dólar Can."),
+        CurrencyOption("CHF", "Franco Suíço"),
+    )
+
+    val TEAM_LEAGUES = listOf("Todos", "Série A", "Série B", "Europa")
+    val TEAM_CATALOG = listOf(
+        TeamInfo("Flamengo", "FLA", "Série A", 0xFFC52613, 0xFF111111, "Flamengo"),
+        TeamInfo("Palmeiras", "PAL", "Série A", 0xFF006437, 0xFFFFFFFF, "Palmeiras"),
+        TeamInfo("Botafogo", "BOT", "Série A", 0xFF1A1A1A, 0xFFFFFFFF, "Botafogo"),
+        TeamInfo("Corinthians", "COR", "Série A", 0xFF111111, 0xFFFFFFFF, "Corinthians"),
+        TeamInfo("São Paulo", "SAO", "Série A", 0xFFC52613, 0xFF111111, "Sao Paulo"),
+        TeamInfo("Atlético-MG", "CAM", "Série A", 0xFF1A1A1A, 0xFFFFFFFF, "Atletico Mineiro"),
+        TeamInfo("Cruzeiro", "CRU", "Série A", 0xFF003DA5, 0xFFFFFFFF, "Cruzeiro"),
+        TeamInfo("Grêmio", "GRE", "Série A", 0xFF0D80BF, 0xFF111111, "Gremio"),
+        TeamInfo("Internacional", "INT", "Série A", 0xFFE5050F, 0xFFFFFFFF, "Internacional"),
+        TeamInfo("Vasco", "VAS", "Série A", 0xFF111111, 0xFFFFFFFF, "Vasco da Gama"),
+        TeamInfo("Fluminense", "FLU", "Série A", 0xFF8A0538, 0xFF00613C, "Fluminense"),
+        TeamInfo("Bahia", "BAH", "Série A", 0xFF005CA9, 0xFFE30613, "Bahia"),
+        TeamInfo("Fortaleza", "FOR", "Série A", 0xFF004B9B, 0xFFE30613, "Fortaleza"),
+        TeamInfo("Santos", "SAN", "Série A", 0xFF222222, 0xFFFFFFFF, "Santos"),
+        TeamInfo("Bragantino", "RBB", "Série A", 0xFFD2003C, 0xFFFFFFFF, "Red Bull Bragantino"),
+        TeamInfo("Vitória", "VIT", "Série A", 0xFFC52613, 0xFF111111, "Vitoria"),
+        TeamInfo("Athletico-PR", "CAP", "Série B", 0xFFC8102E, 0xFF111111, "Athletico Paranaense"),
+        TeamInfo("Coritiba", "CFC", "Série B", 0xFF005B36, 0xFFFFFFFF, "Coritiba"),
+        TeamInfo("Goiás", "GOI", "Série B", 0xFF006A4E, 0xFFFFFFFF, "Goias"),
+        TeamInfo("Ceará", "CEA", "Série B", 0xFF111111, 0xFFFFFFFF, "Ceara"),
+        TeamInfo("Sport", "SPT", "Série B", 0xFFC8102E, 0xFF111111, "Sport Recife"),
+        TeamInfo("Real Madrid", "RMA", "Europa", 0xFFFEBE10, 0xFF00529F, "Real Madrid"),
+        TeamInfo("Barcelona", "BAR", "Europa", 0xFF004D98, 0xFFA50044, "Barcelona"),
+        TeamInfo("Manchester City", "MCI", "Europa", 0xFF6CABDD, 0xFF1C2C5B, "Manchester City"),
+        TeamInfo("Arsenal", "ARS", "Europa", 0xFFEF0107, 0xFFFFFFFF, "Arsenal"),
+        TeamInfo("Liverpool", "LIV", "Europa", 0xFFC8102E, 0xFF00B2A9, "Liverpool"),
+        TeamInfo("PSG", "PSG", "Europa", 0xFF004170, 0xFFDA291C, "Paris Saint-Germain")
+    )
 
     val saved = mutableStateListOf<Article>()
     val topics = mutableStateOf<Set<String>>(emptySet())
     val notificationsOn = mutableStateOf(true)
+    val selectedQuotes = mutableStateOf<Set<String>>(DEFAULT_QUOTES)
+    val customQuoteSymbols = mutableStateOf<Set<String>>(emptySet())
+    val selectedCurrencies = mutableStateOf<List<String>>(DEFAULT_CURRENCIES)
+    val priceAlerts = mutableStateListOf<PriceAlert>()
+    val favoriteTeams = mutableStateOf<Set<String>>(emptySet())
+    val teamBadges = mutableStateOf<Map<String, String>>(emptyMap())
+    val manualCity = mutableStateOf("")
 
     fun init(context: Context) {
         if (::prefs.isInitialized) return
@@ -27,6 +98,45 @@ object Store {
         }
         topics.value = prefs.getStringSet("topics", null)?.toSet() ?: ALL_TOPICS.toSet()
         notificationsOn.value = prefs.getBoolean("notifications_on", true)
+        selectedQuotes.value = prefs.getStringSet("selected_quotes", null)?.toSet() ?: DEFAULT_QUOTES
+        customQuoteSymbols.value = prefs.getStringSet("custom_quotes", null)?.toSet() ?: emptySet()
+        val curStr = prefs.getString("selected_currencies", null)
+        selectedCurrencies.value = if (!curStr.isNullOrBlank()) curStr.split(",").filter { it.isNotBlank() } else DEFAULT_CURRENCIES
+
+        priceAlerts.clear()
+        runCatching {
+            val arr = JSONArray(prefs.getString("price_alerts", "[]"))
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                priceAlerts.add(
+                    PriceAlert(
+                        id = o.optString("id"),
+                        symbol = o.optString("symbol"),
+                        name = o.optString("name"),
+                        targetPrice = o.optDouble("target"),
+                        isBuyBelow = o.optBoolean("buy_below", true),
+                        enabled = o.optBoolean("enabled", true),
+                    )
+                )
+            }
+        }
+
+        val multiTeams = prefs.getStringSet("favorite_teams", null)?.toSet()
+        if (multiTeams != null) {
+            favoriteTeams.value = multiTeams
+        } else {
+            val oldSingle = prefs.getString("favorite_team", "").orEmpty().trim()
+            favoriteTeams.value = if (oldSingle.isNotBlank()) setOf(oldSingle) else emptySet()
+        }
+
+        runCatching {
+            val bj = JSONObject(prefs.getString("team_badges", "{}"))
+            val map = mutableMapOf<String, String>()
+            bj.keys().forEach { k -> map[k] = bj.optString(k) }
+            teamBadges.value = map
+        }
+
+        manualCity.value = prefs.getString("manual_city", "").orEmpty()
     }
 
     fun workerUrl(): String {
@@ -52,7 +162,107 @@ object Store {
         prefs.edit().putString("saved", arr.toString()).apply()
     }
 
-    // ---------------------------------------------------------------- notificações
+    // ---------------------------------------------------------------- finanças e alertas
+
+    fun addCustomQuoteSymbol(symbol: String) {
+        val sym = symbol.trim().uppercase()
+        if (sym.isBlank()) return
+        val curCustom = customQuoteSymbols.value.toMutableSet().apply { add(sym) }
+        customQuoteSymbols.value = curCustom
+        val curSel = selectedQuotes.value.toMutableSet().apply { add(sym) }
+        selectedQuotes.value = curSel
+        prefs.edit().putStringSet("custom_quotes", curCustom).putStringSet("selected_quotes", curSel).apply()
+    }
+
+    fun toggleQuoteSymbol(symbol: String) {
+        val cur = selectedQuotes.value.toMutableSet()
+        if (symbol in cur && cur.size > 1) cur.remove(symbol) else cur.add(symbol)
+        selectedQuotes.value = cur
+        prefs.edit().putStringSet("selected_quotes", cur).apply()
+    }
+
+    fun toggleCurrency(symbol: String) {
+        val sym = symbol.trim().uppercase()
+        val cur = selectedCurrencies.value.toMutableList()
+        if (sym in cur && cur.size > 1) cur.remove(sym) else if (sym !in cur) cur.add(sym)
+        selectedCurrencies.value = cur
+        prefs.edit().putString("selected_currencies", cur.joinToString(",")).apply()
+    }
+
+    private fun saveAlerts() {
+        val arr = JSONArray()
+        priceAlerts.forEach { a ->
+            arr.put(
+                JSONObject()
+                    .put("id", a.id)
+                    .put("symbol", a.symbol)
+                    .put("name", a.name)
+                    .put("target", a.targetPrice)
+                    .put("buy_below", a.isBuyBelow)
+                    .put("enabled", a.enabled)
+            )
+        }
+        prefs.edit().putString("price_alerts", arr.toString()).apply()
+    }
+
+    fun addPriceAlert(symbol: String, name: String, targetPrice: Double, isBuyBelow: Boolean) {
+        val id = "${symbol}_${System.currentTimeMillis()}"
+        priceAlerts.add(0, PriceAlert(id, symbol.uppercase(), name, targetPrice, isBuyBelow, true))
+        saveAlerts()
+    }
+
+    fun removePriceAlert(id: String) {
+        priceAlerts.removeAll { it.id == id }
+        saveAlerts()
+    }
+
+    fun togglePriceAlert(id: String) {
+        val idx = priceAlerts.indexOfFirst { it.id == id }
+        if (idx >= 0) {
+            val cur = priceAlerts[idx]
+            priceAlerts[idx] = cur.copy(enabled = !cur.enabled)
+            saveAlerts()
+        }
+    }
+
+    fun disablePriceAlert(id: String) {
+        val idx = priceAlerts.indexOfFirst { it.id == id }
+        if (idx >= 0) {
+            priceAlerts[idx] = priceAlerts[idx].copy(enabled = false)
+            saveAlerts()
+        }
+    }
+
+    // ---------------------------------------------------------------- times (multipipe)
+
+    fun toggleFavoriteTeam(team: String) {
+        val clean = team.trim()
+        if (clean.isBlank()) return
+        val cur = favoriteTeams.value.toMutableSet()
+        if (!cur.add(clean)) cur.remove(clean)
+        favoriteTeams.value = cur
+        prefs.edit().putStringSet("favorite_teams", cur).apply()
+    }
+
+    fun clearFavoriteTeams() {
+        favoriteTeams.value = emptySet()
+        prefs.edit().putStringSet("favorite_teams", emptySet()).apply()
+    }
+
+    fun saveTeamBadges(newBadges: Map<String, String>) {
+        if (newBadges.isEmpty()) return
+        val merged = teamBadges.value.toMutableMap().apply { putAll(newBadges) }
+        teamBadges.value = merged
+        val jo = JSONObject()
+        merged.forEach { (k, v) -> if (v.isNotBlank()) jo.put(k, v) }
+        prefs.edit().putString("team_badges", jo.toString()).apply()
+    }
+
+    fun badgeFor(team: TeamInfo): String? =
+        teamBadges.value[team.name]?.takeIf { it.isNotBlank() }
+            ?: teamBadges.value[team.apiName]?.takeIf { it.isNotBlank() }
+
+    // ---------------------------------------------------------------- notificações e clima
 
     fun toggleTopic(t: String) {
         val cur = topics.value.toMutableSet()
@@ -72,7 +282,29 @@ object Store {
     fun askedNotificationPermission(): Boolean = prefs.getBoolean("asked_notif", false)
     fun setAskedNotificationPermission() = prefs.edit().putBoolean("asked_notif", true).apply()
 
-    // ---------------------------------------------------------------- cache offline
+    fun askedInitialPermissions(): Boolean = prefs.getBoolean("asked_initial_perms", false)
+    fun setAskedInitialPermissions() = prefs.edit().putBoolean("asked_initial_perms", true).apply()
+
+    fun setManualCity(name: String, lat: Double, lon: Double) {
+        manualCity.value = name
+        prefs.edit()
+            .putString("manual_city", name)
+            .putString("manual_lat", lat.toString())
+            .putString("manual_lon", lon.toString())
+            .apply()
+    }
+
+    fun clearManualCity() {
+        manualCity.value = ""
+        prefs.edit().remove("manual_city").remove("manual_lat").remove("manual_lon").apply()
+    }
+
+    fun manualLatLon(): Pair<Double, Double>? {
+        if (manualCity.value.isBlank()) return null
+        val la = prefs.getString("manual_lat", null)?.toDoubleOrNull() ?: return null
+        val lo = prefs.getString("manual_lon", null)?.toDoubleOrNull() ?: return null
+        return la to lo
+    }
 
     fun cacheHome(json: String) = prefs.edit().putString("cache_home", json).apply()
     fun cachedHome(): String? = prefs.getString("cache_home", null)

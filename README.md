@@ -32,3 +32,9 @@ O keystore `keystore/harpia-noticias.jks` vem junto para os APKs saírem sempre 
 ## Notificações
 
 O admin grava o push no Worker; o app cliente consulta a cada ~15 min (WorkManager) e mostra só os tópicos que o leitor escolheu no Perfil. Não precisa de Firebase. Se quiser entrega instantânea depois, dá para trocar por FCM.
+
+## Leitor interno e Auto-Update (v0.3+)
+
+- **Leitor interno:** Ao tocar em uma notícia no app cliente, a matéria abre dentro do próprio aplicativo (Modo Leitor limpo via `/api/article`, com botão para alternar para WebView interna caso haja paywall).
+- **Release pelo Worker / Auto-Update:** Ao final de cada build no GitHub Actions, o workflow registra as versões em `/admin/release` no Worker. Tanto o app cliente quanto o app admin verificam `/api/update` ao abrir e baixam via `/api/download/app` e `/api/download/admin`.
+  - **Se o repositório for privado:** configure a variável `R2_BUCKET` (com binding `RELEASES_BUCKET` no `wrangler.toml`) **ou** o secret `GH_RELEASE_TOKEN` (PAT com permissão *Contents: Read*) para o Worker servir os APKs diretamente.
