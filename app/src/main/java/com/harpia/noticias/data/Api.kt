@@ -68,22 +68,6 @@ data class SportMatch(
     val dateIso: String,
 )
 
-data class FinanceSearchItem(val symbol: String, val name: String, val exchange: String, val type: String)
-
-data class CurrencyHistory(
-    val symbol: String,
-    val name: String,
-    val range: String,
-    val value: Double,
-    val display: String,
-    val change: Double,
-    val min: Double,
-    val max: Double,
-    val points: List<Double>,
-)
-
-data class TeamSearchResult(val name: String, val league: String, val badge: String)
-
 data class TickerItem(val label: String, val value: String, val change: Double)
 
 data class Quote(
