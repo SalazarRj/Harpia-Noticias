@@ -271,6 +271,29 @@ object Store {
         prefs.edit().putStringSet("topics", cur).apply()
     }
 
+    fun addCustomQuoteSymbol(symbol: String) {
+        val sym = symbol.trim().uppercase()
+        if (sym.isBlank()) return
+        val curCustom = customQuoteSymbols.value.toMutableSet().apply { add(sym) }
+        customQuoteSymbols.value = curCustom
+        val curSel = selectedQuotes.value.toMutableSet().apply { add(sym) }
+        selectedQuotes.value = curSel
+        prefs.edit().putStringSet("custom_quotes", curCustom).putStringSet("selected_quotes", curSel).apply()
+    }
+
+    fun toggleQuoteSymbol(symbol: String) {
+        val cur = selectedQuotes.value.toMutableSet()
+        if (symbol in cur && cur.size > 1) cur.remove(symbol) else cur.add(symbol)
+        selectedQuotes.value = cur
+        prefs.edit().putStringSet("selected_quotes", cur).apply()
+    }
+
+    fun setFavoriteTeam(team: String) {
+        val clean = team.trim()
+        favoriteTeam.value = clean
+        prefs.edit().putString("favorite_team", clean).apply()
+    }
+
     fun setNotificationsOn(on: Boolean) {
         notificationsOn.value = on
         prefs.edit().putBoolean("notifications_on", on).apply()
