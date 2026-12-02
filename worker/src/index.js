@@ -4,7 +4,7 @@
 
 import { parseFeed } from "./rss.js";
 
-const VERSION = "0.14";
+const VERSION = "0.15";
 const CATEGORIES = ["Brasil", "Economia", "Mercados", "Futebol", "F1", "Esportes", "Mundo", "Tecnologia", "Geral"];
 const SPORT_CATEGORIES = ["Futebol", "F1", "Esportes"];
 const FINANCE_CATEGORIES = ["Economia", "Mercados"];
@@ -522,6 +522,8 @@ async function runWeather(env) {
 
 async function runAll(env) {
   const results = await Promise.allSettled([runRss(env), runFinance(env), runWeather(env), generateAutoBriefing(env, false)]);
+  // v0.15: agrupa notícias de várias fontes e gera os resumos com IA (se o binding AI existir)
+  try { await buildStories(env, { useAi: true, aiBudget: 6 }); } catch (_) {}
   if (results[0].status === "rejected") await setJob(env, "rss", false, String(results[0].reason?.message || results[0].reason));
   if (results[1].status === "rejected") await setJob(env, "finance", false, String(results[1].reason?.message || results[1].reason));
 }
@@ -1152,6 +1154,7 @@ async function getLeagueScoreboard(env, lg, opts = {}) {
     }
     const value = { hot, events };
     await kvSet(env, key, value);
+    await recordFinalResults(env, lg.slug, events);
     return value;
   } catch (e) {
     // Sem rede no ESPN: devolve o último cache que tivermos (melhor que nada)
@@ -1322,6 +1325,601 @@ async function fetchMatchSummary(slug, eventId) {
   };
 }
 
+// ================================================================ v0.15 — Meu time, Histórias, Áudio diário, Bolão
+
+// ---------------------------------------------------------------- Meu time
+const TEAM_INDEX_LEAGUES = [
+  "bra.1", "bra.2", "eng.1", "esp.1", "ita.1", "ger.1", "fra.1", "por.1", "ned.1", "arg.1", "usa.1", "ksa.1",
+  "eng.2", "esp.2", "ita.2", "ger.2", "fra.2",
+];
+
+function normTeam(s) {
+  return String(s || "")
+    .normalize("NFD").replace(/[̀-ͯ]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9 ]+/g, " ")
+    .replace(/\b(fc|cf|sc|ec|ac|afc|cd|club|clube|de|da|do|the|futebol|football|calcio|sport|esporte|regatas|ssc|as|us)\b/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+async function getTeamIndex(env) {
+  const key = "sports:team_index:v1";
+  const cached = await kvGet(env, key);
+  if (cached && now() - cached.updated_at < 7 * 86400e3 && (cached.value?.length || 0) > 100) return cached.value;
+  const res = await Promise.allSettled(
+    TEAM_INDEX_LEAGUES.map((slug) => getJson(`https://site.api.espn.com/apis/site/v2/sports/soccer/${slug}/teams?lang=pt`, 9000))
+  );
+  const out = [];
+  res.forEach((r, i) => {
+    if (r.status !== "fulfilled") return;
+    const teams = r.value?.sports?.[0]?.leagues?.[0]?.teams || [];
+    for (const t of teams) {
+      const tm = t.team || t;
+      if (!tm?.id) continue;
+      out.push({
+        id: String(tm.id),
+        slug: TEAM_INDEX_LEAGUES[i],
+        name: tm.displayName || tm.name || "",
+        short: tm.shortDisplayName || tm.displayName || "",
+        logo: tm.logos?.[0]?.href || "",
+        keys: [...new Set([tm.displayName, tm.shortDisplayName, tm.name, tm.location, tm.nickname].map(normTeam).filter(Boolean))],
+      });
+    }
+  });
+  if (out.length) await kvSet(env, key, out);
+  return out.length ? out : (cached?.value || []);
+}
+
+function findTeam(index, query) {
+  const q = normTeam(query);
+  if (!q) return null;
+  let best = null;
+  let bestScore = 0;
+  for (const t of index) {
+    for (const k of t.keys) {
+      let sc = 0;
+      if (k === q) sc = 100;
+      else if (k.startsWith(q + " ") || q.startsWith(k + " ")) sc = 70;
+      else if (k.includes(q) || q.includes(k)) sc = Math.min(k.length, q.length) >= 5 ? 50 : 0;
+      // ligas principais têm prioridade (ex.: "Barcelona" da Espanha, não o do Equador)
+      if (sc > 0) sc -= TEAM_INDEX_LEAGUES.indexOf(t.slug) * 0.1;
+      if (sc > bestScore) { bestScore = sc; best = t; }
+    }
+  }
+  return best;
+}
+
+function shapeTeamEvent(ev, teamId) {
+  const comp = ev?.competitions?.[0] || {};
+  const comps = comp.competitors || [];
+  const home = comps.find((c) => c.homeAway === "home") || comps[0] || {};
+  const away = comps.find((c) => c.homeAway === "away") || comps[1] || {};
+  const scoreOf = (c) => {
+    const s = c?.score;
+    if (s == null) return "";
+    if (typeof s === "object") return String(s.displayValue ?? s.value ?? "");
+    return String(s);
+  };
+  const date = ev?.date || comp.date || "";
+  const st = matchStatus(comp.status || ev.status, date);
+  const bNames = [];
+  for (const b of comp.broadcasts || []) {
+    const n = b?.media?.shortName || b?.names?.[0];
+    if (n && !bNames.includes(n)) bNames.push(n);
+  }
+  const hs = scoreOf(home);
+  const as = scoreOf(away);
+  let result = "";
+  if (st.state === "post" && hs !== "" && as !== "") {
+    const mine = String(home.team?.id || home.id) === teamId ? Number(hs) : Number(as);
+    const theirs = String(home.team?.id || home.id) === teamId ? Number(as) : Number(hs);
+    result = mine > theirs ? "V" : mine < theirs ? "D" : "E";
+  }
+  const lg = ev?.league || {};
+  return {
+    id: String(ev?.id || ""),
+    league_slug: lg.slug || "",
+    league: standingsLeagueInfo(lg.slug || "")?.label || lg.name || "",
+    date_iso: date,
+    home: home.team?.shortDisplayName || home.team?.displayName || "",
+    home_logo: home.team?.logos?.[0]?.href || home.team?.logo || "",
+    away: away.team?.shortDisplayName || away.team?.displayName || "",
+    away_logo: away.team?.logos?.[0]?.href || away.team?.logo || "",
+    home_score: hs,
+    away_score: as,
+    state: st.state,
+    status_text: st.status_text,
+    broadcast: bNames.slice(0, 2).join(", "),
+    result,
+  };
+}
+
+async function getTeamOverview(env, query) {
+  const index = await getTeamIndex(env);
+  const t = findTeam(index, query);
+  if (!t) return { found: false, query };
+  const key = `sports:team:${t.slug}:${t.id}:v1`;
+  const cached = await kvGet(env, key);
+  if (cached) {
+    const hot = cached.value?.live || (cached.value?.next?.[0] && Date.parse(cached.value.next[0].date_iso) - now() < 15 * 60e3);
+    if (now() - cached.updated_at < (hot ? 30e3 : 10 * 60e3)) return cached.value;
+  }
+  const base = `https://site.api.espn.com/apis/site/v2/sports/soccer/${t.slug}/teams/${t.id}/schedule`;
+  const [fx, past, table] = await Promise.allSettled([
+    getJson(`${base}?fixture=true&lang=pt`, 9000),
+    getJson(`${base}?lang=pt`, 9000),
+    getLeagueStandings(env, t.slug),
+  ]);
+  const fixtures = fx.status === "fulfilled" ? (fx.value?.events || []).map((e) => shapeTeamEvent(e, t.id)) : [];
+  const played = past.status === "fulfilled" ? (past.value?.events || []).map((e) => shapeTeamEvent(e, t.id)) : [];
+  const live = fixtures.find((m) => m.state === "in") || null;
+  const next = fixtures
+    .filter((m) => m.state === "pre" && Date.parse(m.date_iso) > now() - 3 * 3600e3)
+    .sort((a, b) => Date.parse(a.date_iso) - Date.parse(b.date_iso))
+    .slice(0, 6);
+  const last = played
+    .filter((m) => m.state === "post")
+    .sort((a, b) => Date.parse(b.date_iso) - Date.parse(a.date_iso))
+    .slice(0, 6);
+
+  let standing = null;
+  if (table.status === "fulfilled" && table.value?.rows?.length) {
+    const rows = table.value.rows;
+    const idx = rows.findIndex((r) => r.team_id === t.id);
+    if (idx >= 0) {
+      const from = Math.max(0, Math.min(idx - 2, rows.length - 5));
+      standing = {
+        league_slug: t.slug,
+        league: table.value.label,
+        rank: rows[idx].rank,
+        points: rows[idx].points,
+        played: rows[idx].played,
+        zone_label: rows[idx].zone_label || "",
+        zone_color: rows[idx].zone_color || "",
+        around: rows.slice(from, from + 5),
+      };
+    }
+  }
+  const out = {
+    found: true,
+    team: { id: t.id, name: t.short || t.name, full_name: t.name, logo: t.logo, league_slug: t.slug, league: standingsLeagueInfo(t.slug)?.label || t.slug },
+    live,
+    next,
+    last,
+    standing,
+    updated_at: now(),
+  };
+  await kvSet(env, key, out);
+  return out;
+}
+
+// ---------------------------------------------------------------- Histórias (mesma notícia em várias fontes)
+const STORY_STOP = new Set((
+  "para pela pelo pelos pelas como mais menos sobre entre apos após antes depois desde ainda onde quando quem qual quais " +
+  "este esta isso esse essa aquele aquela seus suas meus minhas nossa nosso eles elas voce você todos todas muito muita " +
+  "diz dizem afirma veja video vídeo fotos foto hoje ontem amanha amanhã agora novo nova novos novas pode podem deve devem " +
+  "será sera foram fazer feito tem têm terá contra durante após sendo está estão estava brasil brasileiro brasileira " +
+  "with from that this have will what when where which their about after before more than over says said into your"
+).split(/\s+/));
+
+function storyTokens(title) {
+  return [...new Set(
+    String(title || "")
+      .normalize("NFD").replace(/[̀-ͯ]/g, "")
+      .toLowerCase()
+      .replace(/[^a-z0-9 ]+/g, " ")
+      .split(/\s+/)
+      .filter((w) => (w.length >= 4 || /^\d{2,}$/.test(w)) && !STORY_STOP.has(w))
+  )];
+}
+
+function stripHtml(s) {
+  return decodeEntities(String(s || "").replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ").trim();
+}
+
+function firstSentences(text, n = 2, max = 320) {
+  const t = stripHtml(text);
+  const parts = t.match(/[^.!?]+[.!?]+/g) || [t];
+  return parts.slice(0, n).map((x) => x.trim()).join(" ").slice(0, max);
+}
+
+async function aiSummarize(env, story) {
+  if (!env.AI) return null;
+  const material = story.items.slice(0, 5).map((a, i) => `Fonte ${i + 1} (${a.brand}): ${a.title}. ${stripHtml(a.summary).slice(0, 400)}`).join("\n");
+  const prompt = [
+    { role: "system", content: "Você é editor de um app de notícias brasileiro. Responda SOMENTE com JSON válido, em português do Brasil, sem inventar fatos que não estejam nas fontes." },
+    { role: "user", content: `Resuma o fato abaixo, que aparece em várias fontes.\n${material}\n\nResponda neste formato JSON: {"titulo": "manchete curta e neutra (até 90 caracteres)", "resumo": "2 ou 3 frases com o essencial", "por_que_importa": "1 frase explicando o impacto para o leitor"}` },
+  ];
+  try {
+    const run = env.AI.run("@cf/meta/llama-3.1-8b-instruct", { messages: prompt, max_tokens: 320, temperature: 0.2 });
+    const r = await Promise.race([run, new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), 15000))]);
+    const txt = String(r?.response || "");
+    const m = txt.match(/\{[\s\S]*\}/);
+    if (!m) return null;
+    const j = JSON.parse(m[0]);
+    if (!j.resumo) return null;
+    return {
+      title: String(j.titulo || "").slice(0, 120),
+      summary: String(j.resumo).slice(0, 600),
+      why: String(j.por_que_importa || "").slice(0, 240),
+    };
+  } catch (_) {
+    return null;
+  }
+}
+
+async function buildStories(env, { useAi = true, aiBudget = 6 } = {}) {
+  const since = now() - 36 * 3600e3;
+  const { results } = await env.DB.prepare(
+    `SELECT ${ARTICLE_COLS} FROM articles a LEFT JOIN sources s ON s.id=a.source_id
+     WHERE a.hidden=0 AND a.published > ? AND COALESCE(a.lang,'pt')='pt' ORDER BY a.published DESC LIMIT 300`
+  ).bind(since).all();
+  const arts = (results || []).map(shapeArticle).map((a) => ({ ...a, tk: storyTokens(a.title) })).filter((a) => a.tk.length >= 2);
+
+  const clusters = [];
+  for (const a of arts) {
+    let target = null;
+    let bestSim = 0;
+    for (const c of clusters) {
+      for (const b of c.items) {
+        const shared = a.tk.filter((w) => b.tk.includes(w)).length;
+        const jac = shared / (a.tk.length + b.tk.length - shared);
+        const sim = shared >= 3 ? Math.max(jac, 0.4) : jac;
+        if (sim > bestSim) { bestSim = sim; target = c; }
+      }
+    }
+    if (target && bestSim >= 0.34) target.items.push(a);
+    else clusters.push({ items: [a] });
+  }
+
+  const stories = [];
+  for (const c of clusters) {
+    const brands = [...new Set(c.items.map((x) => x.brand))];
+    if (brands.length < 2) continue;
+    // um item por fonte, mais recente primeiro
+    const seen = new Set();
+    const items = c.items.filter((x) => (seen.has(x.brand) ? false : (seen.add(x.brand), true)));
+    const lead = items.find((x) => x.image) || items[0];
+    const longest = items.reduce((p, x) => (stripHtml(x.summary).length > stripHtml(p.summary).length ? x : p), items[0]);
+    const key = items.map((x) => x.id).sort((x, y) => x - y).slice(0, 4).join("-");
+    stories.push({
+      key,
+      title: lead.title,
+      summary: firstSentences(longest.summary || lead.summary, 2),
+      why: "",
+      image: lead.image || "",
+      category: lead.category,
+      published: Math.max(...items.map((x) => x.published)),
+      source_count: brands.length,
+      items: items.slice(0, 6).map(({ tk, ...rest }) => rest),
+      ai: false,
+    });
+  }
+  stories.sort((x, y) => y.source_count * 3 + y.published / 3600e3 - (x.source_count * 3 + x.published / 3600e3));
+  const top = stories.slice(0, 12);
+
+  let budget = useAi ? aiBudget : 0;
+  for (const s of top) {
+    const cacheKey = `story_sum:${s.key}`;
+    const c = await kvGet(env, cacheKey);
+    if (c?.value) {
+      Object.assign(s, { ...c.value, title: c.value.title || s.title, ai: true });
+      continue;
+    }
+    if (budget <= 0) continue;
+    budget--;
+    const ai = await aiSummarize(env, s);
+    if (ai) {
+      await kvSet(env, cacheKey, ai);
+      Object.assign(s, { ...ai, title: ai.title || s.title, ai: true });
+    }
+  }
+  await kvSet(env, "stories:v1", top);
+  return top;
+}
+
+async function getStories(env) {
+  const cached = await kvGet(env, "stories:v1");
+  if (cached && now() - cached.updated_at < 15 * 60e3) return cached.value;
+  // Rápido (sem IA) na hora; a IA completa os resumos no cron
+  try {
+    return await buildStories(env, { useAi: true, aiBudget: 0 });
+  } catch (_) {
+    return cached?.value || [];
+  }
+}
+
+// ---------------------------------------------------------------- Harpia em 5 minutos
+function brtNowParts() {
+  const d = new Date(Date.now() - 3 * 3600e3);
+  const dias = ["domingo", "segunda-feira", "terça-feira", "quarta-feira", "quinta-feira", "sexta-feira", "sábado"];
+  const meses = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
+  const h = d.getUTCHours();
+  return {
+    greeting: h < 12 ? "Bom dia" : h < 18 ? "Boa tarde" : "Boa noite",
+    dateText: `${dias[d.getUTCDay()]}, ${d.getUTCDate()} de ${meses[d.getUTCMonth()]}`,
+  };
+}
+
+function spokenPct(v) {
+  const n = Number(v || 0);
+  const abs = Math.abs(n).toFixed(1).replace(".", ",");
+  return n >= 0 ? `sobe ${abs}%` : `cai ${abs}%`;
+}
+
+async function buildDailyAudio(env, url) {
+  const teams = (url.searchParams.get("teams") || "").split("|").map((s) => s.trim()).filter(Boolean).slice(0, 3);
+  const { greeting, dateText } = brtNowParts();
+  const [weather, stories, fin, topNews] = await Promise.all([
+    weatherFor(env, url).catch(() => null),
+    getStories(env).catch(() => []),
+    financeData(env).catch(() => ({ quotes: [] })),
+    queryArticles(env, { limit: 8, lang: "pt" }).catch(() => []),
+  ]);
+  const paragraphs = [];
+  paragraphs.push({ kind: "intro", title: "Abertura", text: `${greeting}! Este é o Harpia em 5 minutos de ${dateText}. Vamos ao que importa.` });
+
+  if (weather) {
+    paragraphs.push({
+      kind: "weather",
+      title: "Clima",
+      text: `No clima: agora faz ${weather.temp} graus, ${String(weather.description || "").toLowerCase()}. A máxima prevista é de ${weather.max} e a mínima de ${weather.min} graus.${weather.alert?.message ? " Atenção: " + weather.alert.message : ""}`,
+    });
+  }
+
+  const heads = (stories.length ? stories : topNews).slice(0, 5);
+  heads.forEach((s, i) => {
+    const body = s.summary ? firstSentences(s.summary, 2, 280) : "";
+    paragraphs.push({
+      kind: "news",
+      title: i === 0 ? "Manchetes" : "",
+      text: `${i === 0 ? "Nas manchetes. " : ""}${String(s.title).replace(/[.!?]+$/, "")}. ${body}`.replace(/\s+/g, " ").trim(),
+      link: s.link || s.items?.[0]?.link || "",
+    });
+  });
+
+  const q = (sym) => (fin.quotes || []).find((x) => x.symbol === sym);
+  const mk = [];
+  const ibov = q("IBOV"), usd = q("USD"), eur = q("EUR"), btc = q("BTC");
+  if (ibov) mk.push(`o Ibovespa ${spokenPct(ibov.change)}, aos ${ibov.display} pontos`);
+  if (usd) mk.push(`o dólar ${spokenPct(usd.change)}, cotado a ${usd.display}`);
+  if (eur) mk.push(`o euro está em ${eur.display}`);
+  if (btc) mk.push(`e o bitcoin ${spokenPct(btc.change)}`);
+  if (mk.length) paragraphs.push({ kind: "market", title: "Mercado", text: `No mercado: ${mk.join(", ")}.` });
+
+  for (const name of teams) {
+    try {
+      const t = await getTeamOverview(env, name);
+      if (!t.found) continue;
+      const parts = [];
+      if (t.live) parts.push(`está jogando agora: ${t.live.home} ${t.live.home_score} a ${t.live.away_score} ${t.live.away}`);
+      const l = t.last?.[0];
+      if (l && !t.live) parts.push(`no último jogo, ${l.home} ${l.home_score} a ${l.away_score} ${l.away}`);
+      const n = t.next?.[0];
+      if (n) {
+        const lbl = brtDayLabel(n.date_iso);
+        const [d, hr] = lbl.split(" · ");
+        const when = (/^\d/.test(d) ? `no dia ${d}` : d.toLowerCase()) + (hr ? ` às ${hr}` : "");
+        parts.push(`o próximo compromisso é ${n.home} contra ${n.away}, ${when}${n.broadcast ? ", com transmissão de " + n.broadcast : ""}`);
+      }
+      if (t.standing) parts.push(`na tabela, está em ${t.standing.rank}º lugar com ${t.standing.points} pontos`);
+      if (parts.length) paragraphs.push({ kind: "team", title: t.team.name, text: `Sobre o ${t.team.name}: ${parts.join("; ")}.` });
+    } catch (_) {}
+  }
+
+  paragraphs.push({ kind: "outro", title: "", text: "Esse foi o Harpia em 5 minutos. Até a próxima!" });
+  return { title: `Harpia em 5 minutos · ${dateText}`, generated_at: now(), paragraphs };
+}
+
+// ---------------------------------------------------------------- Bolão entre amigos
+let poolSchemaReady = false;
+async function ensurePoolSchema(env) {
+  if (poolSchemaReady) return;
+  await env.DB.batch([
+    env.DB.prepare(`CREATE TABLE IF NOT EXISTS pools (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT NOT NULL UNIQUE, name TEXT NOT NULL,
+      owner_device TEXT NOT NULL, created_at INTEGER NOT NULL)`),
+    env.DB.prepare(`CREATE TABLE IF NOT EXISTS pool_members (
+      pool_id INTEGER NOT NULL, device_id TEXT NOT NULL, nickname TEXT NOT NULL, joined_at INTEGER NOT NULL,
+      PRIMARY KEY (pool_id, device_id))`),
+    env.DB.prepare(`CREATE TABLE IF NOT EXISTS pool_predictions (
+      pool_id INTEGER NOT NULL, device_id TEXT NOT NULL, match_id TEXT NOT NULL, league_slug TEXT NOT NULL DEFAULT '',
+      home TEXT NOT NULL DEFAULT '', away TEXT NOT NULL DEFAULT '', date_iso TEXT NOT NULL DEFAULT '',
+      home_pred INTEGER NOT NULL, away_pred INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+      PRIMARY KEY (pool_id, device_id, match_id))`),
+    env.DB.prepare(`CREATE TABLE IF NOT EXISTS match_results (
+      match_id TEXT PRIMARY KEY, league_slug TEXT NOT NULL DEFAULT '', home TEXT NOT NULL DEFAULT '', away TEXT NOT NULL DEFAULT '',
+      home_score INTEGER NOT NULL, away_score INTEGER NOT NULL, date_iso TEXT NOT NULL DEFAULT '', updated_at INTEGER NOT NULL)`),
+  ]);
+  poolSchemaReady = true;
+}
+
+// Chamado quando um scoreboard é baixado do ESPN: guarda placares finais para pontuar o bolão.
+async function recordFinalResults(env, slug, events) {
+  const finals = (events || []).filter((e) => e.state === "post" && e.home_score !== "" && e.away_score !== "" && /^\d+$/.test(e.home_score) && /^\d+$/.test(e.away_score));
+  if (!finals.length) return;
+  try {
+    await ensurePoolSchema(env);
+    await env.DB.batch(finals.slice(0, 30).map((e) =>
+      env.DB.prepare(
+        `INSERT INTO match_results (match_id, league_slug, home, away, home_score, away_score, date_iso, updated_at)
+         VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(match_id) DO UPDATE SET home_score=excluded.home_score, away_score=excluded.away_score, updated_at=excluded.updated_at`
+      ).bind(e.id, slug, e.home, e.away, Number(e.home_score), Number(e.away_score), e.date || "", now())
+    ));
+  } catch (_) {}
+}
+
+function poolPoints(hp, ap, hs, as) {
+  if (hp === hs && ap === as) return 10;
+  const sign = (x) => (x > 0 ? 1 : x < 0 ? -1 : 0);
+  if (sign(hp - ap) === sign(hs - as)) return 5;
+  return 0;
+}
+
+function genPoolCode() {
+  const abc = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  let s = "";
+  const rnd = crypto.getRandomValues(new Uint8Array(6));
+  for (const b of rnd) s += abc[b % abc.length];
+  return s;
+}
+
+function cleanNick(s) {
+  return String(s || "").replace(/[\u0000-\u001f<>]/g, "").trim().slice(0, 24);
+}
+
+async function poolByCode(env, code) {
+  return env.DB.prepare("SELECT * FROM pools WHERE code=?").bind(String(code || "").toUpperCase().trim()).first();
+}
+
+async function poolDetail(env, pool, deviceId) {
+  const [{ results: members }, { results: preds }] = await Promise.all([
+    env.DB.prepare("SELECT device_id, nickname, joined_at FROM pool_members WHERE pool_id=? ORDER BY joined_at ASC").bind(pool.id).all(),
+    env.DB.prepare(
+      `SELECT p.device_id, p.match_id, p.league_slug, p.home, p.away, p.date_iso, p.home_pred, p.away_pred,
+              r.home_score AS rh, r.away_score AS ra
+       FROM pool_predictions p LEFT JOIN match_results r ON r.match_id = p.match_id
+       WHERE p.pool_id=?`
+    ).bind(pool.id).all(),
+  ]);
+  const nick = new Map((members || []).map((m) => [m.device_id, m.nickname]));
+  const score = new Map();
+  for (const m of members || []) score.set(m.device_id, { points: 0, exact: 0, hits: 0, played: 0 });
+  const resultsByMatch = new Map();
+  for (const p of preds || []) {
+    if (p.rh == null || p.ra == null) continue;
+    const pts = poolPoints(p.home_pred, p.away_pred, p.rh, p.ra);
+    const sc = score.get(p.device_id);
+    if (sc) {
+      sc.points += pts;
+      sc.played++;
+      if (pts === 10) sc.exact++;
+      if (pts > 0) sc.hits++;
+    }
+    if (!resultsByMatch.has(p.match_id)) {
+      resultsByMatch.set(p.match_id, { match_id: p.match_id, home: p.home, away: p.away, date_iso: p.date_iso, home_score: p.rh, away_score: p.ra, guesses: [] });
+    }
+    resultsByMatch.get(p.match_id).guesses.push({ nickname: nick.get(p.device_id) || "?", home_pred: p.home_pred, away_pred: p.away_pred, points: pts, me: p.device_id === deviceId });
+  }
+  const ranking = [...score.entries()]
+    .map(([dev, s]) => ({ nickname: nick.get(dev) || "?", me: dev === deviceId, ...s }))
+    .sort((a, b) => b.points - a.points || b.exact - a.exact || a.nickname.localeCompare(b.nickname));
+  ranking.forEach((r, i) => (r.position = i + 1));
+
+  // Jogos abertos para palpite: os que ainda não começaram (próximas 48h) da lista de jogos
+  const matches = await getSportsMatches(env).catch(() => []);
+  const mine = new Map((preds || []).filter((p) => p.device_id === deviceId).map((p) => [p.match_id, p]));
+  const open = matches
+    .filter((m) => m.state === "pre" && Date.parse(m.date_iso) > now())
+    .slice(0, 25)
+    .map((m) => ({
+      id: m.id, league: m.league, league_slug: m.league_slug, home: m.home, home_logo: m.home_logo,
+      away: m.away, away_logo: m.away_logo, date_iso: m.date_iso, status_text: m.status_text,
+      my_home: mine.get(m.id)?.home_pred ?? null, my_away: mine.get(m.id)?.away_pred ?? null,
+    }));
+  const results = [...resultsByMatch.values()].sort((a, b) => Date.parse(b.date_iso || 0) - Date.parse(a.date_iso || 0)).slice(0, 20);
+  const pending = (preds || []).filter((p) => p.device_id === deviceId && p.rh == null && !open.some((o) => o.id === p.match_id))
+    .map((p) => ({ match_id: p.match_id, home: p.home, away: p.away, date_iso: p.date_iso, home_pred: p.home_pred, away_pred: p.away_pred }));
+  return {
+    code: pool.code,
+    name: pool.name,
+    is_owner: pool.owner_device === deviceId,
+    is_member: nick.has(deviceId),
+    members: (members || []).length,
+    ranking,
+    open,
+    pending,
+    results,
+    rules: "Placar exato vale 10 pontos. Acertar o vencedor (ou o empate) vale 5. Palpites fecham quando o jogo começa.",
+  };
+}
+
+async function handlePools(env, request, url, path) {
+  await ensurePoolSchema(env);
+  const m = request.method;
+  if (path === "/api/pools" && m === "GET") {
+    const dev = (url.searchParams.get("device_id") || "").trim();
+    if (!dev) return err("device_id ausente");
+    const { results } = await env.DB.prepare(
+      `SELECT p.id, p.code, p.name, p.owner_device, mm.nickname,
+              (SELECT COUNT(*) FROM pool_members x WHERE x.pool_id=p.id) AS members
+       FROM pool_members mm JOIN pools p ON p.id=mm.pool_id WHERE mm.device_id=? ORDER BY mm.joined_at DESC`
+    ).bind(dev).all();
+    const pools = [];
+    for (const p of results || []) {
+      const d = await poolDetail(env, p, dev);
+      const meRank = d.ranking.find((r) => r.me);
+      pools.push({ code: p.code, name: p.name, members: p.members, is_owner: p.owner_device === dev, nickname: p.nickname, my_points: meRank?.points || 0, my_position: meRank?.position || 0, open_count: d.open.filter((o) => o.my_home == null).length });
+    }
+    return json({ pools }, 200, { "Cache-Control": "no-store" });
+  }
+  if (path === "/api/pools" && m === "POST") {
+    const b = await readBody(request);
+    const dev = String(b.device_id || "").trim();
+    const name = cleanNick(b.name) || "Bolão da galera";
+    const nickname = cleanNick(b.nickname);
+    if (!dev || !nickname) return err("Informe seu apelido.");
+    let code = genPoolCode();
+    for (let i = 0; i < 4 && (await poolByCode(env, code)); i++) code = genPoolCode();
+    const t = now();
+    const row = await env.DB.prepare("INSERT INTO pools (code, name, owner_device, created_at) VALUES (?,?,?,?) RETURNING id").bind(code, name, dev, t).first();
+    await env.DB.prepare("INSERT OR REPLACE INTO pool_members (pool_id, device_id, nickname, joined_at) VALUES (?,?,?,?)").bind(row.id, dev, nickname, t).run();
+    return json({ ok: true, code, name }, 201);
+  }
+  if (path === "/api/pools/join" && m === "POST") {
+    const b = await readBody(request);
+    const dev = String(b.device_id || "").trim();
+    const nickname = cleanNick(b.nickname);
+    const pool = await poolByCode(env, b.code);
+    if (!pool) return err("Código de bolão não encontrado.", 404);
+    if (!dev || !nickname) return err("Informe seu apelido.");
+    const count = await env.DB.prepare("SELECT COUNT(*) AS n FROM pool_members WHERE pool_id=?").bind(pool.id).first();
+    if ((count?.n || 0) >= 100) return err("Este bolão já tem 100 participantes.");
+    const taken = await env.DB.prepare("SELECT device_id FROM pool_members WHERE pool_id=? AND lower(nickname)=lower(?) AND device_id<>?").bind(pool.id, nickname, dev).first();
+    if (taken) return err("Esse apelido já está em uso neste bolão.");
+    await env.DB.prepare(
+      "INSERT INTO pool_members (pool_id, device_id, nickname, joined_at) VALUES (?,?,?,?) ON CONFLICT(pool_id, device_id) DO UPDATE SET nickname=excluded.nickname"
+    ).bind(pool.id, dev, nickname, now()).run();
+    return json({ ok: true, code: pool.code, name: pool.name });
+  }
+  const pm = path.match(/^\/api\/pools\/([A-Za-z0-9]{4,10})(?:\/(predict|leave))?$/);
+  if (pm) {
+    const pool = await poolByCode(env, pm[1]);
+    if (!pool) return err("Bolão não encontrado.", 404);
+    if (!pm[2] && m === "GET") {
+      const dev = (url.searchParams.get("device_id") || "").trim();
+      return json(await poolDetail(env, pool, dev), 200, { "Cache-Control": "no-store" });
+    }
+    const b = await readBody(request);
+    const dev = String(b.device_id || "").trim();
+    const member = await env.DB.prepare("SELECT 1 AS ok FROM pool_members WHERE pool_id=? AND device_id=?").bind(pool.id, dev).first();
+    if (!member) return err("Você não participa deste bolão.", 403);
+    if (pm[2] === "leave" && m === "POST") {
+      await env.DB.batch([
+        env.DB.prepare("DELETE FROM pool_members WHERE pool_id=? AND device_id=?").bind(pool.id, dev),
+        env.DB.prepare("DELETE FROM pool_predictions WHERE pool_id=? AND device_id=?").bind(pool.id, dev),
+      ]);
+      return json({ ok: true });
+    }
+    if (pm[2] === "predict" && m === "POST") {
+      const hp = Number(b.home_pred), ap = Number(b.away_pred);
+      if (!Number.isInteger(hp) || !Number.isInteger(ap) || hp < 0 || ap < 0 || hp > 20 || ap > 20) return err("Placar inválido.");
+      const matches = await getSportsMatches(env).catch(() => []);
+      const mt = matches.find((x) => x.id === String(b.match_id));
+      if (!mt) return err("Jogo não disponível para palpite.", 404);
+      if (mt.state !== "pre" || Date.parse(mt.date_iso) <= now()) return err("Palpites encerrados: o jogo já começou.", 409);
+      await env.DB.prepare(
+        `INSERT INTO pool_predictions (pool_id, device_id, match_id, league_slug, home, away, date_iso, home_pred, away_pred, updated_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?)
+         ON CONFLICT(pool_id, device_id, match_id) DO UPDATE SET home_pred=excluded.home_pred, away_pred=excluded.away_pred, updated_at=excluded.updated_at`
+      ).bind(pool.id, dev, mt.id, mt.league_slug, mt.home, mt.away, mt.date_iso, hp, ap, now()).run();
+      return json({ ok: true });
+    }
+  }
+  return null;
+}
+
 // ---------------------------------------------------------------- Harpia Pro (v0.6 — revisado)
 
 let proSchemaReady = false;
@@ -1388,6 +1986,10 @@ const DEFAULT_PRO_CONFIG = {
   trial_days: 7,
   highlight_annual: true,
   promo_banner: "",
+  // v0.15
+  free_max_live_follow: 1,
+  free_max_pools: 2,
+  free_audio_paragraphs: 4,
 };
 
 async function getProConfig(env) {
@@ -1805,6 +2407,9 @@ async function handleProAdmin(env, request, path) {
       trial_days: Math.max(0, Math.min(60, Number(b.trial_days ?? cur.trial_days))),
       highlight_annual: Boolean(b.highlight_annual ?? cur.highlight_annual),
       promo_banner: String(b.promo_banner ?? cur.promo_banner).trim().slice(0, 80),
+      free_max_live_follow: Math.max(1, Math.min(5, Number(b.free_max_live_follow ?? cur.free_max_live_follow))),
+      free_max_pools: Math.max(1, Math.min(50, Number(b.free_max_pools ?? cur.free_max_pools))),
+      free_audio_paragraphs: Math.max(2, Math.min(20, Number(b.free_audio_paragraphs ?? cur.free_audio_paragraphs))),
     };
     await kvSet(env, "pro:config", next);
     return json({ ok: true, config: next });
@@ -2042,6 +2647,22 @@ async function handlePublic(env, url, path) {
     } catch (_) {
       return json({ league: slug, label: "", rows: [], zones: [], leagues: legacy, catalog: standingsCatalogPublic() });
     }
+  }
+  if (path === "/api/sports/team") {
+    const name = (url.searchParams.get("name") || "").trim().slice(0, 60);
+    if (name.length < 2) return err("Informe o time");
+    try {
+      const t = await getTeamOverview(env, name);
+      return json(t, 200, { "Cache-Control": t.live ? "no-store" : "public, max-age=60" });
+    } catch (e) {
+      return json({ found: false, query: name, error: String(e.message || e) });
+    }
+  }
+  if (path === "/api/stories") {
+    return json({ items: await getStories(env) }, 200, { "Cache-Control": "public, max-age=120" });
+  }
+  if (path === "/api/daily-audio") {
+    return json(await buildDailyAudio(env, url), 200, { "Cache-Control": "no-store" });
   }
   if (path === "/api/sports/catalog") {
     return json({ catalog: standingsCatalogPublic() }, 200, { "Cache-Control": "public, max-age=3600" });
@@ -2529,7 +3150,7 @@ export default {
         const btnHtml = checkout
           ? `<a class="btn" href="${checkout}">Assinar Harpia Pro (Pix ou Cartão)</a>`
           : `<p class="muted">Checkout em configuração. Em breve disponível.</p>`;
-        const html = `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Assinar Harpia Pro</title><style>body{font-family:system-ui,sans-serif;background:#111318;color:#e3e5ea;margin:0;padding:24px;display:flex;justify-content:center}.card{max-width:460px;width:100%;background:#1e2128;border-radius:24px;padding:28px;border:1px solid #30343c}h1{margin:0 0 8px;font-size:26px}.tag{display:inline-block;background:#a8c7fa;color:#0b2342;font-weight:700;padding:4px 12px;border-radius:99px;font-size:12px;margin-bottom:12px}ul{padding-left:20px;line-height:1.7;color:#c7cdd6}.btn{display:block;text-align:center;background:#a8c7fa;color:#0b2342;text-decoration:none;font-weight:700;padding:15px 18px;border-radius:14px;margin-top:20px}.muted{color:#aeb5c0;font-size:13px;margin-top:14px}</style></head><body><div class="card"><span class="tag">HARPIA PRO ★</span><h1>Notícias limpas, alertas e resumo diário</h1><ul><li>Resumo automático do mercado e boletins exclusivos</li><li>Envio do resumo diário direto no seu e-mail</li><li>Alertas ilimitados de compra e venda (Dólar, Euro, B3)</li><li>Múltiplos times em Esportes e leitura offline ilimitada</li></ul>${btnHtml}<p class="muted">Após o pagamento, seu código de acesso (HRPA-XXXX-XXXX-XXXX) chega automaticamente no e-mail informado.</p></div></body></html>`;
+        const html = `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Assinar Harpia Pro</title><style>body{font-family:system-ui,sans-serif;background:#111318;color:#e3e5ea;margin:0;padding:24px;display:flex;justify-content:center}.card{max-width:460px;width:100%;background:#1e2128;border-radius:24px;padding:28px;border:1px solid #30343c}h1{margin:0 0 8px;font-size:26px}.tag{display:inline-block;background:#a8c7fa;color:#0b2342;font-weight:700;padding:4px 12px;border-radius:99px;font-size:12px;margin-bottom:12px}ul{padding-left:20px;line-height:1.7;color:#c7cdd6}.btn{display:block;text-align:center;background:#a8c7fa;color:#0b2342;text-decoration:none;font-weight:700;padding:15px 18px;border-radius:14px;margin-top:20px}.muted{color:#aeb5c0;font-size:13px;margin-top:14px}</style></head><body><div class="card"><span class="tag">HARPIA PRO ★</span><h1>Notícias limpas, alertas e resumo diário</h1><ul><li>Acompanhe até 5 jogos ao vivo com alerta de gol</li><li>Harpia em 5 minutos completo, com voz neural</li><li>Bolões ilimitados com os amigos</li><li>Resumo automático do mercado e boletins exclusivos</li><li>Envio do resumo diário direto no seu e-mail</li><li>Alertas ilimitados de compra e venda (Dólar, Euro, B3)</li><li>Múltiplos times em Esportes e leitura offline ilimitada</li></ul>${btnHtml}<p class="muted">Após o pagamento, seu código de acesso (HRPA-XXXX-XXXX-XXXX) chega automaticamente no e-mail informado.</p></div></body></html>`;
         return new Response(html, { headers: { "Content-Type": "text/html; charset=utf-8" } });
       }
       if (path === "/api/tts" && request.method === "POST") {
@@ -2571,6 +3192,10 @@ export default {
         return new Response(html, { headers: { "Content-Type": "text/html; charset=utf-8" } });
       }
       if (path.startsWith("/admin")) return await handleAdmin(env, request, url, path);
+      if (path.startsWith("/api/pools")) {
+        const poolRes = await handlePools(env, request, url, path);
+        if (poolRes) return poolRes;
+      }
       if (path.startsWith("/api/pro/")) {
         const proRes = await handleProPublic(env, request, url, path);
         if (proRes) return proRes;

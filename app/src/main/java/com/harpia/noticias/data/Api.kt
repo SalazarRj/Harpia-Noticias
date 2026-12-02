@@ -153,6 +153,10 @@ data class ProConfig(
     val trialDays: Int = 7,
     val highlightAnnual: Boolean = true,
     val promoBanner: String = "",
+    // v0.15
+    val freeMaxLiveFollow: Int = 1,
+    val freeMaxPools: Int = 2,
+    val freeAudioParagraphs: Int = 4,
 )
 
 data class TickerItem(val label: String, val value: String, val change: Double)
@@ -643,6 +647,9 @@ object Api {
             trialDays = j.optInt("trial_days", 7),
             highlightAnnual = j.optBoolean("highlight_annual", true),
             promoBanner = j.optString("promo_banner", ""),
+            freeMaxLiveFollow = j.optInt("free_max_live_follow", 1),
+            freeMaxPools = j.optInt("free_max_pools", 2),
+            freeAudioParagraphs = j.optInt("free_audio_paragraphs", 4),
         )
     }
 

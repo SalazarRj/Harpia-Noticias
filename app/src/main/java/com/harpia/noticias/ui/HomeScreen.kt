@@ -93,6 +93,9 @@ fun HomeScreen(
     onOpen: (Article) -> Unit,
     onOpenWeather: () -> Unit = {},
     onOpenMatch: (SportMatch) -> Unit = {},
+    onOpenMyTeam: () -> Unit = {},
+    onOpenStory: (com.harpia.noticias.data.Story) -> Unit = {},
+    onOpenAudio: () -> Unit = {},
     onAlertClick: (AlertHistoryItem) -> Unit = {},
     onRequestLocation: () -> Unit,
 ) {
@@ -258,6 +261,13 @@ fun HomeScreen(
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                 )
             }
+            // v0.15 — Meu time (contagem regressiva / ao vivo) e "Harpia em 5 minutos"
+            item(key = "myteam_banner") {
+                MyTeamBanner(onOpenMyTeam = onOpenMyTeam, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+            }
+            item(key = "daily_audio") {
+                DailyAudioCard(onOpen = onOpenAudio, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+            }
             if (!d?.ticker.isNullOrEmpty()) {
                 item(key = "ticker") { TickerStrip(d!!.ticker, Modifier.padding(start = 16.dp, top = 8.dp, bottom = 12.dp)) }
             }
@@ -324,6 +334,9 @@ fun HomeScreen(
                         FeaturedPager(d!!.featured, onOpen)
                     }
                 }
+            }
+            item(key = "stories") {
+                StoriesShelf(onOpenStory = onOpenStory, modifier = Modifier.padding(top = 14.dp, bottom = 4.dp))
             }
             item(key = "shelves_header") {
                 Row(

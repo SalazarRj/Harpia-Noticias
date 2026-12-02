@@ -471,6 +471,31 @@ fun ProAdminScreen(snack: (String) -> Unit) {
                             modifier = Modifier.weight(1f),
                         )
                     }
+                    Spacer(Modifier.height(8.dp))
+                    Text("Limites do plano grátis (v0.15)", fontSize = 12.sp, color = AdminColors.muted)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = cfg.freeMaxLiveFollow.toString(),
+                            onValueChange = { v -> cfg = cfg.copy(freeMaxLiveFollow = v.filter { it.isDigit() }.toIntOrNull() ?: 0) },
+                            label = { Text("Ao vivo") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                        OutlinedTextField(
+                            value = cfg.freeMaxPools.toString(),
+                            onValueChange = { v -> cfg = cfg.copy(freeMaxPools = v.filter { it.isDigit() }.toIntOrNull() ?: 0) },
+                            label = { Text("Bolões") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                        OutlinedTextField(
+                            value = cfg.freeAudioParagraphs.toString(),
+                            onValueChange = { v -> cfg = cfg.copy(freeAudioParagraphs = v.filter { it.isDigit() }.toIntOrNull() ?: 0) },
+                            label = { Text("Áudio") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
                     Spacer(Modifier.height(14.dp))
                     Button(
                         onClick = {

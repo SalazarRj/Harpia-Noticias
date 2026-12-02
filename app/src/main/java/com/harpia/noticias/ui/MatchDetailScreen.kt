@@ -53,6 +53,9 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import coil.compose.AsyncImage
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.NotificationsActive
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -74,6 +77,9 @@ fun MatchDetailScreen(
     var lastUpdate by remember { mutableLongStateOf(0L) }
     var manualTick by remember { mutableIntStateOf(0) }
     val lifecycleOwner = LocalLifecycleOwner.current
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var followNotice by remember { mutableStateOf("") }
 
     // v0.12 — atualização ao vivo: enquanto a tela estiver visível, busca de novo
     // a cada ~15 s se o jogo estiver rolando (ou prestes a começar). Para sozinho
@@ -135,6 +141,23 @@ fun MatchDetailScreen(
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Filled.ArrowBack, "Voltar") } },
                 title = { Text(headerTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1) },
                 actions = {
+                    IconButton(onClick = {
+                        scope.launch {
+                            runCatching {
+                                com.harpia.noticias.ui.ShareCards.shareMatch(
+                                    context,
+                                    league = match.league,
+                                    home = match.home,
+                                    homeLogo = match.homeLogo,
+                                    away = match.away,
+                                    awayLogo = match.awayLogo,
+                                    score = if (state == "pre") "x" else "$homeScore x $awayScore",
+                                    status = if (state == "in") "AO VIVO · $statusText" else statusText,
+                                    events = detail?.events.orEmpty(),
+                                )
+                            }
+                        }
+                    }) { Icon(androidx.compose.material.icons.Icons.Outlined.Share, "Compartilhar placar como imagem") }
                     IconButton(onClick = { manualTick++ }) { Icon(Icons.Filled.Refresh, "Atualizar placar") }
                 },
             )
@@ -187,6 +210,25 @@ fun MatchDetailScreen(
                             Icon(Icons.Outlined.Tv, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
                             Spacer(Modifier.width(6.dp))
                             Text("Onde assistir: ${match.broadcast.ifBlank { "A confirmar" }}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        if (state == "in" || (state == "pre" && startsSoon(match.dateIso))) {
+                            val followingNow = match.id in com.harpia.noticias.push.LiveMatchService.following.value
+                            Spacer(Modifier.height(10.dp))
+                            OutlinedButton(
+                                onClick = {
+                                    if (followingNow) com.harpia.noticias.push.LiveMatchService.unfollow(context, match.id)
+                                    else if (!com.harpia.noticias.push.LiveMatchService.follow(context, match)) {
+                                        followNotice = "No plano grátis você acompanha ${com.harpia.noticias.data.Store.proConfig.value.freeMaxLiveFollow} jogo por vez. Com o Pro, até 5."
+                                    }
+                                },
+                            ) {
+                                Icon(androidx.compose.material.icons.Icons.Outlined.NotificationsActive, null, Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text(if (followingNow) "Acompanhando · toque para parar" else "Acompanhar ao vivo (alerta de gol)")
+                            }
+                            if (followNotice.isNotBlank()) {
+                                Text(followNotice, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center)
+                            }
                         }
                         val venue = detail?.venue.orEmpty()
                         if (venue.isNotBlank()) {

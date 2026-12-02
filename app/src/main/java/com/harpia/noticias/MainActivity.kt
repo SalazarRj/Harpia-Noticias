@@ -77,6 +77,15 @@ import com.harpia.noticias.ui.MatchDetailScreen
 import com.harpia.noticias.ui.WeatherDetailScreen
 import com.harpia.noticias.ui.openLink
 import com.harpia.noticias.ui.tr
+import com.harpia.noticias.data.Story
+import com.harpia.noticias.push.LiveMatchService
+import com.harpia.noticias.widget.ScoreWidgetProvider
+import com.harpia.noticias.ui.BolaoScreen
+import com.harpia.noticias.ui.DailyAudioScreen
+import com.harpia.noticias.ui.MyTeamScreen
+import com.harpia.noticias.ui.Onboarding
+import com.harpia.noticias.ui.OnboardingScreen
+import com.harpia.noticias.ui.StoryScreen
 
 class MainActivity : ComponentActivity() {
     private val pendingIntentState = mutableStateOf<Intent?>(null)
@@ -134,6 +143,12 @@ private fun NewsRoot(deepIntent: Intent?, onDeepIntentConsumed: () -> Unit) {
     var updateInfo by remember { mutableStateOf<UpdateInfo?>(null) }
     var lastAutoRefresh by remember { mutableStateOf(0L) }
     var expandWeatherSignal by remember { mutableIntStateOf(0) }
+    // v0.15
+    var showMyTeam by rememberSaveable { mutableStateOf(false) }
+    var showAudio by rememberSaveable { mutableStateOf(false) }
+    var showBolao by rememberSaveable { mutableStateOf(false) }
+    var openStory by remember { mutableStateOf<Story?>(null) }
+    var showOnboarding by remember { mutableStateOf(Onboarding.needed(context)) }
 
     val home = remember { HomeState(scope) }
     val news = remember {
@@ -174,6 +189,19 @@ private fun NewsRoot(deepIntent: Intent?, onDeepIntentConsumed: () -> Unit) {
             hasPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION)
         hasLocation = locGranted
         if (locGranted) reloadHome()
+    }
+
+    fun requestStartupPerms(askLocation: Boolean) {
+        Store.setAskedInitialPermissions()
+        Store.setAskedNotificationPermission()
+        val perms = mutableListOf<String>()
+        if (askLocation && !hasPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION)) {
+            perms += Manifest.permission.ACCESS_COARSE_LOCATION
+        }
+        if (Build.VERSION.SDK_INT >= 33 && !hasPermission(context, Manifest.permission.POST_NOTIFICATIONS)) {
+            perms += Manifest.permission.POST_NOTIFICATIONS
+        }
+        if (perms.isNotEmpty()) startupPermsLauncher.launch(perms.toTypedArray())
     }
 
     fun askNotifications(force: Boolean) {
@@ -226,6 +254,7 @@ private fun NewsRoot(deepIntent: Intent?, onDeepIntentConsumed: () -> Unit) {
                     Store.markArticleOpened(art)
                     readingArticle = art
                 }
+                dt == "myteam" -> { readingArticle = null; selectedMatch = null; showMyTeam = true }
                 dt == "finance" -> { readingArticle = null; tab = 3 }
                 dt == "sports" -> { readingArticle = null; tab = 2 }
                 dt == "news" -> { readingArticle = null; tab = 1 }
@@ -242,17 +271,10 @@ private fun NewsRoot(deepIntent: Intent?, onDeepIntentConsumed: () -> Unit) {
     LaunchedEffect(Unit) {
         lastAutoRefresh = System.currentTimeMillis()
         reloadHome()
-        if (!Store.askedInitialPermissions()) {
-            Store.setAskedInitialPermissions()
-            Store.setAskedNotificationPermission()
-            val perms = mutableListOf<String>()
-            if (!hasPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION)) {
-                perms += Manifest.permission.ACCESS_COARSE_LOCATION
-            }
-            if (Build.VERSION.SDK_INT >= 33 && !hasPermission(context, Manifest.permission.POST_NOTIFICATIONS)) {
-                perms += Manifest.permission.POST_NOTIFICATIONS
-            }
-            if (perms.isNotEmpty()) startupPermsLauncher.launch(perms.toTypedArray())
+        LiveMatchService.loadFollowing(context)
+        ScoreWidgetProvider.refresh(context)
+        if (!showOnboarding && !Store.askedInitialPermissions()) {
+            requestStartupPerms(askLocation = true)
         }
         if (BuildConfig.ENABLE_SELF_UPDATE) {
             val upd = runCatching { Api.checkUpdate("app") }.getOrNull()
@@ -271,15 +293,29 @@ private fun NewsRoot(deepIntent: Intent?, onDeepIntentConsumed: () -> Unit) {
 
     val onOpen: (Article) -> Unit = { Store.markArticleOpened(it); readingArticle = it }
 
-    BackHandler(enabled = readingArticle != null || selectedMatch != null || showWeather || showPro || showProfile || tab != 0) {
+    BackHandler(enabled = readingArticle != null || selectedMatch != null || openStory != null || showMyTeam || showAudio || showBolao || showWeather || showPro || showProfile || tab != 0) {
         when {
             readingArticle != null -> readingArticle = null
             selectedMatch != null -> selectedMatch = null
+            openStory != null -> openStory = null
+            showAudio -> showAudio = false
+            showBolao -> showBolao = false
+            showMyTeam -> showMyTeam = false
             showWeather -> showWeather = false
             showPro -> showPro = false
             showProfile -> showProfile = false
             else -> tab = 0
         }
+    }
+
+    if (showOnboarding) {
+        OnboardingScreen(onFinish = { askLocation ->
+            Onboarding.markDone(context)
+            showOnboarding = false
+            requestStartupPerms(askLocation)
+            ScoreWidgetProvider.refresh(context)
+        })
+        return
     }
 
     updateInfo?.let { info ->
@@ -293,6 +329,36 @@ private fun NewsRoot(deepIntent: Intent?, onDeepIntentConsumed: () -> Unit) {
 
     selectedMatch?.let { m ->
         MatchDetailScreen(match = m, onBack = { selectedMatch = null })
+        return
+    }
+
+    openStory?.let { st ->
+        StoryScreen(story = st, onBack = { openStory = null }, onOpen = onOpen)
+        return
+    }
+
+    if (showPro) {
+        ProScreen(onBack = { showPro = false })
+        return
+    }
+
+    if (showAudio) {
+        DailyAudioScreen(lat = home.lat, lon = home.lon, onBack = { showAudio = false }, onPro = { showPro = true })
+        return
+    }
+
+    if (showBolao) {
+        BolaoScreen(onBack = { showBolao = false }, onPro = { showPro = true })
+        return
+    }
+
+    if (showMyTeam) {
+        MyTeamScreen(
+            onBack = { showMyTeam = false },
+            onOpenMatch = { selectedMatch = it },
+            onOpen = onOpen,
+            onPro = { showPro = true },
+        )
         return
     }
 
@@ -352,6 +418,9 @@ private fun NewsRoot(deepIntent: Intent?, onDeepIntentConsumed: () -> Unit) {
                 0 -> HomeScreen(home, hasLocation, expandWeatherSignal = expandWeatherSignal, onProfile = { showProfile = true }, onPro = { showPro = true }, onOpen = onOpen,
                     onOpenWeather = { showWeather = true },
                     onOpenMatch = { selectedMatch = it },
+                    onOpenMyTeam = { showMyTeam = true },
+                    onOpenStory = { openStory = it },
+                    onOpenAudio = { showAudio = true },
                     onAlertClick = { al ->
                         when {
                             al.expandWeather -> showWeather = true
@@ -378,7 +447,12 @@ private fun NewsRoot(deepIntent: Intent?, onDeepIntentConsumed: () -> Unit) {
                     locationLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
                 })
                 1 -> NewsScreen(tr("news_and_sports"), news, onOpen)
-                2 -> NewsScreen(tr("tab_sports"), sports, onOpen, onOpenMatch = { selectedMatch = it })
+                2 -> NewsScreen(
+                    tr("tab_sports"), sports, onOpen,
+                    onOpenMatch = { selectedMatch = it },
+                    onOpenMyTeam = { showMyTeam = true },
+                    onOpenBolao = { showBolao = true },
+                )
                 else -> FinanceScreen(finance, onOpen)
             }
         }

@@ -79,7 +79,14 @@ import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-fun NewsScreen(title: String, state: NewsState, onOpen: (Article) -> Unit, onOpenMatch: (SportMatch) -> Unit = {}) {
+fun NewsScreen(
+    title: String,
+    state: NewsState,
+    onOpen: (Article) -> Unit,
+    onOpenMatch: (SportMatch) -> Unit = {},
+    onOpenMyTeam: () -> Unit = {},
+    onOpenBolao: () -> Unit = {},
+) {
     LaunchedEffect(state) { if (!state.loadedOnce) state.load() }
     var searching by rememberSaveable { mutableStateOf(state.query.isNotBlank()) }
     var draft by rememberSaveable { mutableStateOf(state.query) }
@@ -428,6 +435,12 @@ fun NewsScreen(title: String, state: NewsState, onOpen: (Article) -> Unit, onOpe
                     }
                 }
                 if (isSports && state.query.isBlank()) {
+                    item(key = "myteam_banner") {
+                        MyTeamBanner(onOpenMyTeam = onOpenMyTeam)
+                    }
+                    item(key = "bolao_entry") {
+                        BolaoEntryCard(onOpen = onOpenBolao)
+                    }
                     item(key = "tables_entry") {
                         Surface(
                             onClick = { showStandingsDialog = true },

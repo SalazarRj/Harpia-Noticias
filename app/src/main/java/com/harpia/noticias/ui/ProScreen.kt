@@ -249,12 +249,15 @@ fun ProScreen(onBack: () -> Unit) {
                             }
                             Text("Desbloqueie o Harpia Pro", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                             Text(
-                                "Notícias sem limites, alertas ilimitados de mercado, boletim matinal em áudio e leitura offline completa.",
+                                "Placar ao vivo de vários jogos, o Harpia em 5 minutos completo com voz neural, alertas e times ilimitados.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                             val benefits = listOf(
-                                "Boletins matinais exclusivos + ouvir resumo em áudio",
+                                "Acompanhe até 5 jogos ao vivo com alerta de gol (grátis: ${cfg.freeMaxLiveFollow})",
+                                "Harpia em 5 minutos completo, com voz neural (grátis: versão curta)",
+                                "Bolões ilimitados com os amigos (grátis: ${cfg.freeMaxPools})",
+                                "Boletins matinais exclusivos + resumo diário por e-mail",
                                 "Alertas ilimitados de compra e venda (grátis: ${cfg.freeMaxAlerts})",
                                 "Times favoritos ilimitados em Esportes (grátis: ${cfg.freeMaxTeams})",
                                 "Leitura offline ilimitada nos Salvos (grátis: ${cfg.freeMaxOffline})",

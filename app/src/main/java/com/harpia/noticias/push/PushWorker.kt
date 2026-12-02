@@ -56,6 +56,7 @@ class PushWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
             checkPriceAlerts()
             checkMatchAlerts()
             checkWeatherAlert()
+            com.harpia.noticias.widget.ScoreWidgetProvider.refresh(applicationContext)
             Result.success()
         } catch (e: Exception) {
             Result.retry()
@@ -105,6 +106,7 @@ class PushWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
                     "${m.league} (${m.homeScore} x ${m.awayScore})$tv",
                     "",
                     deepTab = "sports",
+                    followMatch = if (m.id in LiveMatchService.following.value) null else m,
                 )
                 Store.markMatchNotified(key)
             } else if (m.state == "pre" && m.statusText.startsWith("Hoje") && !Store.hasNotifiedMatch(key)) {
@@ -149,6 +151,7 @@ class PushWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
         deepTab: String = "home",
         expandWeather: Boolean = false,
         source: String = "Harpia Notícias",
+        followMatch: com.harpia.noticias.data.SportMatch? = null,
     ) {
         val kind = when {
             expandWeather -> "weather"
@@ -173,7 +176,7 @@ class PushWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
         }
         val pi = PendingIntent.getActivity(ctx, id.toInt(), intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         createChannel(ctx)
-        val n = NotificationCompat.Builder(ctx, CHANNEL)
+        val builder = NotificationCompat.Builder(ctx, CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(title)
             .setContentText(body)
@@ -184,7 +187,11 @@ class PushWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
             .setDefaults(NotificationCompat.DEFAULT_ALL)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setPriority(NotificationCompat.PRIORITY_MAX)
-            .build()
+        if (followMatch != null) {
+            LiveMatchService.createChannels(ctx)
+            builder.addAction(0, "Acompanhar ao vivo", LiveMatchService.followPendingIntent(ctx, followMatch))
+        }
+        val n = builder.build()
         try {
             NotificationManagerCompat.from(ctx).notify(id.toInt(), n)
         } catch (_: SecurityException) {

@@ -71,6 +71,9 @@ data class AdminProConfig(
     val freeMaxAlerts: Int = 2,
     val freeMaxTeams: Int = 1,
     val freeMaxOffline: Int = 5,
+    val freeMaxLiveFollow: Int = 1,
+    val freeMaxPools: Int = 2,
+    val freeAudioParagraphs: Int = 4,
     val proLongPeriods: Boolean = false,
     val proExtraIndices: Boolean = false,
     val autoBriefingEnabled: Boolean = true,
@@ -330,6 +333,9 @@ object AdminApi {
             freeMaxAlerts = j.optInt("free_max_alerts", 2),
             freeMaxTeams = j.optInt("free_max_teams", 1),
             freeMaxOffline = j.optInt("free_max_offline", 5),
+            freeMaxLiveFollow = j.optInt("free_max_live_follow", 1),
+            freeMaxPools = j.optInt("free_max_pools", 2),
+            freeAudioParagraphs = j.optInt("free_audio_paragraphs", 4),
             proLongPeriods = j.optBoolean("pro_long_periods", false),
             proExtraIndices = j.optBoolean("pro_extra_indices", false),
             autoBriefingEnabled = j.optBoolean("auto_briefing_enabled", true),
@@ -354,6 +360,9 @@ object AdminApi {
                 .put("free_max_alerts", c.freeMaxAlerts)
                 .put("free_max_teams", c.freeMaxTeams)
                 .put("free_max_offline", c.freeMaxOffline)
+                .put("free_max_live_follow", c.freeMaxLiveFollow)
+                .put("free_max_pools", c.freeMaxPools)
+                .put("free_audio_paragraphs", c.freeAudioParagraphs)
                 .put("pro_long_periods", c.proLongPeriods)
                 .put("pro_extra_indices", c.proExtraIndices)
                 .put("auto_briefing_enabled", c.autoBriefingEnabled)

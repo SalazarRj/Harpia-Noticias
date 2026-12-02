@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">Harpia Notícias</string>
+    <string name="score_widget_desc">Placar e próximo jogo do seu time</string>
 </resources>

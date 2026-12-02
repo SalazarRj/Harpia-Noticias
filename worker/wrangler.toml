@@ -11,6 +11,10 @@ crons = ["*/10 * * * *"]
 DEFAULT_LAT = "-23.55"
 DEFAULT_LON = "-46.63"
 
+# v0.15: Workers AI (resumo das notícias agrupadas). Se a conta não tiver, o app usa o resumo simples.
+[ai]
+binding = "AI"
+
 # O workflow deploy-worker.yml preenche o database_id automaticamente.
 [[d1_databases]]
 binding = "DB"

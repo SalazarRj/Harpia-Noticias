@@ -59,3 +59,15 @@ O admin grava o push no Worker; o app cliente consulta a cada ~15 min (WorkManag
 - **Regras da competição:** formato (ex.: 20 clubes, turno e returno, 38 rodadas), pontuação e critérios de desempate em ordem.
 - **Tela do jogo:** no fim aparece a classificação do campeonato com os dois times da partida destacados, e um botão para abrir as tabelas de outros países.
 - Worker: `/api/sports/standings?league=<slug>` aceita todos os campeonatos do catálogo e devolve `zones`, `rules` e `catalog`; nova rota `/api/sports/catalog`.
+
+## v0.15 — Meu time, ao vivo, bolão e mais
+
+- **Acompanhar ao vivo:** botão na tela do jogo, no "Meu time" e na notificação "Bola rolando". Abre uma notificação fixa com o placar atualizado a cada ~20 s, avisa GOL na hora (com o autor) e o fim do jogo. Serviço em primeiro plano (`LiveMatchService`, tipo `dataSync`), sem Firebase.
+- **Meu time:** contagem regressiva para o próximo jogo, onde assistir, "Adicionar à agenda", jogo ao vivo, próximos jogos, últimos resultados (V/E/D), posição e trecho da tabela e notícias do clube. Cartão na Início e em Esportes. Worker: `/api/sports/team?name=`.
+- **Widget "Harpia · Meu time":** placar ao vivo ou próximo jogo do seu time na tela inicial.
+- **Em várias fontes:** o Worker agrupa a mesma notícia de veículos diferentes e (com Workers AI) gera resumo e "por que importa". Worker: `/api/stories`; os resumos são gerados no cron. Binding `[ai]` no `wrangler.toml`; sem ele, usa o trecho da matéria mais completa.
+- **Harpia em 5 minutos:** resumo narrado com clima, manchetes, mercado e seus times. Worker: `/api/daily-audio`.
+- **Compartilhar como imagem:** placar (com escudos e gols) e notícias viram um card 1080×1350 com a marca Harpia.
+- **Boas-vindas:** na primeira abertura, escolhe assuntos, time e libera localização/notificações.
+- **Bolão entre amigos:** criar, convidar por código, palpitar até o apito inicial e ranking (placar exato 10, vencedor/empate 5). Só pontos, sem dinheiro. Worker: `/api/pools...` + tabelas D1 `pools`, `pool_members`, `pool_predictions`, `match_results` (criadas sozinhas).
+- **Limites do plano grátis** (editáveis no Admin → Pro): jogos ao vivo simultâneos (1), bolões (2), blocos do áudio (4).

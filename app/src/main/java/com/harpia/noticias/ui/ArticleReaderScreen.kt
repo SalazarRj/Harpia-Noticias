@@ -311,8 +311,24 @@ fun ArticleReaderScreen(
                     }) {
                         Icon(if (saved) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder, "Salvar")
                     }
-                    IconButton(onClick = { shareLink(context, article) }) {
-                        Icon(Icons.Outlined.Share, "Compartilhar")
+                    var shareMenu by remember { mutableStateOf(false) }
+                    androidx.compose.foundation.layout.Box {
+                        IconButton(onClick = { shareMenu = true }) {
+                            Icon(Icons.Outlined.Share, "Compartilhar")
+                        }
+                        androidx.compose.material3.DropdownMenu(expanded = shareMenu, onDismissRequest = { shareMenu = false }) {
+                            androidx.compose.material3.DropdownMenuItem(
+                                text = { Text("Compartilhar link") },
+                                onClick = { shareMenu = false; shareLink(context, article) },
+                            )
+                            androidx.compose.material3.DropdownMenuItem(
+                                text = { Text("Compartilhar como imagem") },
+                                onClick = {
+                                    shareMenu = false
+                                    scope.launch { runCatching { ShareCards.shareArticle(context, article) } }
+                                },
+                            )
+                        }
                     }
                 },
             )
