@@ -66,12 +66,38 @@ data class Subscriber(
 )
 
 data class AdminProConfig(
-    val freeMaxAlerts: Int,
-    val freeMaxTeams: Int,
-    val freeMaxOffline: Int,
-    val proLongPeriods: Boolean,
-    val proExtraIndices: Boolean,
-    val autoBriefingEnabled: Boolean,
+    val freeMaxAlerts: Int = 2,
+    val freeMaxTeams: Int = 1,
+    val freeMaxOffline: Int = 5,
+    val proLongPeriods: Boolean = false,
+    val proExtraIndices: Boolean = false,
+    val autoBriefingEnabled: Boolean = true,
+    val storeMode: String = "invite_only",
+    val monthlyProductId: String = "harpia_pro_mensal",
+    val annualProductId: String = "harpia_pro_anual",
+    val monthlyPriceLabel: String = "R$ 9,90",
+    val annualPriceLabel: String = "R$ 89,90",
+    val annualMonthlyEquiv: String = "R$ 7,49",
+    val annualSavingsPct: Int = 24,
+    val trialDays: Int = 7,
+    val highlightAnnual: Boolean = true,
+    val promoBanner: String = "",
+)
+
+data class ChannelRelease(
+    val versionCode: Int,
+    val versionName: String,
+    val channel: String,
+    val updatedAt: Long,
+)
+
+data class ReleaseChannels(
+    val appStable: ChannelRelease?,
+    val appBeta: ChannelRelease?,
+    val appAlpha: ChannelRelease?,
+    val adminStable: ChannelRelease?,
+    val adminBeta: ChannelRelease?,
+    val adminAlpha: ChannelRelease?,
 )
 
 data class AdminProPost(
@@ -95,6 +121,9 @@ object AdminPrefs {
     var adminKey: String
         get() = p.getString("key", "").orEmpty()
         set(v) = p.edit().putString("key", v.trim()).apply()
+    var updateChannel: String
+        get() = p.getString("update_channel", "stable").orEmpty().ifBlank { "stable" }
+        set(v) = p.edit().putString("update_channel", if (v == "alpha" || v == "beta") v else "stable").apply()
     val configured: Boolean get() = adminKey.isNotBlank() && !workerUrl.contains("SEU-SUBDOMINIO")
 }
 
@@ -286,6 +315,16 @@ object AdminApi {
             proLongPeriods = j.optBoolean("pro_long_periods", false),
             proExtraIndices = j.optBoolean("pro_extra_indices", false),
             autoBriefingEnabled = j.optBoolean("auto_briefing_enabled", true),
+            storeMode = j.optString("store_mode", "invite_only"),
+            monthlyProductId = j.optString("monthly_product_id", "harpia_pro_mensal"),
+            annualProductId = j.optString("annual_product_id", "harpia_pro_anual"),
+            monthlyPriceLabel = j.optString("monthly_price_label", "R$ 9,90"),
+            annualPriceLabel = j.optString("annual_price_label", "R$ 89,90"),
+            annualMonthlyEquiv = j.optString("annual_monthly_equiv", "R$ 7,49"),
+            annualSavingsPct = j.optInt("annual_savings_pct", 24),
+            trialDays = j.optInt("trial_days", 7),
+            highlightAnnual = j.optBoolean("highlight_annual", true),
+            promoBanner = j.optString("promo_banner", ""),
         )
     }
 
@@ -300,7 +339,46 @@ object AdminApi {
                 .put("pro_long_periods", c.proLongPeriods)
                 .put("pro_extra_indices", c.proExtraIndices)
                 .put("auto_briefing_enabled", c.autoBriefingEnabled)
+                .put("store_mode", c.storeMode)
+                .put("monthly_product_id", c.monthlyProductId)
+                .put("annual_product_id", c.annualProductId)
+                .put("monthly_price_label", c.monthlyPriceLabel)
+                .put("annual_price_label", c.annualPriceLabel)
+                .put("annual_monthly_equiv", c.annualMonthlyEquiv)
+                .put("annual_savings_pct", c.annualSavingsPct)
+                .put("trial_days", c.trialDays)
+                .put("highlight_annual", c.highlightAnnual)
+                .put("promo_banner", c.promoBanner)
         )
+    }
+
+    private fun parseRel(o: JSONObject?): ChannelRelease? {
+        if (o == null || o.optInt("version_code", 0) <= 0) return null
+        return ChannelRelease(
+            versionCode = o.optInt("version_code"),
+            versionName = o.optString("version_name"),
+            channel = o.optString("channel", "stable"),
+            updatedAt = o.optLong("updated_at"),
+        )
+    }
+
+    suspend fun releaseChannels(): ReleaseChannels {
+        val j = call("GET", "/admin/release")
+        val ch = j.optJSONObject("channels")
+        val app = ch?.optJSONObject("app")
+        val adm = ch?.optJSONObject("admin")
+        return ReleaseChannels(
+            appStable = parseRel(app?.optJSONObject("stable") ?: j.optJSONObject("app")),
+            appBeta = parseRel(app?.optJSONObject("beta")),
+            appAlpha = parseRel(app?.optJSONObject("alpha")),
+            adminStable = parseRel(adm?.optJSONObject("stable") ?: j.optJSONObject("admin")),
+            adminBeta = parseRel(adm?.optJSONObject("beta")),
+            adminAlpha = parseRel(adm?.optJSONObject("alpha")),
+        )
+    }
+
+    suspend fun promoteRelease(target: String, from: String, to: String) {
+        call("POST", "/admin/release/promote", JSONObject().put("target", target).put("from", from).put("to", to))
     }
 
     suspend fun generateAutoBriefing() {
@@ -328,7 +406,8 @@ object AdminApi {
     suspend fun checkUpdate(): AdminUpdateInfo? = withContext(Dispatchers.IO) {
         val base = AdminPrefs.workerUrl.trimEnd('/')
         if (!base.startsWith("http")) return@withContext null
-        val conn = URL("$base/api/update?target=admin").openConnection() as HttpURLConnection
+        val ch = enc(AdminPrefs.updateChannel)
+        val conn = URL("$base/api/update?target=admin&channel=$ch").openConnection() as HttpURLConnection
         try {
             conn.connectTimeout = 10_000
             conn.readTimeout = 15_000

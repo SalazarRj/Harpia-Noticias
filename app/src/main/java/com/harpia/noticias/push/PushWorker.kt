@@ -49,7 +49,7 @@ class PushWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
             }
             val topics = Store.topics.value
             if (Store.notificationsOn.value) {
-                res.items.filter { it.topic == "Geral" || it.topic in topics }.forEach { notify(it.id, it.title, it.body, it.link) }
+                res.items.filter { it.topic == "Geral" || it.topic in topics }.forEach { notify(it.id, it.title, it.body, it.link, deepTab = if (it.link.isNotBlank()) "reader" else "home", source = it.topic) }
             }
             val maxId = res.items.maxOfOrNull { it.id } ?: last
             Store.setLastPushId(maxOf(maxId, last))
@@ -80,6 +80,7 @@ class PushWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
                     "Alerta de preço: ${alert.name}",
                     "${alert.symbol} atingiu $valStr (sua meta de $kind).",
                     "",
+                    deepTab = "finance",
                 )
                 Store.disablePriceAlert(alert.id)
             }
@@ -103,6 +104,7 @@ class PushWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
                     "Bola rolando: ${m.home} x ${m.away}",
                     "${m.league} (${m.homeScore} x ${m.awayScore})$tv",
                     "",
+                    deepTab = "sports",
                 )
                 Store.markMatchNotified(key)
             } else if (m.state == "pre" && m.statusText.startsWith("Hoje") && !Store.hasNotifiedMatch(key)) {
@@ -112,6 +114,7 @@ class PushWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
                     "Jogo hoje: ${m.home} x ${m.away}",
                     "${m.league} · ${m.statusText}$tv",
                     "",
+                    deepTab = "sports",
                 )
                 Store.markMatchNotified(key)
             }
@@ -131,20 +134,35 @@ class PushWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
             "${al.title}$city",
             "${w.temp}°C · ${al.message}",
             "",
+            deepTab = "home",
+            expandWeather = true,
         )
         Store.markWeatherAlertNotified(al.level)
     }
 
     @android.annotation.SuppressLint("MissingPermission")
-    private fun notify(id: Long, title: String, body: String, link: String) {
+    private fun notify(
+        id: Long,
+        title: String,
+        body: String,
+        link: String,
+        deepTab: String = "home",
+        expandWeather: Boolean = false,
+        source: String = "Harpia Notícias",
+    ) {
         val ctx = applicationContext
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) return
-        val intent = if (link.isNotBlank()) {
-            Intent(Intent.ACTION_VIEW, Uri.parse(link))
-        } else {
-            Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        val intent = Intent(ctx, MainActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            putExtra("deep_tab", deepTab)
+            putExtra("expand_weather", expandWeather)
+            if (link.isNotBlank()) {
+                putExtra("article_url", link)
+                putExtra("article_title", title)
+                putExtra("article_source", source)
+            }
         }
         val pi = PendingIntent.getActivity(ctx, id.toInt(), intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         createChannel(ctx)

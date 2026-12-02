@@ -93,6 +93,7 @@ object Store {
     val proPlan = mutableStateOf("free")
     val emailDigestOn = mutableStateOf(true)
     val themeMode = mutableStateOf("system")
+    val updateChannel = mutableStateOf("stable")
     val fontScale = mutableStateOf(0) // -1=A-, 0=Padrão, 1=A+
     val hideRead = mutableStateOf(false)
     val HOME_SHELF_OPTIONS = listOf("Esportes", "Finanças", "Brasil", "Tecnologia", "Mundo", "Futebol", "F1", "Economia", "Mercados")
@@ -157,6 +158,7 @@ object Store {
         proPlan.value = if (isPro.value) prefs.getString("pro_plan", "pro").orEmpty().ifBlank { "pro" } else "free"
         emailDigestOn.value = prefs.getBoolean("email_digest_on", true)
         themeMode.value = prefs.getString("theme_mode", "system").orEmpty().ifBlank { "system" }
+        updateChannel.value = prefs.getString("update_channel", "stable").orEmpty().ifBlank { "stable" }
         fontScale.value = prefs.getInt("font_scale", 0)
         hideRead.value = prefs.getBoolean("hide_read", false)
         val hs = prefs.getString("home_shelves", null)
@@ -230,6 +232,12 @@ object Store {
     fun setThemeMode(mode: String) {
         themeMode.value = mode
         prefs.edit().putString("theme_mode", mode).apply()
+    }
+
+    fun setUpdateChannel(ch: String) {
+        val norm = if (ch == "alpha" || ch == "beta") ch else "stable"
+        updateChannel.value = norm
+        prefs.edit().putString("update_channel", norm).apply()
     }
 
     fun setFontScale(scale: Int) {

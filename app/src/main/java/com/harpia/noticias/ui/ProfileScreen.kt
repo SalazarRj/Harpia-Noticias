@@ -50,7 +50,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import android.appwidget.AppWidgetManager
+import android.content.ComponentName
+import android.os.Build
+import androidx.compose.material.icons.outlined.Widgets
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import com.harpia.noticias.BuildConfig
+import com.harpia.noticias.widget.HarpiaWidgetProvider
 import com.harpia.noticias.data.Api
 import com.harpia.noticias.data.Article
 import com.harpia.noticias.data.Store
@@ -72,6 +79,8 @@ fun ProfileScreen(
     onJumpTab: (Int) -> Unit = {},
 ) {
     val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
+    var widgetMsg by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     var updateInfo by remember { mutableStateOf<UpdateInfo?>(null) }
     var updateMsg by remember { mutableStateOf("") }
@@ -83,6 +92,7 @@ fun ProfileScreen(
     val themeMode = Store.themeMode.value
     val fontScale = Store.fontScale.value
     val hideRead = Store.hideRead.value
+    val updateChannel = Store.updateChannel.value
     val activeAlertsCount = Store.priceAlerts.count { it.enabled }
     val favTeamsCount = Store.favoriteTeams.value.size
 
@@ -211,6 +221,46 @@ fun ProfileScreen(
             }
         }
 
+        // 3b. Widget na tela inicial
+        item {
+            Surface(
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        val mgr = AppWidgetManager.getInstance(context)
+                        val provider = ComponentName(context, HarpiaWidgetProvider::class.java)
+                        if (mgr.isRequestPinAppWidgetSupported) {
+                            mgr.requestPinAppWidget(provider, null, null)
+                            widgetMsg = "Confirme para fixar o widget na tela inicial."
+                        } else {
+                            widgetMsg = "Toque e segure na tela inicial > Widgets > Harpia Notícias."
+                        }
+                    } else {
+                        widgetMsg = "Toque e segure na tela inicial > Widgets > Harpia Notícias."
+                    }
+                },
+                shape = RoundedCornerShape(22.dp),
+                color = LocalNewsColors.current.card,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp).fillMaxWidth(),
+            ) {
+                Column(Modifier.padding(16.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Outlined.Widgets, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(24.dp))
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text("Widget na tela inicial", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                            Text("Clima, Dólar, IBOV e manchete direto na sua tela", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Icon(Icons.Filled.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    if (widgetMsg.isNotBlank()) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(widgetMsg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                    }
+                }
+            }
+        }
+
         // 4. Notificações e E-mail
         item {
             Surface(
@@ -332,17 +382,34 @@ fun ProfileScreen(
                         )
                         if (BuildConfig.ENABLE_SELF_UPDATE) {
                             TextButton(onClick = {
-                                updateMsg = "Verificando..."
+                                updateMsg = "Verificando ($updateChannel)..."
                                 scope.launch {
-                                    val upd = runCatching { Api.checkUpdate("app") }.getOrNull()
+                                    val upd = runCatching { Api.checkUpdate("app", updateChannel) }.getOrNull()
                                     if (upd != null && upd.versionCode > BuildConfig.VERSION_CODE) {
                                         updateMsg = ""
                                         updateInfo = upd
                                     } else {
-                                        updateMsg = "Você já está na última versão."
+                                        updateMsg = "Você já está na última versão ($updateChannel)."
                                     }
                                 }
-                            }) { Text("Verificar atualizações") }
+                            }) { Text("Verificar") }
+                        }
+                    }
+                    if (BuildConfig.ENABLE_SELF_UPDATE) {
+                        Spacer(Modifier.height(8.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("Canal", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                            listOf("stable" to "Lançamento", "beta" to "Beta", "alpha" to "Alpha").forEach { (ch, lbl) ->
+                                FilterChip(
+                                    selected = updateChannel == ch,
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        Store.setUpdateChannel(ch)
+                                    },
+                                    label = { Text(lbl, fontSize = 11.sp) },
+                                    shape = RoundedCornerShape(50),
+                                )
+                            }
                         }
                     }
                     if (updateMsg.isNotBlank()) {

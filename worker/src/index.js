@@ -4,7 +4,7 @@
 
 import { parseFeed } from "./rss.js";
 
-const VERSION = "0.8";
+const VERSION = "0.9";
 const CATEGORIES = ["Brasil", "Economia", "Mercados", "Futebol", "F1", "Esportes", "Mundo", "Tecnologia", "Geral"];
 const SPORT_CATEGORIES = ["Futebol", "F1", "Esportes"];
 const FINANCE_CATEGORIES = ["Economia", "Mercados"];
@@ -772,25 +772,139 @@ async function getTeamBadges(env) {
 
 
 const SOCCER_LEAGUES = [
-  { slug: "bra.1", label: "Brasileirão" },
-  { slug: "uefa.champions", label: "Champions" },
-  { slug: "eng.1", label: "Premier League" },
-  { slug: "esp.1", label: "La Liga" },
+  { slug: "bra.1", label: "Brasileirão", knockout: false },
+  { slug: "bra.copa_do_brasil", label: "Copa do Brasil", knockout: true },
+  { slug: "conmebol.libertadores", label: "Libertadores", knockout: true },
+  { slug: "uefa.champions", label: "Champions", knockout: true },
+  { slug: "eng.1", label: "Premier League", knockout: false },
+  { slug: "esp.1", label: "La Liga", knockout: false },
 ];
 
+function translateStageText(raw) {
+  if (!raw) return "";
+  const s = String(raw).trim();
+  const l = s.toLowerCase();
+  if (l.includes("final") && !l.includes("semi") && !l.includes("quarter") && !l.includes("quart") && !l.includes("oitav") && !l.includes("round of 16")) {
+    return l.includes("2nd") || l.includes("volta") ? "Final · Volta" : l.includes("1st") || l.includes("ida") ? "Final · Ida" : "Final";
+  }
+  if (l.includes("semi")) {
+    return l.includes("2nd") || l.includes("volta") ? "Semifinal · Volta" : l.includes("1st") || l.includes("ida") ? "Semifinal · Ida" : "Semifinal";
+  }
+  if (l.includes("quarter") || l.includes("quart")) {
+    return l.includes("2nd") || l.includes("volta") ? "Quartas · Volta" : l.includes("1st") || l.includes("ida") ? "Quartas · Ida" : "Quartas de final";
+  }
+  if (l.includes("round of 16") || l.includes("oitav")) {
+    return l.includes("2nd") || l.includes("volta") ? "Oitavas · Volta" : l.includes("1st") || l.includes("ida") ? "Oitavas · Ida" : "Oitavas de final";
+  }
+  if (l.includes("playoff") || l.includes("play-off") || l.includes("prelim")) return "Playoffs";
+  if (l.includes("group") || l.includes("grupo")) {
+    const gm = s.match(/group\s+([A-H])|grupo\s+([A-H])/i);
+    return gm ? `Grupo ${(gm[1] || gm[2]).toUpperCase()}` : "Fase de grupos";
+  }
+  if (l.includes("league phase") || l.includes("fase de liga")) return "Fase de liga";
+  if (l.includes("3rd") || l.includes("terceira")) return "3ª fase";
+  if (l.includes("2nd round") || l.includes("segunda")) return "2ª fase";
+  if (l.includes("1st round") || l.includes("primeira")) return "1ª fase";
+  return s.length <= 28 ? s : "";
+}
+
+async function getLeagueStandings(env, slug) {
+  const valid = SOCCER_LEAGUES.find((x) => x.slug === slug);
+  if (!valid) return { league: slug, label: slug, rows: [] };
+  const key = `sports:standings:${slug}:v1`;
+  const cached = await kvGet(env, key);
+  if (cached && now() - cached.updated_at < 30 * 60e3) return cached.value;
+
+  try {
+    const data = await getJson(`https://site.api.espn.com/apis/v2/sports/soccer/${slug}/standings?lang=pt`, 8000);
+    const groups = data?.children || [];
+    const rows = [];
+    const statVal = (stats, names) => {
+      for (const n of names) {
+        const f = (stats || []).find((x) => x.name === n || x.abbreviation === n);
+        if (f != null) return Number(f.value ?? f.displayValue ?? 0);
+      }
+      return 0;
+    };
+    const pushEntries = (entries, groupName) => {
+      for (const e of entries || []) {
+        const t = e.team || {};
+        const stats = e.stats || [];
+        const rk = statVal(stats, ["rank"]) || rows.length + 1;
+        const pts = statVal(stats, ["points", "P"]);
+        const gp = statVal(stats, ["gamesPlayed", "J"]);
+        const w = statVal(stats, ["wins", "V"]);
+        const d = statVal(stats, ["ties", "draws", "E"]);
+        const l = statVal(stats, ["losses", "D"]);
+        const gd = statVal(stats, ["pointDifferential", "SG"]);
+        const noteDesc = String(e.note?.description || "").toLowerCase();
+        let zone = "";
+        if (noteDesc.includes("relegat") || noteDesc.includes("rebaix")) zone = "z4";
+        else if (noteDesc.includes("libertadores") || noteDesc.includes("champions") || noteDesc.includes("qualif")) zone = "g4";
+        rows.push({
+          rank: rk,
+          team_id: String(t.id || ""),
+          team: t.shortDisplayName || t.displayName || t.name || "",
+          logo: t.logos?.[0]?.href || "",
+          points: pts,
+          played: gp,
+          wins: w,
+          draws: d,
+          losses: l,
+          gd,
+          zone,
+          group: groupName || "",
+        });
+      }
+    };
+    if (groups.length > 0) {
+      for (const g of groups) {
+        pushEntries(g?.standings?.entries || [], groups.length > 1 ? (g.name || "") : "");
+      }
+    } else if (data?.standings?.entries) {
+      pushEntries(data.standings.entries, "");
+    }
+    if (groups.length <= 1) rows.sort((a, b) => a.rank - b.rank);
+    const out = { league: slug, label: valid.label, rows };
+    await kvSet(env, key, out);
+    return out;
+  } catch (_) {
+    return { league: slug, label: valid.label, rows: [] };
+  }
+}
+
 async function getSportsMatches(env) {
-  const cached = await kvGet(env, "sports:matches:v3");
+  const cached = await kvGet(env, "sports:matches:v4");
   if (cached && now() - cached.updated_at < 3 * 60e3) return cached.value;
 
-  const res = await Promise.allSettled(
-    SOCCER_LEAGUES.map((lg) =>
-      getJson(`https://site.api.espn.com/apis/site/v2/sports/soccer/${lg.slug}/scoreboard?lang=pt`, 8000)
-    )
-  );
+  const [res, standingsRes] = await Promise.all([
+    Promise.allSettled(
+      SOCCER_LEAGUES.map((lg) =>
+        getJson(`https://site.api.espn.com/apis/site/v2/sports/soccer/${lg.slug}/scoreboard?lang=pt`, 8000)
+      )
+    ),
+    Promise.allSettled(
+      SOCCER_LEAGUES.map((lg) => getLeagueStandings(env, lg.slug))
+    ),
+  ]);
+
+  const rankMaps = standingsRes.map((sr) => {
+    const byId = new Map();
+    const byName = new Map();
+    if (sr.status === "fulfilled" && sr.value?.rows) {
+      for (const row of sr.value.rows) {
+        if (row.team_id) byId.set(row.team_id, row.rank);
+        if (row.team) byName.set(row.team.toLowerCase(), row.rank);
+      }
+    }
+    return { byId, byName };
+  });
+
   const matches = [];
   res.forEach((r, i) => {
     if (r.status !== "fulfilled") return;
     const lg = SOCCER_LEAGUES[i];
+    const rMap = rankMaps[i];
     for (const ev of r.value?.events || []) {
       const comp = ev.competitions?.[0];
       const comps = comp?.competitors || [];
@@ -825,26 +939,36 @@ async function getSportsMatches(env) {
         const n = gb?.media?.shortName || gb?.media?.longName;
         if (n && !bNames.includes(n)) bNames.push(n);
       }
+      const homeName = home.team?.shortDisplayName || home.team?.displayName || "";
+      const awayName = away.team?.shortDisplayName || away.team?.displayName || "";
+      const homeRank = rMap.byId.get(String(home.team?.id || "")) || rMap.byName.get(homeName.toLowerCase()) || 0;
+      const awayRank = rMap.byId.get(String(away.team?.id || "")) || rMap.byName.get(awayName.toLowerCase()) || 0;
+      const rawStage = comp?.notes?.[0]?.headline || comp?.series?.title || ev?.season?.slug || "";
+      const stage = lg.knockout ? translateStageText(rawStage) : "";
       matches.push({
         id: String(ev.id || `${lg.slug}_${matches.length}`),
         league: lg.label,
-        home: home.team?.shortDisplayName || home.team?.displayName || "",
+        league_slug: lg.slug,
+        home: homeName,
         home_logo: home.team?.logo || "",
         home_score: String(home.score ?? ""),
-        away: away.team?.shortDisplayName || away.team?.displayName || "",
+        home_rank: homeRank,
+        away: awayName,
         away_logo: away.team?.logo || "",
         away_score: String(away.score ?? ""),
+        away_rank: awayRank,
+        stage,
         state,
         status_text: statusText,
-        broadcast: bNames.slice(0, 2).join(", ") || (lg.slug === "bra.1" ? "Premiere / Globo (a confirmar)" : "ESPN / Disney+ (a confirmar)"),
+        broadcast: bNames.slice(0, 2).join(", ") || (lg.slug.startsWith("bra.") ? "Premiere / Globo (a confirmar)" : "ESPN / Disney+ (a confirmar)"),
         date_iso: ev.date || "",
       });
     }
   });
   const rank = { in: 0, pre: 1, post: 2 };
   matches.sort((a, b) => (rank[a.state] ?? 9) - (rank[b.state] ?? 9));
-  const out = matches.slice(0, 24);
-  await kvSet(env, "sports:matches:v3", out);
+  const out = matches.slice(0, 28);
+  await kvSet(env, "sports:matches:v4", out);
   return out;
 }
 
@@ -893,6 +1017,16 @@ const DEFAULT_PRO_CONFIG = {
   pro_long_periods: false,
   pro_extra_indices: false,
   auto_briefing_enabled: true,
+  store_mode: "invite_only",
+  monthly_product_id: "harpia_pro_mensal",
+  annual_product_id: "harpia_pro_anual",
+  monthly_price_label: "R$ 9,90",
+  annual_price_label: "R$ 89,90",
+  annual_monthly_equiv: "R$ 7,49",
+  annual_savings_pct: 24,
+  trial_days: 7,
+  highlight_annual: true,
+  promo_banner: "",
 };
 
 async function getProConfig(env) {
@@ -1284,6 +1418,7 @@ async function handleProAdmin(env, request, path) {
   if (path === "/admin/pro/config" && m === "POST") {
     const b = await readBody(request);
     const cur = await getProConfig(env);
+    const mode = b.store_mode === "active_plans" ? "active_plans" : (b.store_mode === "invite_only" ? "invite_only" : cur.store_mode);
     const next = {
       free_max_alerts: Math.max(0, Number(b.free_max_alerts ?? cur.free_max_alerts)),
       free_max_teams: Math.max(0, Number(b.free_max_teams ?? cur.free_max_teams)),
@@ -1291,6 +1426,16 @@ async function handleProAdmin(env, request, path) {
       pro_long_periods: Boolean(b.pro_long_periods ?? cur.pro_long_periods),
       pro_extra_indices: Boolean(b.pro_extra_indices ?? cur.pro_extra_indices),
       auto_briefing_enabled: Boolean(b.auto_briefing_enabled ?? cur.auto_briefing_enabled),
+      store_mode: mode,
+      monthly_product_id: String(b.monthly_product_id ?? cur.monthly_product_id).trim() || "harpia_pro_mensal",
+      annual_product_id: String(b.annual_product_id ?? cur.annual_product_id).trim() || "harpia_pro_anual",
+      monthly_price_label: String(b.monthly_price_label ?? cur.monthly_price_label).trim() || "R$ 9,90",
+      annual_price_label: String(b.annual_price_label ?? cur.annual_price_label).trim() || "R$ 89,90",
+      annual_monthly_equiv: String(b.annual_monthly_equiv ?? cur.annual_monthly_equiv).trim() || "R$ 7,49",
+      annual_savings_pct: Math.max(0, Math.min(90, Number(b.annual_savings_pct ?? cur.annual_savings_pct))),
+      trial_days: Math.max(0, Math.min(60, Number(b.trial_days ?? cur.trial_days))),
+      highlight_annual: Boolean(b.highlight_annual ?? cur.highlight_annual),
+      promo_banner: String(b.promo_banner ?? cur.promo_banner).trim().slice(0, 80),
     };
     await kvSet(env, "pro:config", next);
     return json({ ok: true, config: next });
@@ -1501,6 +1646,15 @@ async function handlePublic(env, url, path) {
       return json({ items: [] });
     }
   }
+  if (path === "/api/sports/standings") {
+    try {
+      const slug = url.searchParams.get("league") || "bra.1";
+      const data = await getLeagueStandings(env, slug);
+      return json({ ...data, leagues: SOCCER_LEAGUES.map((x) => ({ slug: x.slug, label: x.label })) }, 200, { "Cache-Control": "public, max-age=300" });
+    } catch (_) {
+      return json({ league: "bra.1", label: "Brasileirão", rows: [], leagues: SOCCER_LEAGUES.map((x) => ({ slug: x.slug, label: x.label })) });
+    }
+  }
   if (path === "/api/sports/badges") {
     const badges = await getTeamBadges(env);
     return json({ badges }, 200, { "Cache-Control": "public, max-age=3600" });
@@ -1601,23 +1755,42 @@ async function handlePublic(env, url, path) {
   }
   if (path === "/api/update") {
     const target = url.searchParams.get("target") === "admin" ? "admin" : "app";
-    const rel = (await kvGet(env, `release:${target}`))?.value || null;
-    if (!rel) return json({ target, version_code: 0, version_name: "", notes: "", download_url: "" });
+    const rawCh = (url.searchParams.get("channel") || "stable").toLowerCase();
+    const reqChannel = rawCh === "alpha" || rawCh === "beta" ? rawCh : "stable";
+    const channelsToCheck = reqChannel === "alpha" ? ["alpha", "beta", "stable"] : reqChannel === "beta" ? ["beta", "stable"] : ["stable"];
+    const fetched = await Promise.all(channelsToCheck.map((ch) => kvGet(env, `release:${target}:${ch}`)));
+    let best = null;
+    let bestCh = "stable";
+    fetched.forEach((entry, idx) => {
+      const v = entry?.value;
+      if (v && Number(v.version_code || 0) > Number(best?.version_code || 0)) {
+        best = v;
+        bestCh = channelsToCheck[idx];
+      }
+    });
+    if (!best) {
+      best = (await kvGet(env, `release:${target}`))?.value || null;
+      bestCh = "stable";
+    }
+    if (!best) return json({ target, channel: reqChannel, version_code: 0, version_name: "", notes: "", download_url: "" });
     return json({
       target,
-      version_code: Number(rel.version_code || 0),
-      version_name: rel.version_name || "",
-      notes: rel.notes || "",
-      download_url: `${url.origin}/api/download/${target}`,
-      updated_at: rel.updated_at || 0,
+      channel: bestCh,
+      version_code: Number(best.version_code || 0),
+      version_name: best.version_name || "",
+      notes: best.notes || "",
+      download_url: `${url.origin}/api/download/${target}?channel=${bestCh}`,
+      updated_at: best.updated_at || 0,
     });
   }
   const dlMatch = path.match(/^\/api\/download\/(app|admin)$/);
   if (dlMatch) {
     const target = dlMatch[1];
-    const r2Key = `harpia-noticias-${target}.apk`;
+    const rawCh = (url.searchParams.get("channel") || "stable").toLowerCase();
+    const ch = rawCh === "alpha" || rawCh === "beta" ? rawCh : "stable";
+    const r2Key = ch === "stable" ? `harpia-noticias-${target}.apk` : `harpia-noticias-${target}-${ch}.apk`;
     if (env.RELEASES_BUCKET) {
-      const obj = await env.RELEASES_BUCKET.get(r2Key);
+      const obj = (await env.RELEASES_BUCKET.get(r2Key)) || (ch === "stable" ? null : await env.RELEASES_BUCKET.get(`harpia-noticias-${target}.apk`));
       if (obj) {
         return new Response(obj.body, {
           headers: {
@@ -1628,7 +1801,7 @@ async function handlePublic(env, url, path) {
         });
       }
     }
-    const rel = (await kvGet(env, `release:${target}`))?.value;
+    const rel = (await kvGet(env, `release:${target}:${ch}`))?.value || (await kvGet(env, `release:${target}`))?.value;
     if (!rel || (!rel.asset_api_url && !rel.download_url)) return err("Release não encontrada", 404);
     if (env.GITHUB_TOKEN && rel.asset_api_url) {
       const gh = await fetch(rel.asset_api_url, {
@@ -1845,15 +2018,29 @@ async function handleAdmin(env, request, url, path) {
   }
 
   if (path === "/admin/release" && m === "GET") {
-    const [appRel, admRel] = await Promise.all([kvGet(env, "release:app"), kvGet(env, "release:admin")]);
-    return json({ app: appRel?.value || null, admin: admRel?.value || null });
+    const [appS, appB, appA, admS, admB, admA, legApp, legAdm] = await Promise.all([
+      kvGet(env, "release:app:stable"), kvGet(env, "release:app:beta"), kvGet(env, "release:app:alpha"),
+      kvGet(env, "release:admin:stable"), kvGet(env, "release:admin:beta"), kvGet(env, "release:admin:alpha"),
+      kvGet(env, "release:app"), kvGet(env, "release:admin"),
+    ]);
+    return json({
+      app: appS?.value || legApp?.value || null,
+      admin: admS?.value || legAdm?.value || null,
+      channels: {
+        app: { stable: appS?.value || legApp?.value || null, beta: appB?.value || null, alpha: appA?.value || null },
+        admin: { stable: admS?.value || legAdm?.value || null, beta: admB?.value || null, alpha: admA?.value || null },
+      },
+    });
   }
 
   if (path === "/admin/release" && m === "POST") {
     const b = await readBody(request);
     const target = b.target === "admin" ? "admin" : "app";
+    const rawCh = String(b.channel || "stable").toLowerCase();
+    const channel = rawCh === "alpha" || rawCh === "beta" ? rawCh : "stable";
     const info = {
       target,
+      channel,
       version_code: Number(b.version_code || 0),
       version_name: String(b.version_name || "").trim(),
       notes: String(b.notes || "").trim(),
@@ -1861,8 +2048,22 @@ async function handleAdmin(env, request, url, path) {
       asset_api_url: String(b.asset_api_url || "").trim(),
       updated_at: now(),
     };
-    await kvSet(env, `release:${target}`, info);
+    await kvSet(env, `release:${target}:${channel}`, info);
+    if (channel === "stable") await kvSet(env, `release:${target}`, info);
     return json({ ok: true, release: info });
+  }
+
+  if (path === "/admin/release/promote" && m === "POST") {
+    const b = await readBody(request);
+    const target = b.target === "admin" ? "admin" : "app";
+    const fromCh = b.from === "beta" ? "beta" : "alpha";
+    const toCh = b.to === "beta" ? "beta" : "stable";
+    const src = (await kvGet(env, `release:${target}:${fromCh}`))?.value;
+    if (!src) return err(`Nenhuma versão encontrada no canal ${fromCh} para ${target}`);
+    const promoted = { ...src, channel: toCh, updated_at: now() };
+    await kvSet(env, `release:${target}:${toCh}`, promoted);
+    if (toCh === "stable") await kvSet(env, `release:${target}`, promoted);
+    return json({ ok: true, release: promoted });
   }
 
   return err("Rota não encontrada", 404);

@@ -70,7 +70,11 @@ import com.harpia.noticias.data.Article
 import com.harpia.noticias.data.Store
 import com.harpia.noticias.data.TeamInfo
 import com.harpia.noticias.data.SportMatch
+import com.harpia.noticias.data.StandingsData
 import com.harpia.noticias.data.TeamSearchResult
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.material.icons.outlined.Leaderboard
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -80,6 +84,9 @@ fun NewsScreen(title: String, state: NewsState, onOpen: (Article) -> Unit) {
     var searching by rememberSaveable { mutableStateOf(state.query.isNotBlank()) }
     var draft by rememberSaveable { mutableStateOf(state.query) }
     var showTeamDialog by remember { mutableStateOf(false) }
+    var showStandingsDialog by remember { mutableStateOf(false) }
+    var quickFilter by rememberSaveable { mutableStateOf("all") } // all | today | saved
+    val haptic = LocalHapticFeedback.current
     val focus = LocalFocusManager.current
     val listState = rememberLazyListState()
     val isSports = title == "Esportes"
@@ -98,6 +105,97 @@ fun NewsScreen(title: String, state: NewsState, onOpen: (Article) -> Unit) {
             val fetched = runCatching { Api.teamBadges() }.getOrDefault(emptyMap())
             if (fetched.isNotEmpty()) Store.saveTeamBadges(fetched)
         }
+    }
+
+    if (showStandingsDialog) {
+        val scope = rememberCoroutineScope()
+        var leagueSlug by remember { mutableStateOf("bra.1") }
+        var standings by remember { mutableStateOf<StandingsData?>(null) }
+        var loadingTable by remember { mutableStateOf(true) }
+
+        LaunchedEffect(leagueSlug) {
+            loadingTable = true
+            standings = runCatching { Api.standings(leagueSlug) }.getOrNull()
+            loadingTable = false
+        }
+
+        val leagues = standings?.leagues?.takeIf { it.isNotEmpty() } ?: listOf(
+            "bra.1" to "Brasileirão",
+            "uefa.champions" to "Champions",
+            "eng.1" to "Premier League",
+            "esp.1" to "La Liga",
+            "conmebol.libertadores" to "Libertadores",
+        )
+
+        AlertDialog(
+            onDismissRequest = { showStandingsDialog = false },
+            title = { Text("Classificação") },
+            text = {
+                Column {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(leagues, key = { it.first }) { (slug, label) ->
+                            FilterChip(
+                                selected = leagueSlug == slug,
+                                onClick = { leagueSlug = slug },
+                                label = { Text(label, fontSize = 12.sp) },
+                                shape = RoundedCornerShape(50),
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    if (loadingTable) {
+                        Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(Modifier.size(26.dp))
+                        }
+                    } else if (standings == null || standings!!.rows.isEmpty()) {
+                        Text(
+                            "Classificação indisponível no momento para esta competição.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else {
+                        Column(Modifier.height(340.dp).verticalScroll(rememberScrollState())) {
+                            Row(Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
+                                Text("#", Modifier.width(24.dp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("Time", Modifier.weight(1f), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("P", Modifier.width(28.dp), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                                Text("J", Modifier.width(24.dp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("V", Modifier.width(24.dp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("SG", Modifier.width(28.dp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            standings!!.rows.forEach { row ->
+                                val zoneColor = when (row.zone) {
+                                    "g4" -> Color(0xFF22C55E)
+                                    "z4" -> Color(0xFFEF4444)
+                                    else -> Color.Transparent
+                                }
+                                Row(
+                                    Modifier.fillMaxWidth().padding(vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Box(Modifier.width(3.dp).height(18.dp).background(zoneColor, RoundedCornerShape(2.dp)))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("${row.rank}", Modifier.width(22.dp), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                                    if (row.logo.isNotBlank()) {
+                                        AsyncImage(model = row.logo, contentDescription = null, modifier = Modifier.size(18.dp), contentScale = ContentScale.Fit)
+                                        Spacer(Modifier.width(6.dp))
+                                    }
+                                    Text(row.team, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, maxLines = 1)
+                                    Text("${row.points}", Modifier.width(28.dp), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
+                                    Text("${row.played}", Modifier.width(24.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text("${row.wins}", Modifier.width(24.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    val gdStr = if (row.gd > 0) "+${row.gd}" else "${row.gd}"
+                                    Text(gdStr, Modifier.width(28.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showStandingsDialog = false }) { Text("Fechar") }
+            },
+        )
     }
 
     if (showTeamDialog) {
@@ -179,7 +277,7 @@ fun NewsScreen(title: String, state: NewsState, onOpen: (Article) -> Unit) {
                         val sel = team.name in favTeams
                         val badgeUrl = Store.badgeFor(team)
                         Surface(
-                            onClick = { Store.toggleFavoriteTeam(team.name) },
+                            onClick = { haptic.performHapticFeedback(HapticFeedbackType.LongPress); Store.toggleFavoriteTeam(team.name) },
                             color = if (sel) MaterialTheme.colorScheme.secondaryContainer else LocalNewsColors.current.card,
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
@@ -292,6 +390,24 @@ fun NewsScreen(title: String, state: NewsState, onOpen: (Article) -> Unit) {
                     )
                 }
             }
+            item(key = "quick_today") {
+                val sel = quickFilter == "today"
+                FilterChip(
+                    selected = sel,
+                    onClick = { quickFilter = if (sel) "all" else "today" },
+                    label = { Text("Hoje", style = MaterialTheme.typography.titleSmall) },
+                    shape = RoundedCornerShape(50),
+                )
+            }
+            item(key = "quick_saved") {
+                val sel = quickFilter == "saved"
+                FilterChip(
+                    selected = sel,
+                    onClick = { quickFilter = if (sel) "all" else "saved" },
+                    label = { Text("Salvas", style = MaterialTheme.typography.titleSmall) },
+                    shape = RoundedCornerShape(50),
+                )
+            }
             item(key = "hide_read_chip") {
                 val hide = Store.hideRead.value
                 FilterChip(
@@ -333,12 +449,24 @@ fun NewsScreen(title: String, state: NewsState, onOpen: (Article) -> Unit) {
                 if (isSports && matches.isNotEmpty() && state.query.isBlank()) {
                     item(key = "matches_strip") {
                         Column(Modifier.padding(bottom = 4.dp)) {
-                            Text(
-                                "Agenda e placares",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.padding(bottom = 8.dp),
-                            )
+                            Row(
+                                Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    "Agenda e placares",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                FilterChip(
+                                    selected = false,
+                                    onClick = { showStandingsDialog = true },
+                                    label = { Text("Tabela", fontSize = 12.sp) },
+                                    leadingIcon = { Icon(Icons.Outlined.Leaderboard, null, Modifier.size(16.dp)) },
+                                    shape = RoundedCornerShape(50),
+                                )
+                            }
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 items(matches, key = { it.id }) { m -> MatchCard(m) }
                             }
@@ -354,9 +482,17 @@ fun NewsScreen(title: String, state: NewsState, onOpen: (Article) -> Unit) {
                         )
                     }
                 }
-                val visibleItems = if (Store.hideRead.value) state.items.filterNot { Store.isRead(it.link) } else state.items
+                val dayAgo = System.currentTimeMillis() - 24 * 3600_000L
+                val baseList = when (quickFilter) {
+                    "saved" -> Store.saved.toList()
+                    "today" -> state.items.filter { it.published >= dayAgo }
+                    else -> state.items
+                }
+                val visibleItems = if (Store.hideRead.value && quickFilter != "saved") baseList.filterNot { Store.isRead(it.link) } else baseList
                 items(visibleItems, key = { it.id }) { a -> ArticleCard(a, onOpen) }
-                if (state.loadingMore || (state.loading && state.items.isEmpty())) {
+                if (state.loading && state.items.isEmpty()) {
+                    items(4) { SkeletonCard() }
+                } else if (state.loadingMore) {
                     item(key = "loading") {
                         Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
                             CircularProgressIndicator(Modifier.size(32.dp))
@@ -402,28 +538,32 @@ private fun TeamCrest(abbr: String, primaryHex: Long, secondaryHex: Long, badgeU
 @Composable
 fun MatchCard(m: SportMatch) {
     val live = m.state == "in"
+    val headerLabel = if (m.stage.isNotBlank()) "${m.league} · ${m.stage}" else m.league
     Surface(
         shape = RoundedCornerShape(18.dp),
         color = LocalNewsColors.current.card,
-        modifier = Modifier.width(224.dp).height(114.dp),
+        modifier = Modifier.width(236.dp).height(118.dp),
     ) {
         Column(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.SpaceBetween) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    m.league,
+                    headerLabel,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
                     modifier = Modifier.weight(1f),
                 )
+                Spacer(Modifier.width(6.dp))
                 Text(
                     if (live) "AO VIVO · ${m.statusText}" else m.statusText,
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = if (live) FontWeight.Bold else FontWeight.Medium,
                     color = if (live) Color(0xFFE53935) else MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
                 )
             }
-            MatchTeamRow(m.home, m.homeLogo, if (m.state == "pre") "" else m.homeScore)
-            MatchTeamRow(m.away, m.awayLogo, if (m.state == "pre") "" else m.awayScore)
+            MatchTeamRow(m.home, m.homeLogo, if (m.state == "pre") "" else m.homeScore, m.homeRank)
+            MatchTeamRow(m.away, m.awayLogo, if (m.state == "pre") "" else m.awayScore, m.awayRank)
             Text(
                 "TV: ${m.broadcast.ifBlank { "A confirmar" }}",
                 style = MaterialTheme.typography.labelSmall,
@@ -435,7 +575,7 @@ fun MatchCard(m: SportMatch) {
 }
 
 @Composable
-private fun MatchTeamRow(name: String, logo: String, score: String) {
+private fun MatchTeamRow(name: String, logo: String, score: String, rank: Int = 0) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         if (logo.isNotBlank()) {
             AsyncImage(
@@ -444,7 +584,16 @@ private fun MatchTeamRow(name: String, logo: String, score: String) {
                 contentScale = ContentScale.Fit,
                 modifier = Modifier.size(20.dp),
             )
-            Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(6.dp))
+        }
+        if (rank > 0) {
+            Text(
+                "${rank}º",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Spacer(Modifier.width(5.dp))
         }
         Text(name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f), maxLines = 1)
         if (score.isNotBlank()) {

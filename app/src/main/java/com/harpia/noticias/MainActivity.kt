@@ -3,6 +3,7 @@ package com.harpia.noticias
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.location.Location
 import android.location.LocationManager
@@ -71,14 +72,24 @@ import com.harpia.noticias.ui.NewsTheme
 import com.harpia.noticias.ui.ArticleReaderScreen
 import com.harpia.noticias.ui.ProScreen
 import com.harpia.noticias.ui.ProfileScreen
+import com.harpia.noticias.ui.WeatherDetailScreen
 import com.harpia.noticias.ui.openLink
 
 class MainActivity : ComponentActivity() {
+    private val pendingIntentState = mutableStateOf<Intent?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Store.init(this)
+        pendingIntentState.value = intent
         enableEdgeToEdge()
-        setContent { NewsTheme { NewsRoot() } }
+        setContent { NewsTheme { NewsRoot(pendingIntentState.value) { pendingIntentState.value = null } } }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        pendingIntentState.value = intent
     }
 }
 
@@ -107,15 +118,17 @@ private fun lastLocation(ctx: Context): Location? {
 }
 
 @Composable
-private fun NewsRoot() {
+private fun NewsRoot(deepIntent: Intent?, onDeepIntentConsumed: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var showProfile by rememberSaveable { mutableStateOf(false) }
     var showPro by rememberSaveable { mutableStateOf(false) }
+    var showWeather by rememberSaveable { mutableStateOf(false) }
     var readingArticle by remember { mutableStateOf<Article?>(null) }
     var updateInfo by remember { mutableStateOf<UpdateInfo?>(null) }
     var lastAutoRefresh by remember { mutableStateOf(0L) }
+    var expandWeatherSignal by remember { mutableIntStateOf(0) }
 
     val home = remember { HomeState(scope) }
     val news = remember {
@@ -182,6 +195,45 @@ private fun NewsRoot() {
         onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
     }
 
+    LaunchedEffect(deepIntent) {
+        val itx = deepIntent ?: return@LaunchedEffect
+        val dt = itx.getStringExtra("deep_tab").orEmpty()
+        val expW = itx.getBooleanExtra("expand_weather", false)
+        val artUrl = itx.getStringExtra("article_url").orEmpty()
+        if (dt.isNotBlank() || expW || artUrl.isNotBlank()) {
+            showProfile = false
+            showPro = false
+            when {
+                dt == "reader" && artUrl.isNotBlank() -> {
+                    val art = Article(
+                        id = System.currentTimeMillis(),
+                        title = itx.getStringExtra("article_title").orEmpty().ifBlank { "Notícia" },
+                        link = artUrl,
+                        summary = "",
+                        image = "",
+                        category = itx.getStringExtra("article_source").orEmpty().ifBlank { "Geral" },
+                        published = System.currentTimeMillis(),
+                        pinned = false,
+                        source = itx.getStringExtra("article_source").orEmpty().ifBlank { "Harpia Notícias" },
+                        brand = itx.getStringExtra("article_source").orEmpty().ifBlank { "Harpia" },
+                        color = "#2962FF",
+                    )
+                    Store.markArticleOpened(art)
+                    readingArticle = art
+                }
+                dt == "finance" -> { readingArticle = null; tab = 3 }
+                dt == "sports" -> { readingArticle = null; tab = 2 }
+                dt == "news" -> { readingArticle = null; tab = 1 }
+                else -> {
+                    readingArticle = null
+                    tab = 0
+                    if (expW) { expandWeatherSignal++; showWeather = true }
+                }
+            }
+            onDeepIntentConsumed()
+        }
+    }
+
     LaunchedEffect(Unit) {
         lastAutoRefresh = System.currentTimeMillis()
         reloadHome()
@@ -214,9 +266,10 @@ private fun NewsRoot() {
 
     val onOpen: (Article) -> Unit = { Store.markArticleOpened(it); readingArticle = it }
 
-    BackHandler(enabled = readingArticle != null || showPro || showProfile || tab != 0) {
+    BackHandler(enabled = readingArticle != null || showWeather || showPro || showProfile || tab != 0) {
         when {
             readingArticle != null -> readingArticle = null
+            showWeather -> showWeather = false
             showPro -> showPro = false
             showProfile -> showProfile = false
             else -> tab = 0
@@ -229,6 +282,16 @@ private fun NewsRoot() {
 
     readingArticle?.let { art ->
         ArticleReaderScreen(article = art, onBack = { readingArticle = null })
+        return
+    }
+
+    if (showWeather) {
+        WeatherDetailScreen(
+            weather = home.data?.weather,
+            lat = home.lat,
+            lon = home.lon,
+            onBack = { showWeather = false },
+        )
         return
     }
 
@@ -275,7 +338,7 @@ private fun NewsRoot() {
     ) { pad ->
         Box(Modifier.fillMaxSize().padding(pad)) {
             when (tab) {
-                0 -> HomeScreen(home, hasLocation, onProfile = { showProfile = true }, onPro = { showPro = true }, onOpen = onOpen, onRequestLocation = {
+                0 -> HomeScreen(home, hasLocation, expandWeatherSignal = expandWeatherSignal, onProfile = { showProfile = true }, onPro = { showPro = true }, onOpen = onOpen, onOpenWeather = { showWeather = true }, onRequestLocation = {
                     locationLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
                 })
                 1 -> NewsScreen("Notícias e Esportes", news, onOpen)

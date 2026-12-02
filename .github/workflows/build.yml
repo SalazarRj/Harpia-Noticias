@@ -5,6 +5,16 @@ on:
     branches: [main, master]
     paths-ignore: ["**.md"]
   workflow_dispatch:
+    inputs:
+      release_channel:
+        description: 'Canal de distribuição (stable, beta ou alpha)'
+        required: false
+        default: 'stable'
+        type: choice
+        options:
+          - stable
+          - beta
+          - alpha
 
 permissions:
   contents: write
@@ -70,6 +80,7 @@ jobs:
     outputs:
       version_name: ${{ steps.v.outputs.app }}
       version_code: ${{ steps.v.outputs.app_code }}
+      channel: ${{ steps.v.outputs.channel }}
     env:
       KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
     steps:
@@ -87,6 +98,9 @@ jobs:
         run: |
           echo "app=$(grep '^APP_VERSION_NAME=' gradle.properties | cut -d= -f2 | tr -d '\r')" >> "$GITHUB_OUTPUT"
           echo "app_code=$(grep '^APP_VERSION_CODE=' gradle.properties | cut -d= -f2 | tr -d '\r')" >> "$GITHUB_OUTPUT"
+          CH="${{ github.event.inputs.release_channel }}"
+          if [ -z "$CH" ]; then CH="$(grep '^RELEASE_CHANNEL=' gradle.properties | cut -d= -f2 | tr -d '\r' || echo stable)"; fi
+          echo "channel=${CH:-stable}" >> "$GITHUB_OUTPUT"
       - name: Build release Cliente
         env:
           WORKER_URL: ${{ vars.WORKER_URL || needs.worker.outputs.url }}
@@ -178,7 +192,8 @@ jobs:
           tag_name: v${{ needs.build_client.outputs.version_name }}
           name: Harpia Notícias v${{ needs.build_client.outputs.version_name }} (admin v${{ needs.build_admin.outputs.version_name }})
           files: out/*.apk
-          make_latest: true
+          make_latest: ${{ needs.build_client.outputs.channel == 'stable' }}
+          prerelease: ${{ needs.build_client.outputs.channel != 'stable' }}
           body: |
             App: harpia-noticias-v${{ needs.build_client.outputs.version_name }}.apk
             Admin: harpia-noticias-admin-v${{ needs.build_admin.outputs.version_name }}.apk
@@ -210,15 +225,16 @@ jobs:
           APP_API=$(echo "$REL_JSON" | jq -r --arg n "$APP_APK" '.assets[]? | select(.name==$n) | .url' | head -1)
           ADM_API=$(echo "$REL_JSON" | jq -r --arg n "$ADM_APK" '.assets[]? | select(.name==$n) | .url' | head -1)
 
+          CH="${{ needs.build_client.outputs.channel || 'stable' }}"
           RES_APP=$(curl -sS -X POST "$WORKER_URL/admin/release" \
             -H "Content-Type: application/json" \
             -H "X-Admin-Key: $ADMIN_KEY" \
-            -d "$(jq -n --arg vc "${{ needs.build_client.outputs.version_code }}" --arg vn "${{ needs.build_client.outputs.version_name }}" --arg dl "$APP_DL" --arg api "$APP_API" '{target:"app",version_code:($vc|tonumber),version_name:$vn,notes:"Nova versão disponível! Confira as novidades.",download_url:$dl,asset_api_url:$api}')")
+            -d "$(jq -n --arg vc "${{ needs.build_client.outputs.version_code }}" --arg vn "${{ needs.build_client.outputs.version_name }}" --arg dl "$APP_DL" --arg api "$APP_API" --arg ch "$CH" '{target:"app",channel:$ch,version_code:($vc|tonumber),version_name:$vn,notes:"Nova versão disponível! Confira as novidades.",download_url:$dl,asset_api_url:$api}')")
           echo "Worker release app: $RES_APP"
 
           RES_ADM=$(curl -sS -X POST "$WORKER_URL/admin/release" \
             -H "Content-Type: application/json" \
             -H "X-Admin-Key: $ADMIN_KEY" \
-            -d "$(jq -n --arg vc "${{ needs.build_admin.outputs.version_code }}" --arg vn "${{ needs.build_admin.outputs.version_name }}" --arg dl "$ADM_DL" --arg api "$ADM_API" '{target:"admin",version_code:($vc|tonumber),version_name:$vn,notes:"Nova versão do painel Admin disponível.",download_url:$dl,asset_api_url:$api}')")
+            -d "$(jq -n --arg vc "${{ needs.build_admin.outputs.version_code }}" --arg vn "${{ needs.build_admin.outputs.version_name }}" --arg dl "$ADM_DL" --arg api "$ADM_API" --arg ch "$CH" '{target:"admin",channel:$ch,version_code:($vc|tonumber),version_name:$vn,notes:"Nova versão do painel Admin disponível.",download_url:$dl,asset_api_url:$api}')")
           echo "Worker release admin: $RES_ADM"
           echo "### Releases registradas no Worker: app v${{ needs.build_client.outputs.version_name }} | admin v${{ needs.build_admin.outputs.version_name }}" >> "$GITHUB_STEP_SUMMARY"

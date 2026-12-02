@@ -1,5 +1,6 @@
 package com.harpia.noticias.admin
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -25,6 +26,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -39,6 +41,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -53,10 +56,10 @@ import java.util.Locale
 fun ProAdminScreen(snack: (String) -> Unit) {
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
-    var tab by rememberSaveable { mutableIntStateOf(0) } // 0=Assinantes, 1=Boletins, 2=Benefícios
+    var tab by rememberSaveable { mutableIntStateOf(0) } // 0=Assinantes, 1=Boletins, 2=Planos
     var subs by remember { mutableStateOf<List<Subscriber>>(emptyList()) }
     var posts by remember { mutableStateOf<List<AdminProPost>>(emptyList()) }
-    var cfg by remember { mutableStateOf(AdminProConfig(2, 1, 5, false, false, true)) }
+    var cfg by remember { mutableStateOf(AdminProConfig()) }
     var loading by remember { mutableStateOf(true) }
 
     var email by remember { mutableStateOf("") }
@@ -89,11 +92,11 @@ fun ProAdminScreen(snack: (String) -> Unit) {
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                FilterChip(selected = tab == 0, onClick = { tab = 0 }, label = { Text("Assinantes (${subs.size})", fontSize = 12.sp) }, shape = RoundedCornerShape(50))
-                FilterChip(selected = tab == 1, onClick = { tab = 1 }, label = { Text("Boletins (${posts.size})", fontSize = 12.sp) }, shape = RoundedCornerShape(50))
-                FilterChip(selected = tab == 2, onClick = { tab = 2 }, label = { Text("Benefícios", fontSize = 12.sp) }, shape = RoundedCornerShape(50))
-            }
+            SegmentedBar(
+                options = listOf("Assinantes (${subs.size})", "Boletins (${posts.size})", "Planos"),
+                selected = tab,
+                onSelect = { tab = it },
+            )
         }
 
         if (tab == 0) {
@@ -120,7 +123,7 @@ fun ProAdminScreen(snack: (String) -> Unit) {
                             onValueChange = { daysText = it.filter { c -> c.isDigit() } },
                             label = { Text("Dias") },
                             singleLine = true,
-                            modifier = Modifier.width(100.dp),
+                            modifier = Modifier.width(96.dp),
                         )
                         Button(
                             enabled = !savingSub && email.contains("@"),
@@ -147,16 +150,27 @@ fun ProAdminScreen(snack: (String) -> Unit) {
             }
             items(subs, key = { it.id }) { s ->
                 val exp = SimpleDateFormat("dd/MM/yyyy", Locale("pt", "BR")).format(Date(s.expiresAt))
-                Panel {
+                val isVip = s.plan.equals("vip", ignoreCase = true)
+                Panel(borderColor = if (isVip) AdminColors.gold.copy(alpha = 0.4f) else AdminColors.border) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text("${s.email} · ${s.plan.uppercase()}", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-                            Text("Código: ${s.accessCode}", color = AdminColors.muted, fontSize = 13.sp)
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(s.email, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                                Surface(shape = RoundedCornerShape(50), color = if (isVip) AdminColors.goldBg else AdminColors.accent.copy(alpha = 0.2f)) {
+                                    Text(
+                                        s.plan.uppercase(),
+                                        color = if (isVip) AdminColors.gold else AdminColors.accent,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                    )
+                                }
+                            }
+                            Text("Código: ${s.accessCode}", color = AdminColors.muted, fontSize = 12.sp)
                             Text(
-                                "Status: ${s.effectiveStatus.uppercase()} · Vence: $exp" +
-                                    if (s.deviceLabel.isNotBlank()) " · ${s.deviceLabel}" else "",
+                                "${s.effectiveStatus.uppercase()} · Vence: $exp" + if (s.deviceLabel.isNotBlank()) " · ${s.deviceLabel}" else "",
                                 color = AdminColors.muted,
-                                fontSize = 12.sp,
+                                fontSize = 11.sp,
                             )
                         }
                         IconButton(onClick = {
@@ -164,7 +178,7 @@ fun ProAdminScreen(snack: (String) -> Unit) {
                             snack("Código copiado!")
                         }) { Icon(Icons.Filled.ContentCopy, "Copiar código", Modifier.size(18.dp)) }
                     }
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(6.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = {
                             scope.launch {
@@ -219,7 +233,7 @@ fun ProAdminScreen(snack: (String) -> Unit) {
                 Panel {
                     Text("Publicar Boletim Manual", style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.height(10.dp))
-                    OutlinedTextField(postTag, { postTag = it }, label = { Text("Etiqueta (ex: Resumo Matinal, Radar)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(postTag, { postTag = it }, label = { Text("Etiqueta (ex: Resumo Matinal)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     Spacer(Modifier.height(8.dp))
                     OutlinedTextField(postTitle, { postTitle = it }, label = { Text("Título do boletim") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     Spacer(Modifier.height(8.dp))
@@ -247,7 +261,7 @@ fun ProAdminScreen(snack: (String) -> Unit) {
                 Panel {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text(p.tag, color = MaterialTheme.colorScheme.primary, fontSize = 12.sp)
+                            Text(p.tag, color = AdminColors.gold, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                             Text(p.title, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
                             Spacer(Modifier.height(4.dp))
                             Text(p.body, color = AdminColors.muted, fontSize = 13.sp, maxLines = 3)
@@ -257,14 +271,133 @@ fun ProAdminScreen(snack: (String) -> Unit) {
                                 runCatching { AdminApi.deleteProPost(p.id); snack("Boletim removido"); reload() }
                                     .onFailure { snack("Erro: ${it.message}") }
                             }
-                        }) { Icon(Icons.Filled.Delete, "Excluir", tint = MaterialTheme.colorScheme.error) }
+                        }) { Icon(Icons.Filled.Delete, "Excluir", tint = AdminColors.error) }
                     }
                 }
             }
         } else {
+            // Aba Planos & Benefícios (Padrão Google Play Billing)
+            item {
+                val activePlans = cfg.storeMode == "active_plans"
+                Panel(borderColor = if (activePlans) AdminColors.gold.copy(alpha = 0.55f) else AdminColors.border) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Modo da Vitrine (Google Play)", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                if (activePlans) "Planos Ativos · Exibe Mensal/Anual no Cliente" else "Somente Convite VIP · Esconde preços no Cliente",
+                                color = AdminColors.muted,
+                                fontSize = 12.sp,
+                            )
+                        }
+                        Switch(
+                            checked = activePlans,
+                            onCheckedChange = { cfg = cfg.copy(storeMode = if (it) "active_plans" else "invite_only") },
+                        )
+                    }
+                }
+            }
             item {
                 Panel {
-                    Text("Benefícios e Travas (Feature Flags)", style = MaterialTheme.typography.titleMedium)
+                    Text("Plano Mensal (Play Console)", style = MaterialTheme.typography.titleMedium)
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = cfg.monthlyProductId,
+                            onValueChange = { cfg = cfg.copy(monthlyProductId = it) },
+                            label = { Text("Product ID") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1.4f),
+                        )
+                        OutlinedTextField(
+                            value = cfg.monthlyPriceLabel,
+                            onValueChange = { cfg = cfg.copy(monthlyPriceLabel = it) },
+                            label = { Text("Valor ref.") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            }
+            item {
+                Panel(borderColor = if (cfg.highlightAnnual) AdminColors.gold.copy(alpha = 0.6f) else AdminColors.border) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Plano Anual · Mais Popular", style = MaterialTheme.typography.titleMedium, color = AdminColors.gold, modifier = Modifier.weight(1f))
+                        Switch(checked = cfg.highlightAnnual, onCheckedChange = { cfg = cfg.copy(highlightAnnual = it) })
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = cfg.annualProductId,
+                        onValueChange = { cfg = cfg.copy(annualProductId = it) },
+                        label = { Text("Product ID Anual") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = cfg.annualPriceLabel,
+                            onValueChange = { cfg = cfg.copy(annualPriceLabel = it) },
+                            label = { Text("Total anual") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                        OutlinedTextField(
+                            value = cfg.annualMonthlyEquiv,
+                            onValueChange = { cfg = cfg.copy(annualMonthlyEquiv = it) },
+                            label = { Text("Equiv. mês") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                        OutlinedTextField(
+                            value = cfg.annualSavingsPct.toString(),
+                            onValueChange = { v -> cfg = cfg.copy(annualSavingsPct = v.filter { it.isDigit() }.toIntOrNull() ?: 0) },
+                            label = { Text("% Off") },
+                            singleLine = true,
+                            modifier = Modifier.width(74.dp),
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = cfg.trialDays.toString(),
+                            onValueChange = { v -> cfg = cfg.copy(trialDays = v.filter { it.isDigit() }.toIntOrNull() ?: 0) },
+                            label = { Text("Dias grátis") },
+                            singleLine = true,
+                            modifier = Modifier.width(105.dp),
+                        )
+                        OutlinedTextField(
+                            value = cfg.promoBanner,
+                            onValueChange = { cfg = cfg.copy(promoBanner = it) },
+                            label = { Text("Faixa promo (opcional)") },
+                            placeholder = { Text("Oferta de lançamento") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    // Mini prévia ao vivo
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = AdminColors.tile,
+                        border = BorderStroke(1.dp, AdminColors.gold.copy(alpha = 0.4f)),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("Prévia no Cliente", color = AdminColors.gold, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                Text(
+                                    "Anual: ${cfg.annualMonthlyEquiv}/mês (${cfg.annualSavingsPct}% OFF) · Mensal: ${cfg.monthlyPriceLabel}",
+                                    fontSize = 12.sp,
+                                    color = Color(0xFFE2E8F0),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            item {
+                Panel {
+                    Text("Limites do Plano Gratuito", style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.height(10.dp))
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Text("Resumo automático diário", Modifier.weight(1f), fontSize = 14.sp)
@@ -283,21 +416,21 @@ fun ProAdminScreen(snack: (String) -> Unit) {
                         OutlinedTextField(
                             value = cfg.freeMaxAlerts.toString(),
                             onValueChange = { v -> cfg = cfg.copy(freeMaxAlerts = v.filter { it.isDigit() }.toIntOrNull() ?: 0) },
-                            label = { Text("Alertas Free") },
+                            label = { Text("Alertas") },
                             singleLine = true,
                             modifier = Modifier.weight(1f),
                         )
                         OutlinedTextField(
                             value = cfg.freeMaxTeams.toString(),
                             onValueChange = { v -> cfg = cfg.copy(freeMaxTeams = v.filter { it.isDigit() }.toIntOrNull() ?: 0) },
-                            label = { Text("Times Free") },
+                            label = { Text("Times") },
                             singleLine = true,
                             modifier = Modifier.weight(1f),
                         )
                         OutlinedTextField(
                             value = cfg.freeMaxOffline.toString(),
                             onValueChange = { v -> cfg = cfg.copy(freeMaxOffline = v.filter { it.isDigit() }.toIntOrNull() ?: 0) },
-                            label = { Text("Offline Free") },
+                            label = { Text("Offline") },
                             singleLine = true,
                             modifier = Modifier.weight(1f),
                         )
@@ -306,12 +439,12 @@ fun ProAdminScreen(snack: (String) -> Unit) {
                     Button(
                         onClick = {
                             scope.launch {
-                                runCatching { AdminApi.saveProConfig(cfg); snack("Benefícios Pro atualizados!") }
+                                runCatching { AdminApi.saveProConfig(cfg); snack("Planos e benefícios salvos no Worker!") }
                                     .onFailure { snack("Erro: ${it.message}") }
                             }
                         },
                         modifier = Modifier.fillMaxWidth().height(50.dp),
-                    ) { Text("Salvar regras no Worker") }
+                    ) { Text("Salvar no Worker", fontWeight = FontWeight.Bold) }
                 }
             }
         }

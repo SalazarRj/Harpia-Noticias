@@ -60,16 +60,41 @@ data class TeamSearchResult(val name: String, val league: String, val badge: Str
 data class SportMatch(
     val id: String,
     val league: String,
+    val leagueSlug: String = "",
     val home: String,
     val homeLogo: String,
     val homeScore: String,
+    val homeRank: Int = 0,
     val away: String,
     val awayLogo: String,
     val awayScore: String,
+    val awayRank: Int = 0,
+    val stage: String = "",
     val state: String,
     val statusText: String,
     val broadcast: String = "",
     val dateIso: String = "",
+)
+
+data class StandingRow(
+    val rank: Int,
+    val team: String,
+    val logo: String,
+    val points: Int,
+    val played: Int,
+    val wins: Int,
+    val draws: Int,
+    val losses: Int,
+    val gd: Int,
+    val zone: String = "",
+    val group: String = "",
+)
+
+data class StandingsData(
+    val league: String,
+    val label: String,
+    val rows: List<StandingRow>,
+    val leagues: List<Pair<String, String>>,
 )
 
 data class ProConfig(
@@ -79,6 +104,16 @@ data class ProConfig(
     val proLongPeriods: Boolean = false,
     val proExtraIndices: Boolean = false,
     val autoBriefingEnabled: Boolean = true,
+    val storeMode: String = "invite_only",
+    val monthlyProductId: String = "harpia_pro_mensal",
+    val annualProductId: String = "harpia_pro_anual",
+    val monthlyPriceLabel: String = "R$ 9,90",
+    val annualPriceLabel: String = "R$ 89,90",
+    val annualMonthlyEquiv: String = "R$ 7,49",
+    val annualSavingsPct: Int = 24,
+    val trialDays: Int = 7,
+    val highlightAnnual: Boolean = true,
+    val promoBanner: String = "",
 )
 
 data class TickerItem(val label: String, val value: String, val change: Double)
@@ -161,6 +196,7 @@ data class UpdateInfo(
     val versionName: String,
     val notes: String,
     val downloadUrl: String,
+    val channel: String = "stable",
 )
 
 class ApiException(message: String) : Exception(message)
@@ -260,18 +296,54 @@ object Api {
             SportMatch(
                 id = o.optString("id"),
                 league = o.optString("league"),
+                leagueSlug = o.optString("league_slug"),
                 home = o.optString("home"),
                 homeLogo = o.optString("home_logo"),
                 homeScore = o.optString("home_score"),
+                homeRank = o.optInt("home_rank", 0),
                 away = o.optString("away"),
                 awayLogo = o.optString("away_logo"),
                 awayScore = o.optString("away_score"),
+                awayRank = o.optInt("away_rank", 0),
+                stage = o.optString("stage"),
                 state = o.optString("state", "pre"),
                 statusText = o.optString("status_text"),
                 broadcast = o.optString("broadcast"),
                 dateIso = o.optString("date_iso"),
             )
         }
+    }
+
+    suspend fun standings(leagueSlug: String = "bra.1"): StandingsData {
+        val j = get("/api/sports/standings?league=${enc(leagueSlug)}")
+        val arr = j.optJSONArray("rows") ?: JSONArray()
+        val rows = (0 until arr.length()).mapNotNull { i ->
+            val o = arr.optJSONObject(i) ?: return@mapNotNull null
+            StandingRow(
+                rank = o.optInt("rank", i + 1),
+                team = o.optString("team"),
+                logo = o.optString("logo"),
+                points = o.optInt("points", 0),
+                played = o.optInt("played", 0),
+                wins = o.optInt("wins", 0),
+                draws = o.optInt("draws", 0),
+                losses = o.optInt("losses", 0),
+                gd = o.optInt("gd", 0),
+                zone = o.optString("zone"),
+                group = o.optString("group"),
+            )
+        }
+        val la = j.optJSONArray("leagues") ?: JSONArray()
+        val leagues = (0 until la.length()).mapNotNull { i ->
+            val o = la.optJSONObject(i) ?: return@mapNotNull null
+            o.optString("slug") to o.optString("label")
+        }
+        return StandingsData(
+            league = j.optString("league", leagueSlug),
+            label = j.optString("label", "Brasileirão"),
+            rows = rows,
+            leagues = leagues,
+        )
     }
 
     suspend fun teamBadges(): Map<String, String> {
@@ -341,8 +413,8 @@ object Api {
         )
     }
 
-    suspend fun checkUpdate(target: String = "app"): UpdateInfo? {
-        val j = get("/api/update?target=${enc(target)}")
+    suspend fun checkUpdate(target: String = "app", channel: String = Store.updateChannel.value): UpdateInfo? {
+        val j = get("/api/update?target=${enc(target)}&channel=${enc(channel)}")
         val code = j.optInt("version_code", 0)
         val url = j.optString("download_url")
         if (code <= 0 || url.isBlank()) return null
@@ -351,6 +423,7 @@ object Api {
             versionName = j.optString("version_name"),
             notes = j.optString("notes"),
             downloadUrl = url,
+            channel = j.optString("channel", "stable"),
         )
     }
 
@@ -415,6 +488,16 @@ object Api {
             proLongPeriods = j.optBoolean("pro_long_periods", false),
             proExtraIndices = j.optBoolean("pro_extra_indices", false),
             autoBriefingEnabled = j.optBoolean("auto_briefing_enabled", true),
+            storeMode = j.optString("store_mode", "invite_only"),
+            monthlyProductId = j.optString("monthly_product_id", "harpia_pro_mensal"),
+            annualProductId = j.optString("annual_product_id", "harpia_pro_anual"),
+            monthlyPriceLabel = j.optString("monthly_price_label", "R$ 9,90"),
+            annualPriceLabel = j.optString("annual_price_label", "R$ 89,90"),
+            annualMonthlyEquiv = j.optString("annual_monthly_equiv", "R$ 7,49"),
+            annualSavingsPct = j.optInt("annual_savings_pct", 24),
+            trialDays = j.optInt("trial_days", 7),
+            highlightAnnual = j.optBoolean("highlight_annual", true),
+            promoBanner = j.optString("promo_banner", ""),
         )
     }
 

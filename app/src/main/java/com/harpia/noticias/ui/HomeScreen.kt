@@ -84,9 +84,11 @@ import com.harpia.noticias.data.Weather
 fun HomeScreen(
     state: HomeState,
     hasLocation: Boolean,
+    expandWeatherSignal: Int = 0,
     onProfile: () -> Unit,
     onPro: () -> Unit,
     onOpen: (Article) -> Unit,
+    onOpenWeather: () -> Unit = {},
     onRequestLocation: () -> Unit,
 ) {
     val d = state.data
@@ -168,6 +170,8 @@ fun HomeScreen(
                 WeatherCard(
                     w = d?.weather,
                     hasLocation = hasLocation,
+                    expandSignal = expandWeatherSignal,
+                    onOpenWeather = onOpenWeather,
                     onRequestLocation = onRequestLocation,
                     onReload = { state.load() },
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
@@ -225,7 +229,12 @@ fun HomeScreen(
                 }
             }
             if (!d?.featured.isNullOrEmpty()) {
-                item(key = "featured") { FeaturedPager(d!!.featured, onOpen) }
+                item(key = "featured") {
+                    Column(Modifier.padding(top = 8.dp)) {
+                        SectionTitle("Destaques")
+                        FeaturedPager(d!!.featured, onOpen)
+                    }
+                }
             }
             item(key = "shelves_header") {
                 Row(
@@ -267,8 +276,8 @@ fun HomeScreen(
                 }
             }
             if (d == null && state.loading) {
-                item(key = "loading") {
-                    Box(Modifier.fillMaxWidth().padding(48.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                items(3) { idx ->
+                    SkeletonCard(Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
                 }
             }
             if (state.error != null && (d == null || (d.featured.isEmpty() && d.latest.isEmpty()))) {
@@ -286,11 +295,14 @@ fun HomeScreen(
 private fun WeatherCard(
     w: Weather?,
     hasLocation: Boolean,
+    expandSignal: Int = 0,
+    onOpenWeather: () -> Unit = {},
     onRequestLocation: () -> Unit,
     onReload: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var expanded by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(expandSignal) { if (expandSignal > 0) expanded = true }
     var forecastTab by rememberSaveable { mutableIntStateOf(0) } // 0=Por hora, 1=Por dia
     var showCityDialog by remember { mutableStateOf(false) }
     val manualCity = Store.manualCity.value
@@ -365,7 +377,7 @@ private fun WeatherCard(
     }
 
     Surface(
-        onClick = { if (w != null) expanded = !expanded else showCityDialog = true },
+        onClick = { if (w != null) onOpenWeather() else showCityDialog = true },
         shape = RoundedCornerShape(26.dp),
         color = LocalNewsColors.current.card,
         modifier = modifier.fillMaxWidth(),

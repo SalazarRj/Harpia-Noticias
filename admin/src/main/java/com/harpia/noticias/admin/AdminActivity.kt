@@ -5,6 +5,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,33 +20,37 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Campaign
+import androidx.compose.material.icons.filled.Article
+import androidx.compose.material.icons.filled.Dashboard
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.WorkspacePremium
+import androidx.compose.material.icons.outlined.Article
 import androidx.compose.material.icons.outlined.Dashboard
-import androidx.compose.material.icons.outlined.Menu
-import androidx.compose.material.icons.outlined.RssFeed
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.WorkspacePremium
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material.icons.outlined.WorkspacePremium
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalDrawerSheet
-import androidx.compose.material3.ModalNavigationDrawer
-import androidx.compose.material3.NavigationDrawerItem
-import androidx.compose.material3.NavigationDrawerItemDefaults
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -57,7 +63,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
@@ -73,95 +81,240 @@ class AdminActivity : ComponentActivity() {
     }
 }
 
-private data class Dest(val title: String, val icon: ImageVector)
+private data class NavTab(val label: String, val icon: ImageVector, val selectedIcon: ImageVector)
 
-private val DESTS = listOf(
-    Dest("Painel Geral", Icons.Outlined.Dashboard),
-    Dest("Fontes RSS", Icons.Outlined.RssFeed),
-    Dest("Curadoria e Push", Icons.Outlined.Campaign),
-    Dest("Harpia Pro", Icons.Outlined.WorkspacePremium),
-    Dest("Configurações", Icons.Outlined.Settings),
+private val NAV_TABS = listOf(
+    NavTab("Painel", Icons.Outlined.Dashboard, Icons.Filled.Dashboard),
+    NavTab("Conteúdo", Icons.Outlined.Article, Icons.Filled.Article),
+    NavTab("Pro", Icons.Outlined.WorkspacePremium, Icons.Filled.WorkspacePremium),
+    NavTab("Sistema", Icons.Outlined.Settings, Icons.Filled.Settings),
 )
 
 @Composable
 private fun AdminApp() {
-    val drawer = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val snackHost = remember { SnackbarHostState() }
-    var current by rememberSaveable { mutableIntStateOf(if (AdminPrefs.configured) 0 else 4) }
+    var current by rememberSaveable { mutableIntStateOf(if (AdminPrefs.configured) 0 else 3) }
+    var contentSubTab by rememberSaveable { mutableIntStateOf(0) } // 0=Notícias/Push, 1=Fontes
+    var sysSubTab by rememberSaveable { mutableIntStateOf(if (AdminPrefs.configured) 0 else 1) } // 0=Releases, 1=Conexão
+    var workerOnline by remember { mutableStateOf(false) }
     var updateInfo by remember { mutableStateOf<AdminUpdateInfo?>(null) }
-    LaunchedEffect(Unit) {
+    var configVersion by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(configVersion) {
         if (AdminPrefs.configured) {
+            workerOnline = runCatching { AdminApi.status(); true }.getOrDefault(false)
             val upd = runCatching { AdminApi.checkUpdate() }.getOrNull()
             if (upd != null && upd.versionCode > BuildConfig.VERSION_CODE) updateInfo = upd
         }
     }
     updateInfo?.let { AdminUpdateDialog(info = it, onDismiss = { updateInfo = null }) }
-    var configVersion by remember { mutableIntStateOf(0) }
+
     val snack: (String) -> Unit = { msg -> scope.launch { snackHost.currentSnackbarData?.dismiss(); snackHost.showSnackbar(msg) } }
 
-    BackHandler(enabled = drawer.isOpen || current != 0) {
-        if (drawer.isOpen) scope.launch { drawer.close() } else current = 0
-    }
+    BackHandler(enabled = current != 0) { current = 0 }
 
-    ModalNavigationDrawer(
-        drawerState = drawer,
-        drawerContent = {
-            ModalDrawerSheet(drawerContainerColor = AdminColors.panel) {
-                Text(
-                    "Harpia Notícias · Admin",
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.padding(start = 28.dp, top = 28.dp, bottom = 16.dp),
-                )
-                DESTS.forEachIndexed { i, d ->
-                    NavigationDrawerItem(
-                        label = { Text(d.title, fontSize = 16.sp) },
-                        icon = { Icon(d.icon, null) },
-                        selected = current == i,
-                        onClick = {
-                            current = i
-                            scope.launch { drawer.close() }
-                        },
-                        colors = NavigationDrawerItemDefaults.colors(selectedContainerColor = AdminColors.tile),
-                        modifier = Modifier.padding(horizontal = 12.dp),
-                    )
+    Scaffold(
+        snackbarHost = { SnackbarHost(snackHost) },
+        containerColor = AdminColors.bg,
+        topBar = {
+            Row(
+                Modifier.fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Avatar("H") { current = 0 }
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("Harpia Admin", fontSize = 19.sp, fontWeight = FontWeight.Bold, color = Color(0xFFF8FAFC))
+                    Text(NAV_TABS[current].label, fontSize = 12.sp, color = AdminColors.muted)
                 }
-                Spacer(Modifier.weight(1f))
-                Text(
-                    "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
-                    color = AdminColors.muted,
-                    fontSize = 12.sp,
-                    modifier = Modifier.padding(28.dp),
-                )
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = if (workerOnline) AdminColors.okBg else AdminColors.tile,
+                    border = BorderStroke(1.dp, if (workerOnline) AdminColors.ok.copy(alpha = 0.5f) else AdminColors.border),
+                ) {
+                    Row(Modifier.padding(horizontal = 10.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(7.dp).background(if (workerOnline) AdminColors.ok else AdminColors.muted, CircleShape))
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            if (workerOnline) "Worker Online" else "Offline",
+                            color = if (workerOnline) AdminColors.ok else AdminColors.muted,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
             }
         },
-    ) {
-        Scaffold(
-            snackbarHost = { SnackbarHost(snackHost) },
-            containerColor = AdminColors.bg,
-            topBar = {
-                Row(
-                    Modifier.fillMaxWidth()
-                        .statusBarsPadding()
-                        .padding(start = 8.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    IconButton(onClick = { scope.launch { drawer.open() } }) { Icon(Icons.Outlined.Menu, "Menu") }
-                    Spacer(Modifier.width(8.dp))
-                    Text(DESTS[current].title, fontSize = 26.sp, modifier = Modifier.weight(1f))
-                    if (current == 0) Avatar("A") { current = 4 }
+        bottomBar = {
+            NavigationBar(containerColor = AdminColors.panel, tonalElevation = 0.dp) {
+                NAV_TABS.forEachIndexed { i, t ->
+                    val sel = current == i
+                    NavigationBarItem(
+                        selected = sel,
+                        onClick = { current = i },
+                        icon = { Icon(if (sel) t.selectedIcon else t.icon, t.label) },
+                        label = { Text(t.label, fontSize = 11.sp, fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal) },
+                        colors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = AdminColors.gold,
+                            selectedTextColor = AdminColors.gold,
+                            indicatorColor = AdminColors.goldBg,
+                            unselectedIconColor = AdminColors.muted,
+                            unselectedTextColor = AdminColors.muted,
+                        ),
+                    )
                 }
-            },
-        ) { pad ->
-            Box(Modifier.fillMaxSize().padding(pad)) {
-                key(configVersion) {
-                    when (current) {
-                        0 -> DashboardScreen(snack)
-                        1 -> SourcesScreen(snack)
-                        2 -> CurationScreen(snack)
-                        3 -> ProAdminScreen(snack)
-                        else -> SettingsScreen(snack) { configVersion++; current = 0 }
+            }
+        },
+    ) { pad ->
+        Box(Modifier.fillMaxSize().padding(pad)) {
+            key(configVersion) {
+                when (current) {
+                    0 -> DashboardScreen(snack, onOpenReleases = { current = 3; sysSubTab = 0 })
+                    1 -> Column(Modifier.fillMaxSize()) {
+                        SegmentedBar(
+                            options = listOf("Curadoria & Push", "Fontes RSS"),
+                            selected = contentSubTab,
+                            onSelect = { contentSubTab = it },
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                        )
+                        Box(Modifier.weight(1f)) {
+                            if (contentSubTab == 0) CurationScreen(snack) else SourcesScreen(snack)
+                        }
                     }
+                    2 -> ProAdminScreen(snack)
+                    else -> Column(Modifier.fillMaxSize()) {
+                        SegmentedBar(
+                            options = listOf("Canais de Release", "Conexão & Update"),
+                            selected = sysSubTab,
+                            onSelect = { sysSubTab = it },
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                        )
+                        Box(Modifier.weight(1f)) {
+                            if (sysSubTab == 0) ReleasesScreen(snack)
+                            else SettingsScreen(snack) { configVersion++; current = 0 }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReleasesScreen(snack: (String) -> Unit) {
+    val scope = rememberCoroutineScope()
+    var channels by remember { mutableStateOf<ReleaseChannels?>(null) }
+    var loading by remember { mutableStateOf(true) }
+    var busy by remember { mutableStateOf(false) }
+
+    fun load() = scope.launch {
+        loading = true
+        channels = runCatching { AdminApi.releaseChannels() }.getOrNull()
+        loading = false
+    }
+    LaunchedEffect(Unit) { load() }
+
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        if (loading && channels == null) {
+            Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+        } else {
+            val ch = channels
+            ReleaseTargetCard(
+                title = "App Cliente",
+                target = "app",
+                alpha = ch?.appAlpha,
+                beta = ch?.appBeta,
+                stable = ch?.appStable,
+                busy = busy,
+                onPromote = { from, to ->
+                    scope.launch {
+                        busy = true
+                        runCatching { AdminApi.promoteRelease("app", from, to); snack("Cliente promovido de $from para $to!"); load() }
+                            .onFailure { snack("Erro: ${it.message}") }
+                        busy = false
+                    }
+                },
+            )
+            ReleaseTargetCard(
+                title = "App Admin",
+                target = "admin",
+                alpha = ch?.adminAlpha,
+                beta = ch?.adminBeta,
+                stable = ch?.adminStable,
+                busy = busy,
+                onPromote = { from, to ->
+                    scope.launch {
+                        busy = true
+                        runCatching { AdminApi.promoteRelease("admin", from, to); snack("Admin promovido de $from para $to!"); load() }
+                            .onFailure { snack("Erro: ${it.message}") }
+                        busy = false
+                    }
+                },
+            )
+            Panel {
+                Text("Como usar os canais", style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "Ao disparar o build no GitHub Actions, escolha Alpha ou Beta para testar só no seu celular (trocando o canal em Perfil > Sobre). Quando aprovar, toque em Promover para Lançamento acima.",
+                    color = AdminColors.muted,
+                    fontSize = 13.sp,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReleaseTargetCard(
+    title: String,
+    target: String,
+    alpha: ChannelRelease?,
+    beta: ChannelRelease?,
+    stable: ChannelRelease?,
+    busy: Boolean,
+    onPromote: (String, String) -> Unit,
+) {
+    Panel {
+        Text(title, style = MaterialTheme.typography.titleMedium)
+        Spacer(Modifier.height(10.dp))
+        listOf(
+            Triple("Alpha", alpha, Color(0xFF14B8A6)),
+            Triple("Beta", beta, AdminColors.gold),
+            Triple("Lançamento", stable, AdminColors.accent),
+        ).forEach { (name, rel, col) ->
+            Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Surface(shape = RoundedCornerShape(50), color = col.copy(alpha = 0.18f)) {
+                    Text(name, color = col, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp))
+                }
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    rel?.let { "v${it.versionName} (${it.versionCode})" } ?: "Nenhuma versão",
+                    color = if (rel != null) Color(0xFFF1F5F9) else AdminColors.muted,
+                    fontSize = 13.sp,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (alpha != null) {
+                OutlinedButton(enabled = !busy, onClick = { onPromote("alpha", "beta") }, modifier = Modifier.weight(1f)) {
+                    Text("Alpha → Beta", fontSize = 11.sp)
+                }
+            }
+            if (beta != null) {
+                Button(enabled = !busy, onClick = { onPromote("beta", "stable") }, modifier = Modifier.weight(1f)) {
+                    Text("Beta → Lançar", fontSize = 11.sp)
+                }
+            } else if (alpha != null) {
+                Button(enabled = !busy, onClick = { onPromote("alpha", "stable") }, modifier = Modifier.weight(1f)) {
+                    Text("Alpha → Lançar", fontSize = 11.sp)
                 }
             }
         }
@@ -175,13 +328,14 @@ private fun SettingsScreen(snack: (String) -> Unit, onSaved: () -> Unit) {
     var key by remember { mutableStateOf(AdminPrefs.adminKey) }
     var show by remember { mutableStateOf(false) }
     var testing by remember { mutableStateOf(false) }
+    var channel by remember { mutableStateOf(AdminPrefs.updateChannel) }
 
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Panel {
-            Text("Conexão com o Worker", style = MaterialTheme.typography.titleLarge)
+            Text("Conexão com o Worker", style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.height(12.dp))
             OutlinedTextField(
                 url, { url = it.trim() },
@@ -190,7 +344,7 @@ private fun SettingsScreen(snack: (String) -> Unit, onSaved: () -> Unit) {
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(10.dp))
             OutlinedTextField(
                 key, { key = it.trim() },
                 label = { Text("Chave de admin (ADMIN_KEY)") },
@@ -203,7 +357,7 @@ private fun SettingsScreen(snack: (String) -> Unit, onSaved: () -> Unit) {
                 },
                 modifier = Modifier.fillMaxWidth(),
             )
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(14.dp))
             Button(
                 onClick = {
                     val oldUrl = AdminPrefs.workerUrl
@@ -226,10 +380,10 @@ private fun SettingsScreen(snack: (String) -> Unit, onSaved: () -> Unit) {
                     }
                 },
                 enabled = !testing && url.startsWith("http") && key.isNotBlank(),
-                modifier = Modifier.fillMaxWidth().height(54.dp),
+                modifier = Modifier.fillMaxWidth().height(50.dp),
             ) {
                 if (testing) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                else Text("Salvar e testar", fontSize = 16.sp)
+                else Text("Salvar e testar", fontWeight = FontWeight.Bold)
             }
         }
         Panel {
@@ -238,7 +392,7 @@ private fun SettingsScreen(snack: (String) -> Unit, onSaved: () -> Unit) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.weight(1f)) {
                     Text("Atualização do Admin", style = MaterialTheme.typography.titleMedium)
-                    Text("Versão atual: v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})", color = AdminColors.muted, fontSize = 13.sp)
+                    Text("Versão atual: v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})", color = AdminColors.muted, fontSize = 12.sp)
                 }
                 TextButton(enabled = !checking, onClick = {
                     checking = true
@@ -248,22 +402,24 @@ private fun SettingsScreen(snack: (String) -> Unit, onSaved: () -> Unit) {
                         if (upd != null && upd.versionCode > BuildConfig.VERSION_CODE) {
                             foundUpd = upd
                         } else {
-                            snack("Admin já está na última versão.")
+                            snack("Admin já está na última versão ($channel).")
                         }
                     }
                 }) { Text(if (checking) "Buscando..." else "Verificar") }
             }
+            Spacer(Modifier.height(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Canal", color = AdminColors.muted, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                listOf("stable" to "Lançamento", "beta" to "Beta", "alpha" to "Alpha").forEach { (ch, lbl) ->
+                    FilterChip(
+                        selected = channel == ch,
+                        onClick = { channel = ch; AdminPrefs.updateChannel = ch },
+                        label = { Text(lbl, fontSize = 11.sp) },
+                        shape = RoundedCornerShape(50),
+                    )
+                }
+            }
             foundUpd?.let { AdminUpdateDialog(info = it, onDismiss = { foundUpd = null }) }
-        }
-        Panel {
-            Text("Como funciona", style = MaterialTheme.typography.titleMedium)
-            Spacer(Modifier.height(6.dp))
-            Text(
-                "O Worker roda a cada 10 minutos: lê as fontes RSS, atualiza cotações (AwesomeAPI/brapi) e clima (Open-Meteo). " +
-                    "Os pushes ficam guardados no Worker e o app dos leitores busca a cada ~15 minutos, mostrando só os tópicos que cada um escolheu.",
-                color = AdminColors.muted,
-                fontSize = 14.sp,
-            )
         }
     }
 }

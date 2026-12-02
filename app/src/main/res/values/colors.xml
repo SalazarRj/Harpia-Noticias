@@ -1,4 +1,10 @@
 <resources>
     <color name="bg">#FFF2F4F7</color>
     <color name="brand">#FF3F5878</color>
+    <color name="widget_bg">#EBEEF4FB</color>
+    <color name="widget_pill_bg">#D9FFFFFF</color>
+    <color name="widget_border">#2E1E293B</color>
+    <color name="widget_divider">#201E293B</color>
+    <color name="widget_text_primary">#0F172A</color>
+    <color name="widget_text_secondary">#475569</color>
 </resources>

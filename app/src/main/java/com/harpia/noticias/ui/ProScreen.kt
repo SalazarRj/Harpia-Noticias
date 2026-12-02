@@ -1,6 +1,8 @@
 package com.harpia.noticias.ui
 
 import android.os.Build
+import android.speech.tts.TextToSpeech
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,8 +20,11 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Verified
+import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -30,7 +35,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -38,14 +42,18 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -60,19 +68,38 @@ import java.util.Locale
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ProScreen(onBack: () -> Unit) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val isPro = Store.isPro.value
     val proEmail = Store.proEmail.value
     val proExpires = Store.proExpiresAt.value
+    val cfg = Store.proConfig.value
 
     var posts by remember { mutableStateOf<List<ProPost>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var statusNotice by remember { mutableStateOf("") }
     var showActivateDialog by remember { mutableStateOf(false) }
+    var selectedPlan by remember(cfg.highlightAnnual) { mutableStateOf(if (cfg.highlightAnnual) "annual" else "monthly") }
+    var speakingPostId by remember { mutableLongStateOf(-1L) }
+    var tts by remember { mutableStateOf<TextToSpeech?>(null) }
+
+    DisposableEffect(context) {
+        var engine: TextToSpeech? = null
+        engine = TextToSpeech(context.applicationContext) { st ->
+            if (st == TextToSpeech.SUCCESS) engine?.language = Locale("pt", "BR")
+        }
+        tts = engine
+        onDispose {
+            engine.stop()
+            engine.shutdown()
+            tts = null
+        }
+    }
 
     fun loadPosts() {
         scope.launch {
             loading = true
+            runCatching { Store.proConfig.value = Api.proConfig() }
             val res = runCatching { Api.proPosts(Store.proToken()) }.getOrNull()
             if (res != null) {
                 posts = res.posts
@@ -98,11 +125,11 @@ fun ProScreen(onBack: () -> Unit) {
 
         AlertDialog(
             onDismissRequest = { if (!activating) showActivateDialog = false },
-            title = { Text("Ativar ou restaurar Harpia Pro") },
+            title = { Text("Ativar convite ou restaurar Pro") },
             text = {
                 Column {
                     Text(
-                        "Informe o e-mail cadastrado ou o código de acesso (HRPA-XXXX-XXXX-XXXX). Se trocou de celular, o acesso é transferido automaticamente para este aparelho.",
+                        "Informe o e-mail cadastrado ou o código de convite (HRPA-XXXX-XXXX-XXXX).",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -110,7 +137,7 @@ fun ProScreen(onBack: () -> Unit) {
                     OutlinedTextField(
                         value = identifier,
                         onValueChange = { identifier = it },
-                        label = { Text("E-mail ou código de acesso") },
+                        label = { Text("E-mail ou código de convite") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -133,7 +160,7 @@ fun ProScreen(onBack: () -> Unit) {
                             if (res != null && res.ok) {
                                 Store.saveProSession(res.token, res.email, res.expiresAt, res.plan)
                                 statusNotice = if (res.replacedPrevious) {
-                                    "Assinatura transferida com sucesso para este aparelho!"
+                                    "Acesso transferido com sucesso para este aparelho!"
                                 } else {
                                     "Harpia Pro ativado com sucesso!"
                                 }
@@ -156,7 +183,9 @@ fun ProScreen(onBack: () -> Unit) {
         topBar = {
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = LocalNewsColors.current.card),
-                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Filled.ArrowBack, "Voltar") } },
+                navigationIcon = {
+                    IconButton(onClick = { tts?.stop(); onBack() }) { Icon(Icons.Filled.ArrowBack, "Voltar") }
+                },
                 title = { Text("Harpia Pro", fontWeight = FontWeight.Bold) },
             )
         },
@@ -166,77 +195,25 @@ fun ProScreen(onBack: () -> Unit) {
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            item {
-                Surface(
-                    shape = RoundedCornerShape(24.dp),
-                    color = if (isPro) LocalNewsColors.current.highlight else LocalNewsColors.current.card,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(Modifier.padding(18.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                if (isPro) Icons.Filled.Verified else Icons.Filled.Lock,
-                                null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(24.dp),
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                if (isPro) "Plano ${Store.planBadgeLabel()} Ativo" else "Área Exclusiva para Assinantes",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                            )
-                        }
-                        Spacer(Modifier.height(6.dp))
-                        if (isPro) {
+            if (isPro) {
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(24.dp),
+                        color = LocalNewsColors.current.highlight,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(Modifier.padding(18.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Filled.Verified, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(24.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("Plano ${Store.planBadgeLabel()} Ativo", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            }
+                            Spacer(Modifier.height(6.dp))
                             val expStr = if (proExpires > 0L) SimpleDateFormat("dd/MM/yyyy", Locale("pt", "BR")).format(Date(proExpires)) else "—"
                             Text("Conta: $proEmail · Válido até $expStr", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Spacer(Modifier.height(10.dp))
-                            OutlinedButton(onClick = { Store.clearProSession(); loadPosts() }) { Text("Sair da conta Pro") }
-                        } else {
-                            Text(
-                                "Acesse boletins matinais, radar de mercado e recursos sem limites. Comprou em outro celular? Restaure em 1 toque.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Spacer(Modifier.height(12.dp))
-                            Button(onClick = { showActivateDialog = true }) { Text("Ativar / Restaurar assinatura") }
-                        }
-                        if (statusNotice.isNotBlank()) {
-                            Spacer(Modifier.height(8.dp))
-                            Text(statusNotice, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
-                        }
-                    }
-                }
-            }
-
-            item {
-                val cfg = Store.proConfig.value
-                val benefits = listOf(
-                    "Resumo automático diário e boletins exclusivos",
-                    "Envio de resumo diário por e-mail",
-                    "Alertas ilimitados de compra e venda (grátis: ${cfg.freeMaxAlerts})",
-                    "Múltiplos times favoritos em Esportes (grátis: ${cfg.freeMaxTeams})",
-                    "Leitura offline ilimitada nos Salvos (grátis: ${cfg.freeMaxOffline})",
-                )
-                Surface(shape = RoundedCornerShape(22.dp), color = LocalNewsColors.current.card, modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("O que o Harpia Pro libera", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                        benefits.forEach { b ->
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Icon(
-                                    if (isPro) Icons.Filled.CheckCircle else Icons.Filled.Lock,
-                                    null,
-                                    Modifier.size(17.dp),
-                                    tint = if (isPro) LocalNewsColors.current.up else MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                Text(b, style = MaterialTheme.typography.bodySmall)
-                            }
-                        }
-                        if (isPro) {
-                            Spacer(Modifier.height(4.dp))
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                Text("Receber resumo diário por e-mail", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                                Text("Resumo diário por e-mail", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
                                 Switch(
                                     checked = Store.emailDigestOn.value,
                                     onCheckedChange = { on ->
@@ -244,6 +221,130 @@ fun ProScreen(onBack: () -> Unit) {
                                         scope.launch { runCatching { Api.setEmailDigest(Store.proToken(), on) } }
                                     },
                                 )
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            OutlinedButton(onClick = { Store.clearProSession(); loadPosts() }) { Text("Sair da conta Pro") }
+                        }
+                    }
+                }
+            } else {
+                // Paywall Material 3 no padrão Google Play
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(24.dp),
+                        color = LocalNewsColors.current.card,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            if (cfg.promoBanner.isNotBlank()) {
+                                Surface(shape = RoundedCornerShape(50), color = Color(0x33E2B857)) {
+                                    Text(
+                                        cfg.promoBanner,
+                                        color = Color(0xFFE2B857),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                                    )
+                                }
+                            }
+                            Text("Desbloqueie o Harpia Pro", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                            Text(
+                                "Notícias sem limites, alertas ilimitados de mercado, boletim matinal em áudio e leitura offline completa.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            val benefits = listOf(
+                                "Boletins matinais exclusivos + ouvir resumo em áudio",
+                                "Alertas ilimitados de compra e venda (grátis: ${cfg.freeMaxAlerts})",
+                                "Times favoritos ilimitados em Esportes (grátis: ${cfg.freeMaxTeams})",
+                                "Leitura offline ilimitada nos Salvos (grátis: ${cfg.freeMaxOffline})",
+                            )
+                            benefits.forEach { b ->
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Icon(Icons.Filled.CheckCircle, null, Modifier.size(17.dp), tint = LocalNewsColors.current.up)
+                                    Text(b, style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+
+                            if (cfg.storeMode == "active_plans") {
+                                Spacer(Modifier.height(4.dp))
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    val annualSel = selectedPlan == "annual"
+                                    Surface(
+                                        onClick = { selectedPlan = "annual" },
+                                        shape = RoundedCornerShape(18.dp),
+                                        color = if (annualSel) LocalNewsColors.current.highlight else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                                        border = BorderStroke(if (annualSel) 2.dp else 1.dp, if (annualSel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
+                                        modifier = Modifier.weight(1f),
+                                    ) {
+                                        Column(Modifier.padding(12.dp)) {
+                                            if (cfg.highlightAnnual) {
+                                                Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.primary) {
+                                                    Text(
+                                                        "Economize ${cfg.annualSavingsPct}%",
+                                                        color = MaterialTheme.colorScheme.onPrimary,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.Bold,
+                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                                    )
+                                                }
+                                                Spacer(Modifier.height(6.dp))
+                                            }
+                                            Text("Anual", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                            Text("${cfg.annualMonthlyEquiv}/mês", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                                            Text("${cfg.annualPriceLabel}/ano", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                    }
+
+                                    val monthlySel = selectedPlan == "monthly"
+                                    Surface(
+                                        onClick = { selectedPlan = "monthly" },
+                                        shape = RoundedCornerShape(18.dp),
+                                        color = if (monthlySel) LocalNewsColors.current.highlight else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                                        border = BorderStroke(if (monthlySel) 2.dp else 1.dp, if (monthlySel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
+                                        modifier = Modifier.weight(1f),
+                                    ) {
+                                        Column(Modifier.padding(12.dp)) {
+                                            Spacer(Modifier.height(if (cfg.highlightAnnual) 24.dp else 0.dp))
+                                            Text("Mensal", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                            Text(cfg.monthlyPriceLabel, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                                            Text("por mês", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                    }
+                                }
+                                Spacer(Modifier.height(4.dp))
+                                Button(
+                                    onClick = {
+                                        val sku = if (selectedPlan == "annual") cfg.annualProductId else cfg.monthlyProductId
+                                        statusNotice = "Assinatura via Google Play ($sku) será habilitada assim que o app for publicado na Play Store. Já tem convite VIP? Toque abaixo."
+                                    },
+                                    modifier = Modifier.fillMaxWidth().height(50.dp),
+                                    shape = RoundedCornerShape(16.dp),
+                                ) {
+                                    val cta = if (cfg.trialDays > 0) "Começar ${cfg.trialDays} dias grátis" else "Assinar Harpia Pro"
+                                    Text(cta, fontWeight = FontWeight.Bold)
+                                }
+                                Text(
+                                    "Cobrança segura via Google Play · Cancele quando quiser",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                TextButton(onClick = { showActivateDialog = true }, modifier = Modifier.align(Alignment.CenterHorizontally)) {
+                                    Text("Tenho um código de convite VIP")
+                                }
+                            } else {
+                                Spacer(Modifier.height(4.dp))
+                                Button(
+                                    onClick = { showActivateDialog = true },
+                                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                                    shape = RoundedCornerShape(16.dp),
+                                ) {
+                                    Text("Ativar código de convite VIP")
+                                }
+                            }
+
+                            if (statusNotice.isNotBlank()) {
+                                Text(statusNotice, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                             }
                         }
                     }
@@ -270,6 +371,7 @@ fun ProScreen(onBack: () -> Unit) {
                 }
             } else {
                 items(posts, key = { it.id }) { p ->
+                    val isSpeakingThis = speakingPostId == p.id
                     Surface(
                         shape = RoundedCornerShape(20.dp),
                         color = LocalNewsColors.current.card,
@@ -281,9 +383,24 @@ fun ProScreen(onBack: () -> Unit) {
                                     Text(p.tag, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp))
                                 }
                                 Spacer(Modifier.weight(1f))
+                                if (!p.locked) {
+                                    TextButton(onClick = {
+                                        if (isSpeakingThis) {
+                                            tts?.stop()
+                                            speakingPostId = -1L
+                                        } else {
+                                            tts?.speak("${p.title}. ${p.body}", TextToSpeech.QUEUE_FLUSH, null, "pro_${p.id}")
+                                            speakingPostId = p.id
+                                        }
+                                    }) {
+                                        Icon(if (isSpeakingThis) Icons.Filled.Stop else Icons.Filled.VolumeUp, null, Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(if (isSpeakingThis) "Parar" else "Ouvir", fontSize = 12.sp)
+                                    }
+                                }
                                 Text(timeAgo(p.createdAt), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
-                            Spacer(Modifier.height(8.dp))
+                            Spacer(Modifier.height(6.dp))
                             Text(p.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                             Spacer(Modifier.height(6.dp))
                             if (p.locked) {

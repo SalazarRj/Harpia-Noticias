@@ -34,7 +34,15 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
@@ -92,7 +100,9 @@ fun openLink(context: Context, url: String) {
 }
 
 fun shareLink(context: Context, a: Article) {
-    val i = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "${a.title}\n${a.link}")
+    val src = a.brand.ifBlank { a.source }.ifBlank { "Harpia Notícias" }
+    val msg = "*${a.title}*\n$src · Via Harpia Notícias\n${a.link}"
+    val i = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, msg)
     runCatching { context.startActivity(Intent.createChooser(i, "Compartilhar").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
 }
 
@@ -159,6 +169,7 @@ fun CategoryChip(text: String) {
 fun ArticleCard(a: Article, onOpen: (Article) -> Unit, modifier: Modifier = Modifier, showBrand: Boolean = true) {
     val saved = Store.isSaved(a)
     val read = Store.isRead(a.link)
+    val haptic = LocalHapticFeedback.current
     Surface(
         onClick = { onOpen(a) },
         shape = RoundedCornerShape(22.dp),
@@ -204,7 +215,7 @@ fun ArticleCard(a: Article, onOpen: (Article) -> Unit, modifier: Modifier = Modi
                         }
                     }
                 }
-                IconButton(onClick = { Store.toggleSaved(a) }, modifier = Modifier.size(36.dp)) {
+                IconButton(onClick = { haptic.performHapticFeedback(HapticFeedbackType.LongPress); Store.toggleSaved(a) }, modifier = Modifier.size(36.dp)) {
                     Icon(
                         if (saved) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
                         if (saved) "Remover dos salvos" else "Salvar",
@@ -391,3 +402,32 @@ fun SectionTitle(text: String, modifier: Modifier = Modifier) {
 }
 
 fun Modifier.clickableNoRipple(onClick: () -> Unit): Modifier = this.clickable(onClick = onClick)
+
+
+@Composable
+fun SkeletonCard(modifier: Modifier = Modifier) {
+    val transition = rememberInfiniteTransition(label = "skeleton")
+    val alpha by transition.animateFloat(
+        initialValue = 0.25f,
+        targetValue = 0.6f,
+        animationSpec = infiniteRepeatable(tween(850), RepeatMode.Reverse),
+        label = "alpha",
+    )
+    val fill = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = alpha)
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = LocalNewsColors.current.card,
+        modifier = modifier.fillMaxWidth().height(136.dp),
+    ) {
+        Row(Modifier.fillMaxSize().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(Modifier.width(84.dp).height(12.dp).clip(RoundedCornerShape(6.dp)).background(fill))
+                Box(Modifier.fillMaxWidth().height(16.dp).clip(RoundedCornerShape(6.dp)).background(fill))
+                Box(Modifier.fillMaxWidth(0.75f).height(16.dp).clip(RoundedCornerShape(6.dp)).background(fill))
+                Box(Modifier.width(64.dp).height(10.dp).clip(RoundedCornerShape(5.dp)).background(fill))
+            }
+            Spacer(Modifier.width(14.dp))
+            Box(Modifier.size(92.dp).clip(RoundedCornerShape(14.dp)).background(fill))
+        }
+    }
+}

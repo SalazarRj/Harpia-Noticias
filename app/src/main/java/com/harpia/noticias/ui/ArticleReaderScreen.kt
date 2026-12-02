@@ -1,9 +1,12 @@
 package com.harpia.noticias.ui
 
 import android.annotation.SuppressLint
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,17 +17,23 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.OpenInBrowser
 import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.VolumeUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -40,8 +49,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -49,8 +60,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -60,6 +73,7 @@ import com.harpia.noticias.data.Api
 import com.harpia.noticias.data.Article
 import com.harpia.noticias.data.ArticleBody
 import com.harpia.noticias.data.Store
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -68,6 +82,7 @@ fun ArticleReaderScreen(
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
     var webMode by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(true) }
     var body by remember { mutableStateOf<ArticleBody?>(null) }
@@ -76,6 +91,79 @@ fun ArticleReaderScreen(
     val fontScale = Store.fontScale.value
     val bodySize = (17 + fontScale * 2).sp
     val bodyLine = (26 + fontScale * 3).sp
+
+    // Text-to-Speech ("Ouvir matéria")
+    var ttsReady by remember { mutableStateOf(false) }
+    var showAudioBar by remember { mutableStateOf(false) }
+    var speaking by remember { mutableStateOf(false) }
+    var currentChunk by remember { mutableIntStateOf(0) }
+    var speechRate by remember { mutableFloatStateOf(1.0f) }
+    val speeds = listOf(1.0f, 1.25f, 1.5f, 2.0f)
+
+    var ttsRef by remember { mutableStateOf<TextToSpeech?>(null) }
+
+    val speechChunks = remember(body, article) {
+        val b = body
+        val t = b?.title?.takeIf { it.isNotBlank() } ?: article.title
+        val ps = b?.paragraphs?.takeIf { it.isNotEmpty() } ?: listOfNotNull(article.summary.takeIf { it.isNotBlank() })
+        listOf(t) + ps
+    }
+
+    fun speakFrom(idx: Int, rate: Float = speechRate) {
+        val engine = ttsRef ?: return
+        if (!ttsReady || speechChunks.isEmpty()) return
+        val start = idx.coerceIn(0, speechChunks.lastIndex)
+        engine.stop()
+        engine.setSpeechRate(rate)
+        speaking = true
+        showAudioBar = true
+        currentChunk = start
+        for (i in start until speechChunks.size) {
+            val mode = if (i == start) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
+            engine.speak(speechChunks[i], mode, null, "chunk_$i")
+        }
+    }
+
+    fun stopSpeech(hideBar: Boolean = false) {
+        ttsRef?.stop()
+        speaking = false
+        if (hideBar) {
+            showAudioBar = false
+            currentChunk = 0
+        }
+    }
+
+    DisposableEffect(context) {
+        var engine: TextToSpeech? = null
+        engine = TextToSpeech(context.applicationContext) { status ->
+            if (status == TextToSpeech.SUCCESS) {
+                engine?.language = Locale("pt", "BR")
+                engine?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                    override fun onStart(utteranceId: String?) {
+                        val idx = utteranceId?.removePrefix("chunk_")?.toIntOrNull()
+                        if (idx != null) currentChunk = idx
+                    }
+                    override fun onDone(utteranceId: String?) {
+                        val idx = utteranceId?.removePrefix("chunk_")?.toIntOrNull()
+                        if (idx != null && idx >= speechChunks.lastIndex) {
+                            speaking = false
+                        }
+                    }
+                    @Deprecated("Deprecated in Java")
+                    override fun onError(utteranceId: String?) {
+                        speaking = false
+                    }
+                })
+                ttsReady = true
+            }
+        }
+        ttsRef = engine
+        onDispose {
+            engine.stop()
+            engine.shutdown()
+            ttsRef = null
+        }
+    }
 
     LaunchedEffect(article.link) {
         loading = true
@@ -98,7 +186,7 @@ fun ArticleReaderScreen(
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = LocalNewsColors.current.card),
                 navigationIcon = {
-                    IconButton(onClick = onBack) { Icon(Icons.Filled.ArrowBack, "Voltar") }
+                    IconButton(onClick = { stopSpeech(true); onBack() }) { Icon(Icons.Filled.ArrowBack, "Voltar") }
                 },
                 title = {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -111,7 +199,17 @@ fun ArticleReaderScreen(
                     }
                 },
                 actions = {
-                    if (!webMode) {
+                    if (!webMode && !loading) {
+                        IconButton(onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            if (speaking) stopSpeech(false) else speakFrom(currentChunk)
+                        }) {
+                            Icon(
+                                if (speaking) Icons.Filled.VolumeUp else Icons.Outlined.VolumeUp,
+                                "Ouvir matéria",
+                                tint = if (speaking) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
                         IconButton(onClick = { Store.setFontScale(fontScale - 1) }) {
                             Text("A-", fontSize = 13.sp, fontWeight = FontWeight.Bold)
                         }
@@ -121,12 +219,16 @@ fun ArticleReaderScreen(
                     }
                     FilterChip(
                         selected = webMode,
-                        onClick = { webMode = !webMode },
-                        label = { Text(if (webMode) "Modo Leitor" else "Web", fontSize = 12.sp) },
-                        leadingIcon = { Icon(Icons.Outlined.Language, null) },
+                        onClick = {
+                            if (!webMode) stopSpeech(true)
+                            webMode = !webMode
+                        },
+                        label = { Text(if (webMode) "Leitor" else "Web", fontSize = 12.sp) },
+                        leadingIcon = { Icon(Icons.Outlined.Language, null, Modifier.size(16.dp)) },
                         shape = RoundedCornerShape(50),
                     )
                     IconButton(onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                         Store.toggleSaved(article)
                         saved = Store.isSaved(article)
                         if (saved) body?.let { Store.saveOfflineBody(article.link, it) }
@@ -138,6 +240,63 @@ fun ArticleReaderScreen(
                     }
                 },
             )
+        },
+        bottomBar = {
+            AnimatedVisibility(visible = showAudioBar && !webMode) {
+                Surface(
+                    color = LocalNewsColors.current.card,
+                    tonalElevation = 6.dp,
+                    shadowElevation = 8.dp,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(Modifier.fillMaxWidth()) {
+                        val prog = if (speechChunks.isNotEmpty()) ((currentChunk + 1).toFloat() / speechChunks.size).coerceIn(0f, 1f) else 0f
+                        LinearProgressIndicator(progress = { prog }, modifier = Modifier.fillMaxWidth().height(3.dp))
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            IconButton(onClick = {
+                                if (speaking) stopSpeech(false) else speakFrom(currentChunk)
+                            }) {
+                                Icon(
+                                    if (speaking) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                    if (speaking) "Pausar" else "Reproduzir",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    if (speaking) "Ouvindo matéria" else "Leitura pausada",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Text(
+                                    "Trecho ${currentChunk + 1} de ${speechChunks.size.coerceAtLeast(1)}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            FilterChip(
+                                selected = speechRate > 1.0f,
+                                onClick = {
+                                    val nextIdx = (speeds.indexOf(speechRate) + 1) % speeds.size
+                                    speechRate = speeds[nextIdx]
+                                    if (speaking) speakFrom(currentChunk, speechRate)
+                                },
+                                label = {
+                                    val lbl = if (speechRate == 1.0f) "1x" else if (speechRate == 2.0f) "2x" else "${speechRate}x".replace(".", ",")
+                                    Text(lbl, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                },
+                                shape = RoundedCornerShape(50),
+                            )
+                            IconButton(onClick = { stopSpeech(true) }) {
+                                Icon(Icons.Filled.Close, "Fechar áudio")
+                            }
+                        }
+                    }
+                }
+            }
         },
     ) { pad ->
         Box(Modifier.fillMaxSize().padding(pad)) {
@@ -208,8 +367,17 @@ fun ArticleReaderScreen(
                         }
                     }
                     if (paragraphs.isNotEmpty()) {
-                        items(paragraphs) { p ->
-                            Text(p, style = MaterialTheme.typography.bodyLarge.copy(fontSize = bodySize), lineHeight = bodyLine)
+                        itemsIndexed(paragraphs) { idx, p ->
+                            val isActive = speaking && currentChunk == idx + 1
+                            Text(
+                                p,
+                                style = MaterialTheme.typography.bodyLarge.copy(
+                                    fontSize = bodySize,
+                                    fontWeight = if (isActive) FontWeight.Medium else FontWeight.Normal,
+                                ),
+                                color = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                lineHeight = bodyLine,
+                            )
                         }
                     } else if (article.summary.isNotBlank()) {
                         item {
