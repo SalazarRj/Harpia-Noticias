@@ -36,7 +36,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.harpia.noticias.BuildConfig
 import com.harpia.noticias.data.Article
+import com.harpia.noticias.data.Api
 import com.harpia.noticias.data.Store
+import com.harpia.noticias.data.UpdateDialog
+import com.harpia.noticias.data.UpdateInfo
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -46,7 +50,10 @@ fun ProfileScreen(
     onEnableNotifications: () -> Unit,
     onServerChanged: () -> Unit,
 ) {
+    val scope = rememberCoroutineScope()
     var url by rememberSaveable { mutableStateOf(Store.customWorkerUrl()) }
+    var updateInfo by remember { mutableStateOf<UpdateInfo?>(null) }
+    var updateMsg by remember { mutableStateOf("") }
     val topics = Store.topics.value
     val notifOn = Store.notificationsOn.value
 
@@ -137,11 +144,30 @@ fun ProfileScreen(
                     }) { Text("Salvar") }
                 }
                 Spacer(Modifier.height(16.dp))
-                Text(
-                    "Harpia Notícias v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "Harpia Notícias v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = {
+                        updateMsg = "Verificando..."
+                        scope.launch {
+                            val upd = runCatching { Api.checkUpdate("app") }.getOrNull()
+                            if (upd != null && upd.versionCode > BuildConfig.VERSION_CODE) {
+                                updateMsg = ""
+                                updateInfo = upd
+                            } else {
+                                updateMsg = "Você já está na última versão."
+                            }
+                        }
+                    }) { Text("Verificar atualizações") }
+                }
+                if (updateMsg.isNotBlank()) {
+                    Text(updateMsg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                }
+                updateInfo?.let { UpdateDialog(info = it, onDismiss = { updateInfo = null }) }
             }
         }
     }

@@ -42,8 +42,10 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -85,6 +87,14 @@ private fun AdminApp() {
     val scope = rememberCoroutineScope()
     val snackHost = remember { SnackbarHostState() }
     var current by rememberSaveable { mutableIntStateOf(if (AdminPrefs.configured) 0 else 3) }
+    var updateInfo by remember { mutableStateOf<AdminUpdateInfo?>(null) }
+    LaunchedEffect(Unit) {
+        if (AdminPrefs.configured) {
+            val upd = runCatching { AdminApi.checkUpdate() }.getOrNull()
+            if (upd != null && upd.versionCode > BuildConfig.VERSION_CODE) updateInfo = upd
+        }
+    }
+    updateInfo?.let { AdminUpdateDialog(info = it, onDismiss = { updateInfo = null }) }
     var configVersion by remember { mutableIntStateOf(0) }
     val snack: (String) -> Unit = { msg -> scope.launch { snackHost.currentSnackbarData?.dismiss(); snackHost.showSnackbar(msg) } }
 
@@ -218,6 +228,29 @@ private fun SettingsScreen(snack: (String) -> Unit, onSaved: () -> Unit) {
                 if (testing) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                 else Text("Salvar e testar", fontSize = 16.sp)
             }
+        }
+        Panel {
+            var checking by remember { mutableStateOf(false) }
+            var foundUpd by remember { mutableStateOf<AdminUpdateInfo?>(null) }
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.weight(1f)) {
+                    Text("Atualização do Admin", style = MaterialTheme.typography.titleMedium)
+                    Text("Versão atual: v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})", color = AdminColors.muted, fontSize = 13.sp)
+                }
+                TextButton(enabled = !checking, onClick = {
+                    checking = true
+                    scope.launch {
+                        val upd = runCatching { AdminApi.checkUpdate() }.getOrNull()
+                        checking = false
+                        if (upd != null && upd.versionCode > BuildConfig.VERSION_CODE) {
+                            foundUpd = upd
+                        } else {
+                            snack("Admin já está na última versão.")
+                        }
+                    }
+                }) { Text(if (checking) "Buscando..." else "Verificar") }
+            }
+            foundUpd?.let { AdminUpdateDialog(info = it, onDismiss = { foundUpd = null }) }
         }
         Panel {
             Text("Como funciona", style = MaterialTheme.typography.titleMedium)

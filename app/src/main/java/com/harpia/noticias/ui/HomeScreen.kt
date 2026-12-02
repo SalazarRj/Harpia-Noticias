@@ -23,7 +23,21 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccountCircle
+import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.MyLocation
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import com.harpia.noticias.data.Api
+import com.harpia.noticias.data.CityOption
+import com.harpia.noticias.data.Store
+import kotlinx.coroutines.launch
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -64,7 +78,13 @@ fun HomeScreen(
                 ScreenHeader("Início") { RoundIconButton(Icons.Outlined.AccountCircle, "Perfil e salvos", onProfile) }
             }
             item(key = "weather") {
-                WeatherCard(d?.weather, hasLocation, onRequestLocation, Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+                WeatherCard(
+                    w = d?.weather,
+                    hasLocation = hasLocation,
+                    onRequestLocation = onRequestLocation,
+                    onReload = { state.load() },
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                )
             }
             if (!d?.ticker.isNullOrEmpty()) {
                 item(key = "ticker") { TickerStrip(d!!.ticker, Modifier.padding(start = 16.dp, top = 8.dp, bottom = 12.dp)) }
@@ -95,9 +115,87 @@ fun HomeScreen(
 }
 
 @Composable
-private fun WeatherCard(w: Weather?, hasLocation: Boolean, onRequestLocation: () -> Unit, modifier: Modifier = Modifier) {
+private fun WeatherCard(
+    w: Weather?,
+    hasLocation: Boolean,
+    onRequestLocation: () -> Unit,
+    onReload: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var showCityDialog by remember { mutableStateOf(false) }
+    val manualCity = Store.manualCity.value
+
+    if (showCityDialog) {
+        val scope = rememberCoroutineScope()
+        var query by remember { mutableStateOf("") }
+        var results by remember { mutableStateOf<List<CityOption>>(emptyList()) }
+        var searching by remember { mutableStateOf(false) }
+
+        AlertDialog(
+            onDismissRequest = { showCityDialog = false },
+            title = { Text("Cidade do Clima") },
+            text = {
+                Column {
+                    OutlinedTextField(
+                        value = query,
+                        onValueChange = {
+                            query = it
+                            if (it.trim().length >= 2) {
+                                scope.launch {
+                                    searching = true
+                                    results = runCatching { Api.searchCities(it) }.getOrDefault(emptyList())
+                                    searching = false
+                                }
+                            } else {
+                                results = emptyList()
+                            }
+                        },
+                        label = { Text("Buscar cidade") },
+                        placeholder = { Text("Ex: Nova Iguaçu, São Paulo...") },
+                        leadingIcon = { Icon(Icons.Outlined.Search, null) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    if (searching) {
+                        CircularProgressIndicator(Modifier.size(22.dp))
+                    }
+                    results.forEach { c ->
+                        val label = listOf(c.name, c.state, c.country).filter { it.isNotBlank() }.joinToString(", ")
+                        Surface(
+                            onClick = {
+                                Store.setManualCity(c.name, c.lat, c.lon)
+                                showCityDialog = false
+                                onReload()
+                            },
+                            color = LocalNewsColors.current.card,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
+                        ) {
+                            Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Outlined.LocationOn, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+                                Spacer(Modifier.width(8.dp))
+                                Text(label, style = MaterialTheme.typography.bodyMedium)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    Store.clearManualCity()
+                    showCityDialog = false
+                    if (!hasLocation) onRequestLocation() else onReload()
+                }) { Text("Usar GPS") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCityDialog = false }) { Text("Fechar") }
+            },
+        )
+    }
+
     Surface(
-        onClick = { if (!hasLocation) onRequestLocation() },
+        onClick = { showCityDialog = true },
         shape = RoundedCornerShape(26.dp),
         color = LocalNewsColors.current.card,
         modifier = modifier.fillMaxWidth(),
@@ -111,7 +209,10 @@ private fun WeatherCard(w: Weather?, hasLocation: Boolean, onRequestLocation: ()
                     Text(w.description, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f))
                 } else {
                     Text("--°C", style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.Medium, fontSize = 40.sp))
-                    Text("Clima indisponível", style = MaterialTheme.typography.titleMedium)
+                    Text("Toque para escolher cidade", style = MaterialTheme.typography.titleMedium)
+                }
+                if (manualCity.isNotBlank()) {
+                    Text(manualCity, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                 }
             }
             Column(horizontalAlignment = Alignment.End) {
@@ -119,10 +220,13 @@ private fun WeatherCard(w: Weather?, hasLocation: Boolean, onRequestLocation: ()
                     Text("↑ ${w.max}°", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text("↓ ${w.min}°", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                if (!hasLocation) {
-                    Spacer(Modifier.height(4.dp))
-                    Icon(Icons.Outlined.MyLocation, "Usar minha localização", Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
-                }
+                Spacer(Modifier.height(4.dp))
+                Icon(
+                    if (manualCity.isNotBlank()) Icons.Outlined.LocationOn else Icons.Outlined.MyLocation,
+                    "Alterar cidade do clima",
+                    Modifier.size(18.dp),
+                    tint = MaterialTheme.colorScheme.primary,
+                )
             }
         }
     }

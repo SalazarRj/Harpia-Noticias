@@ -3,9 +3,14 @@ package com.harpia.noticias.ui
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -16,8 +21,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.StarOutline
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -28,6 +36,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -45,15 +54,68 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import com.harpia.noticias.data.Article
+import com.harpia.noticias.data.Store
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun NewsScreen(title: String, state: NewsState, onOpen: (Article) -> Unit) {
     LaunchedEffect(state) { if (!state.loadedOnce) state.load() }
     var searching by rememberSaveable { mutableStateOf(state.query.isNotBlank()) }
     var draft by rememberSaveable { mutableStateOf(state.query) }
+    var showTeamDialog by remember { mutableStateOf(false) }
     val focus = LocalFocusManager.current
     val listState = rememberLazyListState()
+    val isSports = title == "Esportes"
+    val favTeam = Store.favoriteTeam.value
+
+    if (showTeamDialog) {
+        var customTeam by remember { mutableStateOf(favTeam) }
+        AlertDialog(
+            onDismissRequest = { showTeamDialog = false },
+            title = { Text("Seguir time favorito") },
+            text = {
+                Column {
+                    OutlinedTextField(
+                        value = customTeam,
+                        onValueChange = { customTeam = it },
+                        label = { Text("Nome do time") },
+                        placeholder = { Text("Ex: Flamengo, Palmeiras...") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Store.POPULAR_TEAMS.forEach { team ->
+                            FilterChip(
+                                selected = customTeam.equals(team, ignoreCase = true),
+                                onClick = { customTeam = team },
+                                label = { Text(team) },
+                                shape = RoundedCornerShape(50),
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    Store.setFavoriteTeam(customTeam)
+                    showTeamDialog = false
+                    if (customTeam.isNotBlank()) state.search(customTeam.trim())
+                }) { Text("Seguir") }
+            },
+            dismissButton = {
+                if (favTeam.isNotBlank()) {
+                    TextButton(onClick = {
+                        Store.setFavoriteTeam("")
+                        showTeamDialog = false
+                        if (state.query.equals(favTeam, ignoreCase = true)) state.search("")
+                    }) { Text("Limpar") }
+                } else {
+                    TextButton(onClick = { showTeamDialog = false }) { Text("Cancelar") }
+                }
+            },
+        )
+    }
 
     val nearEnd by remember {
         derivedStateOf {
@@ -95,7 +157,22 @@ fun NewsScreen(title: String, state: NewsState, onOpen: (Article) -> Unit) {
                 ),
             )
         } else {
-            ScreenHeader(title) { RoundIconButton(Icons.Outlined.Search, "Buscar") { searching = true } }
+            ScreenHeader(title) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (isSports) {
+                        FilterChip(
+                            selected = favTeam.isNotBlank(),
+                            onClick = { showTeamDialog = true },
+                            label = { Text(if (favTeam.isNotBlank()) favTeam else "Meu Time") },
+                            leadingIcon = {
+                                Icon(if (favTeam.isNotBlank()) Icons.Filled.Star else Icons.Outlined.StarOutline, null, Modifier.size(18.dp))
+                            },
+                            shape = RoundedCornerShape(50),
+                        )
+                    }
+                    RoundIconButton(Icons.Outlined.Search, "Buscar") { searching = true }
+                }
+            }
         }
 
         LazyRow(
@@ -103,10 +180,33 @@ fun NewsScreen(title: String, state: NewsState, onOpen: (Article) -> Unit) {
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.padding(bottom = 8.dp),
         ) {
+            if (isSports && favTeam.isNotBlank()) {
+                item(key = "fav_team_chip") {
+                    val active = state.query.equals(favTeam, ignoreCase = true)
+                    FilterChip(
+                        selected = active,
+                        onClick = {
+                            if (active) state.search("") else state.search(favTeam)
+                        },
+                        label = { Text("★ $favTeam", style = MaterialTheme.typography.titleSmall) },
+                        shape = RoundedCornerShape(50),
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primary,
+                            selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                        ),
+                    )
+                }
+            }
             items(state.chips, key = { it.label }) { c ->
+                val isSelected = state.selected == c && !(isSports && favTeam.isNotBlank() && state.query.equals(favTeam, ignoreCase = true))
                 FilterChip(
-                    selected = state.selected == c,
-                    onClick = { state.select(c) },
+                    selected = isSelected,
+                    onClick = {
+                        if (state.query.isNotBlank() && state.query.equals(favTeam, ignoreCase = true)) {
+                            state.query = ""
+                        }
+                        state.select(c)
+                    },
                     label = { Text(c.label, style = MaterialTheme.typography.titleSmall) },
                     shape = RoundedCornerShape(50),
                     colors = FilterChipDefaults.filterChipColors(
