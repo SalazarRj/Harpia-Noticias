@@ -87,6 +87,13 @@ fun timeAgo(ms: Long): String {
             min < 60 * 24 * 2 -> "ayer"
             else -> "hace ${min / (60 * 24)} días"
         }
+        "ja" -> when {
+            min < 1 -> "今"
+            min < 60 -> "${min}分前"
+            min < 60 * 24 -> "${min / 60}時間前"
+            min < 60 * 24 * 2 -> "昨日"
+            else -> "${min / (60 * 24)}日前"
+        }
         else -> when {
             min < 1 -> "agora"
             min < 60 -> "há $min min"
@@ -186,6 +193,7 @@ fun ArticleCard(a: Article, onOpen: (Article) -> Unit, modifier: Modifier = Modi
     val saved = Store.isSaved(a)
     val read = Store.isRead(a.link)
     val haptic = LocalHapticFeedback.current
+    val ctx = androidx.compose.ui.platform.LocalContext.current
     Surface(
         onClick = { onOpen(a) },
         shape = RoundedCornerShape(22.dp),
@@ -231,7 +239,7 @@ fun ArticleCard(a: Article, onOpen: (Article) -> Unit, modifier: Modifier = Modi
                         }
                     }
                 }
-                IconButton(onClick = { haptic.performHapticFeedback(HapticFeedbackType.LongPress); Store.toggleSaved(a) }, modifier = Modifier.size(36.dp)) {
+                IconButton(onClick = { haptic.performHapticFeedback(HapticFeedbackType.LongPress); Store.toggleSaved(a); toastSaved(ctx, Store.isSaved(a)) }, modifier = Modifier.size(36.dp)) {
                     Icon(
                         if (saved) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
                         if (saved) "Remover dos salvos" else "Salvar",
@@ -314,7 +322,7 @@ fun MessageState(title: String, subtitle: String, onRetry: (() -> Unit)? = null,
         Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
         if (onRetry != null) {
             Spacer(Modifier.height(16.dp))
-            Button(onClick = onRetry) { Text("Tentar de novo") }
+            Button(onClick = onRetry) { Text(tl("Tentar de novo")) }
         }
     }
 }

@@ -100,7 +100,46 @@ fun NewsScreen(
     val isSports = title == tr("tab_sports") || title == "Esportes"
     val favTeams = Store.favoriteTeams.value
     val badges = Store.teamBadges.value
-    val matches = rememberLiveMatches(enabled = isSports)
+    // v0.17 — jogos por data: Ontem / Hoje / Amanhã / calendário
+    var dayOffset by rememberSaveable { mutableStateOf(0) }
+    var customDate by rememberSaveable { mutableStateOf("") }
+    var showDatePicker by remember { mutableStateOf(false) }
+    val selectedKey = when {
+        customDate.isNotBlank() -> customDate
+        dayOffset == 0 -> ""
+        else -> com.harpia.noticias.data.MatchTime.dateKey(dayOffset)
+    }
+    val liveMatches = rememberLiveMatches(enabled = isSports)
+    var dayMatches by remember { mutableStateOf<List<SportMatch>>(emptyList()) }
+    var dayLoading by remember { mutableStateOf(false) }
+    LaunchedEffect(selectedKey) {
+        if (selectedKey.isNotBlank()) {
+            dayLoading = true
+            dayMatches = runCatching { Api.sportsFeed(date = selectedKey).items }.getOrDefault(emptyList())
+            dayLoading = false
+        }
+    }
+    val matches = if (selectedKey.isBlank()) liveMatches else dayMatches
+
+    if (showDatePicker) {
+        val dpState = androidx.compose.material3.rememberDatePickerState(initialSelectedDateMillis = System.currentTimeMillis())
+        androidx.compose.material3.DatePickerDialog(
+            onDismissRequest = { showDatePicker = false },
+            confirmButton = {
+                TextButton(onClick = {
+                    dpState.selectedDateMillis?.let { ms ->
+                        val key = com.harpia.noticias.data.MatchTime.dateKeyUtc(ms)
+                        customDate = if (key == com.harpia.noticias.data.MatchTime.dateKey(0)) "" else key
+                        dayOffset = 0
+                    }
+                    showDatePicker = false
+                }) { Text(tl("Ver jogos")) }
+            },
+            dismissButton = { TextButton(onClick = { showDatePicker = false }) { Text(tl("Cancelar")) } },
+        ) {
+            androidx.compose.material3.DatePicker(state = dpState)
+        }
+    }
 
     if (isSports && badges.isEmpty()) {
         LaunchedEffect(Unit) {
@@ -113,11 +152,11 @@ fun NewsScreen(
         val selLeagues = Store.selectedLeagues.value
         AlertDialog(
             onDismissRequest = { showLeaguesDialog = false },
-            title = { Text("Campeonatos exibidos") },
+            title = { Text(tl("Campeonatos exibidos")) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        "Escolha quais campeonatos aparecem nos cards de jogos na Home e em Esportes:",
+                        tl("Escolha quais campeonatos aparecem nos cards de jogos na Home e em Esportes:"),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -126,13 +165,13 @@ fun NewsScreen(
                         FilterChip(
                             selected = active,
                             onClick = { Store.toggleLeague(slug) },
-                            label = { Text(label) },
+                            label = { Text(tl(label)) },
                             shape = RoundedCornerShape(50),
                         )
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = { showLeaguesDialog = false }) { Text("Pronto") } },
+            confirmButton = { TextButton(onClick = { showLeaguesDialog = false }) { Text(tl("Pronto")) } },
         )
     }
 
@@ -159,7 +198,7 @@ fun NewsScreen(
 
         AlertDialog(
             onDismissRequest = { showTeamDialog = false },
-            title = { Text("Seguir times (Multipipe)") },
+            title = { Text(tl("Seguir times (Multipipe)")) },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     OutlinedTextField(
@@ -176,8 +215,8 @@ fun NewsScreen(
                                 remoteTeams = emptyList()
                             }
                         },
-                        label = { Text("Buscar qualquer clube") },
-                        placeholder = { Text("Ex: Flamengo, Real Madrid...") },
+                        label = { Text(tl("Buscar qualquer clube")) },
+                        placeholder = { Text(tl("Ex: Flamengo, Real Madrid...")) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -251,9 +290,9 @@ fun NewsScreen(
                         Store.clearFavoriteTeams()
                         showTeamDialog = false
                         state.search("")
-                    }) { Text("Limpar") }
+                    }) { Text(tl("Limpar")) }
                 } else {
-                    TextButton(onClick = { showTeamDialog = false }) { Text("Fechar") }
+                    TextButton(onClick = { showTeamDialog = false }) { Text(tl("Fechar")) }
                 }
             },
         )
@@ -305,7 +344,7 @@ fun NewsScreen(
                         FilterChip(
                             selected = favTeams.isNotEmpty(),
                             onClick = { showTeamDialog = true },
-                            label = { Text(if (favTeams.isEmpty()) "Meus Times" else "Times (${favTeams.size})") },
+                            label = { Text(if (favTeams.isEmpty()) tl("Meus Times") else "Times (${favTeams.size})") },
                             leadingIcon = {
                                 Icon(if (favTeams.isNotEmpty()) Icons.Filled.Star else Icons.Outlined.StarOutline, null, Modifier.size(18.dp))
                             },
@@ -372,7 +411,7 @@ fun NewsScreen(
                         if (favTeams.any { it.equals(state.query, ignoreCase = true) }) state.query = ""
                         state.select(c)
                     },
-                    label = { Text(c.label, style = MaterialTheme.typography.titleSmall) },
+                    label = { Text(tl(c.label), style = MaterialTheme.typography.titleSmall) },
                     shape = RoundedCornerShape(50),
                     colors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor = MaterialTheme.colorScheme.primary,
@@ -393,7 +432,7 @@ fun NewsScreen(
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                if (isSports && matches.isNotEmpty() && state.query.isBlank()) {
+                if (isSports && state.query.isBlank() && (matches.isNotEmpty() || selectedKey.isNotBlank())) {
                     item(key = "matches_strip") {
                         val (ordered, focusIdx) = remember(matches, Store.selectedLeagues.value, favTeams) {
                             orderMatchesWithFocus(matches, Store.selectedLeagues.value, favTeams)
@@ -428,8 +467,39 @@ fun NewsScreen(
                                     shape = RoundedCornerShape(50),
                                 )
                             }
-                            LazyRow(state = rowState, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                items(ordered, key = { it.id }) { m -> MatchCard(m, onOpenMatch) }
+                            // Seletor de dia
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(bottom = 8.dp)) {
+                                item {
+                                    FilterChip(selected = customDate.isBlank() && dayOffset == -1, onClick = { customDate = ""; dayOffset = -1 }, label = { Text(tl("Ontem"), fontSize = 12.sp) }, shape = RoundedCornerShape(50))
+                                }
+                                item {
+                                    FilterChip(selected = customDate.isBlank() && dayOffset == 0, onClick = { customDate = ""; dayOffset = 0 }, label = { Text(tl("Hoje"), fontSize = 12.sp) }, shape = RoundedCornerShape(50))
+                                }
+                                item {
+                                    FilterChip(selected = customDate.isBlank() && dayOffset == 1, onClick = { customDate = ""; dayOffset = 1 }, label = { Text(tl("Amanhã"), fontSize = 12.sp) }, shape = RoundedCornerShape(50))
+                                }
+                                item {
+                                    FilterChip(
+                                        selected = customDate.isNotBlank(),
+                                        onClick = { showDatePicker = true },
+                                        label = { Text("📅 " + if (customDate.isNotBlank()) com.harpia.noticias.data.MatchTime.shortLabel(customDate) else tl("Outro dia"), fontSize = 12.sp) },
+                                        shape = RoundedCornerShape(50),
+                                    )
+                                }
+                            }
+                            when {
+                                selectedKey.isNotBlank() && dayLoading -> Box(Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) {
+                                    CircularProgressIndicator(Modifier.size(24.dp))
+                                }
+                                ordered.isEmpty() -> Text(
+                                    tl("Nenhum jogo dos campeonatos escolhidos neste dia."),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(vertical = 12.dp),
+                                )
+                                else -> LazyRow(state = rowState, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    items(ordered, key = { it.id }) { m -> MatchCard(m, onOpenMatch) }
+                                }
                             }
                         }
                     }
@@ -452,9 +522,9 @@ fun NewsScreen(
                                 Icon(Icons.Outlined.Leaderboard, null, tint = MaterialTheme.colorScheme.primary)
                                 Spacer(Modifier.width(12.dp))
                                 Column(Modifier.weight(1f)) {
-                                    Text("Tabelas do futebol", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                    Text(tl("Tabelas do futebol"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                                     Text(
-                                        "Escolha o país e o campeonato: classificação, zonas e regras",
+                                        tl("Escolha o país e o campeonato: classificação, zonas e regras"),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
@@ -572,7 +642,7 @@ fun MatchCard(m: SportMatch, onClick: (SportMatch) -> Unit = {}) {
                 )
                 Spacer(Modifier.width(6.dp))
                 Text(
-                    if (live) "AO VIVO · ${m.statusText}" else m.statusText,
+                    if (live) tl("AO VIVO") + " · " + localizeStatus(m.statusText) else localizeStatus(m.statusText),
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = if (live) FontWeight.Bold else FontWeight.Medium,
                     color = if (live) Color(0xFFE53935) else MaterialTheme.colorScheme.primary,

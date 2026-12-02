@@ -32,12 +32,26 @@ object MatchTime {
         val tomorrow = cal(System.currentTimeMillis() + 86_400_000L)
         val hour = SimpleDateFormat("HH:mm", PT).apply { timeZone = BRT }.format(Date(ms))
         val day = when {
-            sameDay(c, today) -> "Hoje"
-            sameDay(c, tomorrow) -> "Amanhã"
-            else -> SimpleDateFormat("EEE, dd/MM", PT).apply { timeZone = BRT }.format(Date(ms))
+            sameDay(c, today) -> com.harpia.noticias.ui.tl("Hoje")
+            sameDay(c, tomorrow) -> com.harpia.noticias.ui.tl("Amanhã")
+            else -> SimpleDateFormat("EEE, dd/MM", com.harpia.noticias.ui.I18n.locale()).apply { timeZone = BRT }.format(Date(ms))
         }
         return "$day · $hour"
     }
+
+    /** "yyyyMMdd" no fuso de Brasília, deslocado em dias a partir de hoje. */
+    fun dateKey(offsetDays: Int = 0): String {
+        val c = cal(System.currentTimeMillis())
+        c.add(Calendar.DAY_OF_YEAR, offsetDays)
+        return String.format(Locale.US, "%04d%02d%02d", c.get(Calendar.YEAR), c.get(Calendar.MONTH) + 1, c.get(Calendar.DAY_OF_MONTH))
+    }
+
+    /** Data escolhida no calendário (meia-noite UTC) → "yyyyMMdd". */
+    fun dateKeyUtc(ms: Long): String =
+        SimpleDateFormat("yyyyMMdd", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }.format(Date(ms))
+
+    /** "yyyyMMdd" → "dd/MM". */
+    fun shortLabel(key: String): String = if (key.length == 8) "${key.substring(6, 8)}/${key.substring(4, 6)}" else key
 
     /** Contagem regressiva: dias, horas, minutos, segundos (nunca negativos). */
     fun countdown(iso: String, nowMs: Long = System.currentTimeMillis()): LongArray {

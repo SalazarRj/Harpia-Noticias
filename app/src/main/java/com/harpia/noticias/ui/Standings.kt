@@ -89,7 +89,7 @@ fun StandingsCard(
 ) {
     Surface(shape = RoundedCornerShape(22.dp), color = LocalNewsColors.current.card, modifier = modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp)) {
-            Text(title ?: "Classificação", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Text(title ?: tl("Classificação"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             val sub = listOf(listOf(data.flag, data.label).filter { it.isNotBlank() }.joinToString(" "), data.season)
                 .filter { it.isNotBlank() }.joinToString(" · ")
             if (sub.isNotBlank()) {
@@ -156,7 +156,7 @@ fun StandingsTable(rows: List<StandingRow>, highlight: Set<String> = emptySet())
     }
     Spacer(Modifier.height(8.dp))
     Text(
-        "P pontos · J jogos · V vitórias · E empates · D derrotas · SG saldo de gols",
+        tl("P pontos · J jogos · V vitórias · E empates · D derrotas · SG saldo de gols"),
         style = MaterialTheme.typography.labelSmall,
         color = muted,
     )
@@ -167,7 +167,7 @@ private fun StandingsHeader(muted: Color) {
     Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         Spacer(Modifier.width(7.dp))
         Text("#", Modifier.width(22.dp), style = MaterialTheme.typography.labelSmall, color = muted)
-        Text("Clube", Modifier.weight(1f), style = MaterialTheme.typography.labelSmall, color = muted)
+        Text(tl("Clube"), Modifier.weight(1f), style = MaterialTheme.typography.labelSmall, color = muted)
         Cell("P", 28.dp, bold = true)
         Cell("J", 24.dp, color = muted)
         Cell("V", 22.dp, color = muted)
@@ -201,7 +201,7 @@ private fun StandingsLegend(data: StandingsData) {
     Spacer(Modifier.height(14.dp))
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
     Spacer(Modifier.height(12.dp))
-    Text("Zonas de classificação", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+    Text(tl("Zonas de classificação"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
     Spacer(Modifier.height(8.dp))
     zones.forEach { z ->
         val positions = data.rows.filter { it.zoneLabel == z.label }.map { it.rank }.sorted()
@@ -214,7 +214,7 @@ private fun StandingsLegend(data: StandingsData) {
         Row(Modifier.padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(10.dp).background(hexColor(z.color) ?: Color(0xFF64748B), CircleShape))
             Spacer(Modifier.width(8.dp))
-            Text(z.label, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+            Text(tl(z.label), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
             if (range.isNotBlank() && data.rows.none { it.group.isNotBlank() }) {
                 Text(range, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -228,14 +228,14 @@ private fun StandingsRulesBlock(data: StandingsData) {
     Spacer(Modifier.height(14.dp))
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
     Spacer(Modifier.height(12.dp))
-    Text("Regras da competição", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+    Text(tl("Regras da competição"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
     Spacer(Modifier.height(6.dp))
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     if (r.format.isNotBlank()) Text("• ${r.format}", style = MaterialTheme.typography.bodySmall, color = muted)
     if (r.points.isNotBlank()) Text("• ${r.points}", style = MaterialTheme.typography.bodySmall, color = muted)
     if (r.tiebreak.isNotEmpty()) {
         Spacer(Modifier.height(8.dp))
-        Text("Critérios de desempate", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+        Text(tl("Critérios de desempate"), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(4.dp))
         r.tiebreak.forEachIndexed { i, c ->
             Text("${i + 1}. $c", style = MaterialTheme.typography.bodySmall, color = muted)
@@ -279,7 +279,7 @@ fun StandingsScreen(initialLeague: String? = null, highlight: Set<String> = empt
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = LocalNewsColors.current.card),
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Filled.ArrowBack, "Voltar") } },
-                title = { Text("Tabelas do futebol", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold) },
+                title = { Text(tl("Tabelas do futebol"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold) },
             )
         },
     ) { pad ->
@@ -290,7 +290,7 @@ fun StandingsScreen(initialLeague: String? = null, highlight: Set<String> = empt
         ) {
             item(key = "countries") {
                 Column {
-                    Text("País", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp))
+                    Text(tl("País"), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp))
                     Spacer(Modifier.height(6.dp))
                     LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         items(catalog, key = { it.country }) { c ->
@@ -310,7 +310,7 @@ fun StandingsScreen(initialLeague: String? = null, highlight: Set<String> = empt
             if (current != null) {
                 item(key = "leagues") {
                     Column {
-                        Text("Campeonato", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp))
+                        Text(tl("Campeonato"), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp))
                         Spacer(Modifier.height(6.dp))
                         LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             items(current.leagues, key = { it.first }) { (slug, label) ->
@@ -332,7 +332,7 @@ fun StandingsScreen(initialLeague: String? = null, highlight: Set<String> = empt
                         loading -> Box(Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
                         d == null || d.rows.isEmpty() -> Surface(shape = RoundedCornerShape(20.dp), color = LocalNewsColors.current.card, modifier = Modifier.fillMaxWidth()) {
                             Text(
-                                "Tabela indisponível no momento para este campeonato (pode estar entre temporadas ou ser só mata-mata).",
+                                tl("Tabela indisponível no momento para este campeonato (pode estar entre temporadas ou ser só mata-mata)."),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(16.dp),

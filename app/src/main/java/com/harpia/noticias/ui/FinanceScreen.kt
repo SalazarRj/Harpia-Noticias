@@ -129,12 +129,12 @@ fun FinanceScreen(state: FinanceState, onOpen: (Article) -> Unit) {
         val allAlerts = Store.priceAlerts.toList()
         AlertDialog(
             onDismissRequest = { showAlertsManager = false },
-            title = { Text("Meus alertas de preço") },
+            title = { Text(tl("Meus alertas de preço")) },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     if (allAlerts.isEmpty()) {
                         Text(
-                            "Nenhum alerta criado ainda. Toque no sininho em qualquer moeda ou ação para criar.",
+                            tl("Nenhum alerta criado ainda. Toque no sininho em qualquer moeda ou ação para criar."),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -173,7 +173,7 @@ fun FinanceScreen(state: FinanceState, onOpen: (Article) -> Unit) {
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showAlertsManager = false }) { Text("Fechar") }
+                TextButton(onClick = { showAlertsManager = false }) { Text(tl("Fechar")) }
             },
         )
     }
@@ -186,7 +186,7 @@ fun FinanceScreen(state: FinanceState, onOpen: (Article) -> Unit) {
 
         AlertDialog(
             onDismissRequest = { showIndicesDialog = false },
-            title = { Text("Bolsas e cotações") },
+            title = { Text(tl("Bolsas e cotações")) },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     OutlinedTextField(
@@ -203,8 +203,8 @@ fun FinanceScreen(state: FinanceState, onOpen: (Article) -> Unit) {
                                 searchResults = emptyList()
                             }
                         },
-                        label = { Text("Pesquisar outra bolsa ou ativo") },
-                        placeholder = { Text("Ex: Nikkei, FTSE, AAPL, IFIX...") },
+                        label = { Text(tl("Pesquisar outra bolsa ou ativo")) },
+                        placeholder = { Text(tl("Ex: Nikkei, FTSE, AAPL, IFIX...")) },
                         leadingIcon = { Icon(Icons.Outlined.Search, null) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
@@ -240,7 +240,7 @@ fun FinanceScreen(state: FinanceState, onOpen: (Article) -> Unit) {
                         }
                     }
                     Spacer(Modifier.height(12.dp))
-                    Text("Selecionados:", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(tl("Selecionados:"), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.height(6.dp))
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         d.quotes.forEach { q ->
@@ -257,7 +257,7 @@ fun FinanceScreen(state: FinanceState, onOpen: (Article) -> Unit) {
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showIndicesDialog = false }) { Text("Pronto") }
+                TextButton(onClick = { showIndicesDialog = false }) { Text(tl("Pronto")) }
             },
         )
     }
@@ -271,7 +271,7 @@ fun FinanceScreen(state: FinanceState, onOpen: (Article) -> Unit) {
                         FilterChip(
                             selected = activeCnt > 0,
                             onClick = { showAlertsManager = true },
-                            label = { Text(if (activeCnt > 0) "Alertas ($activeCnt)" else "Alertas") },
+                            label = { Text(if (activeCnt > 0) tl("Alertas") + " ($activeCnt)" else tl("Alertas")) },
                             leadingIcon = {
                                 Icon(
                                     if (activeCnt > 0) Icons.Filled.NotificationsActive else Icons.Outlined.NotificationsNone,
@@ -330,7 +330,7 @@ fun FinanceScreen(state: FinanceState, onOpen: (Article) -> Unit) {
                 }
             }
             if (!d?.news.isNullOrEmpty()) {
-                item(key = "nt") { SectionTitle("Mercado e economia", Modifier.padding(top = 8.dp)) }
+                item(key = "nt") { SectionTitle(tl("Mercado e economia"), Modifier.padding(top = 8.dp)) }
                 items(d!!.news, key = { "f" + it.id }) { a ->
                     CompactNewsCard(a, onOpen, Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
                 }
@@ -426,7 +426,7 @@ private fun CurrencyThermometerCard(
     if (showAddCurrency) {
         AlertDialog(
             onDismissRequest = { showAddCurrency = false },
-            title = { Text("Moedas no Termômetro") },
+            title = { Text(tl("Moedas no Termômetro")) },
             text = {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Store.CURRENCY_PRESETS.forEach { cur ->
@@ -442,7 +442,7 @@ private fun CurrencyThermometerCard(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showAddCurrency = false }) { Text("Pronto") }
+                TextButton(onClick = { showAddCurrency = false }) { Text(tl("Pronto")) }
             },
         )
     }
@@ -469,7 +469,7 @@ private fun CurrencyThermometerCard(
     Surface(shape = RoundedCornerShape(24.dp), color = colors.card, modifier = modifier.fillMaxWidth()) {
         Column(Modifier.padding(18.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                Text("Termômetro de Moedas", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                Text(tl("Termômetro de Moedas"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                 if (curValue > 0) {
                     val hasCurAlert = Store.hasActiveAlert(activeSymbol)
                     IconButton(onClick = { onCreateAlert(activeSymbol, displayName, curValue) }, modifier = Modifier.size(32.dp)) {
@@ -497,7 +497,7 @@ private fun CurrencyThermometerCard(
                     FilterChip(
                         selected = false,
                         onClick = { showAddCurrency = true },
-                        label = { Text("+ Moedas") },
+                        label = { Text(tl("+ Moedas")) },
                         shape = RoundedCornerShape(50),
                     )
                 }
@@ -520,7 +520,7 @@ private fun CurrencyThermometerCard(
                     FilterChip(
                         selected = activeRange == key,
                         onClick = { activeRange = key },
-                        label = { Text(label, fontSize = 12.sp) },
+                        label = { Text(tl(label), fontSize = 12.sp) },
                         shape = RoundedCornerShape(50),
                     )
                 }
@@ -531,8 +531,8 @@ private fun CurrencyThermometerCard(
                 Sparkline(pts, height = 52.dp)
                 Spacer(Modifier.height(6.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Mín.: R$ " + String.format(Locale("pt", "BR"), "%.2f", minVal), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text("Máx.: R$ " + String.format(Locale("pt", "BR"), "%.2f", maxVal), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(tl("Mín.") + ": R$ " + String.format(Locale("pt", "BR"), "%.2f", minVal), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(tl("Máx.") + ": R$ " + String.format(Locale("pt", "BR"), "%.2f", maxVal), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
 
@@ -562,7 +562,7 @@ private fun CurrencyThermometerCard(
                 Spacer(Modifier.height(12.dp))
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 Spacer(Modifier.height(8.dp))
-                Text("Seus alertas de preço", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(tl("Seus alertas de preço"), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(4.dp))
                 alerts.forEach { al ->
                     val kind = if (al.isBuyBelow) "Compra ≤" else "Venda ≥"
@@ -616,13 +616,13 @@ private fun PriceAlertDialog(
                     FilterChip(
                         selected = isBuyBelow,
                         onClick = { isBuyBelow = true },
-                        label = { Text("Compra (cair até)") },
+                        label = { Text(tl("Compra (cair até)")) },
                         shape = RoundedCornerShape(50),
                     )
                     FilterChip(
                         selected = !isBuyBelow,
                         onClick = { isBuyBelow = false },
-                        label = { Text("Venda (subir até)") },
+                        label = { Text(tl("Venda (subir até)")) },
                         shape = RoundedCornerShape(50),
                     )
                 }
@@ -649,10 +649,10 @@ private fun PriceAlertDialog(
                     onSaved()
                     onDismiss()
                 }
-            }) { Text("Salvar alerta") }
+            }) { Text(tl("Salvar alerta")) }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancelar") }
+            TextButton(onClick = onDismiss) { Text(tl("Cancelar")) }
         },
     )
 }
@@ -677,7 +677,7 @@ private fun MoversCard(
         Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
             Surface(onClick = onToggle, color = colors.card) {
                 Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Destaques da B3", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Medium), modifier = Modifier.weight(1f))
+                    Text(tl("Destaques da B3"), style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Medium), modifier = Modifier.weight(1f))
                     Icon(if (open) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown, if (open) "Recolher" else "Expandir")
                 }
             }
@@ -688,7 +688,7 @@ private fun MoversCard(
                             FilterChip(
                                 selected = filterTab == i,
                                 onClick = { filterTab = i },
-                                label = { Text(label) },
+                                label = { Text(tl(label)) },
                                 shape = RoundedCornerShape(50),
                             )
                         }

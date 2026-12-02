@@ -131,7 +131,13 @@ data class MatchDetail(
     val homeScore: String = "",
     val awayScore: String = "",
     val refreshS: Int = 0,
+    // v0.17 — lance a lance e dados para buscar os melhores momentos
+    val commentary: List<CommentaryItem> = emptyList(),
+    val highlights: HighlightsInfo? = null,
 )
+
+data class CommentaryItem(val clock: String, val text: String, val type: String, val goal: Boolean)
+data class HighlightsInfo(val teamsScore: String, val competition: String, val year: String, val sp: String)
 
 /** Lista de jogos + intervalo sugerido pelo Worker para a próxima atualização. */
 data class MatchesFeed(val items: List<SportMatch>, val refreshS: Int)
@@ -304,7 +310,7 @@ object Api {
     }
 
     suspend fun home(lat: Double?, lon: Double?): HomeData {
-        val params = mutableListOf("lang=${I18n.activeLang()}")
+        val params = mutableListOf("lang=${I18n.contentLang()}")
         if (lat != null && lon != null) { params += "lat=$lat"; params += "lon=$lon" }
         val j = get("/api/home?" + params.joinToString("&"))
         Store.cacheHome(j.toString())
@@ -314,7 +320,7 @@ object Api {
     fun cachedHome(): HomeData? = Store.cachedHome()?.let { runCatching { parseHome(JSONObject(it)) }.getOrNull() }
 
     suspend fun news(category: String?, group: String?, query: String?, before: Long?): List<Article> {
-        val params = mutableListOf("limit=30", "lang=${I18n.activeLang()}")
+        val params = mutableListOf("limit=30", "lang=${I18n.contentLang()}")
         if (!category.isNullOrBlank()) params += "category=${enc(category)}"
         if (!group.isNullOrBlank()) params += "group=${enc(group)}"
         if (!query.isNullOrBlank()) params += "q=${enc(query)}"
@@ -340,8 +346,12 @@ object Api {
 
     suspend fun sportsMatches(): List<SportMatch> = sportsFeed().items
 
-    suspend fun sportsFeed(force: Boolean = false): MatchesFeed {
-        val j = get(if (force) "/api/sports/matches?force=1" else "/api/sports/matches")
+    /** date = "yyyyMMdd" para outro dia (fuso de Brasília); vazio = jogos de agora. */
+    suspend fun sportsFeed(force: Boolean = false, date: String = ""): MatchesFeed {
+        val q = mutableListOf<String>()
+        if (force) q += "force=1"
+        if (date.isNotBlank()) q += "date=${enc(date)}"
+        val j = get("/api/sports/matches" + if (q.isEmpty()) "" else "?" + q.joinToString("&"))
         val arr = j.optJSONArray("items") ?: JSONArray()
         val items = parseMatches(arr)
         val live = items.any { it.state == "in" }
@@ -476,7 +486,7 @@ object Api {
 
     suspend fun finance(): FinanceData {
         val extra = Store.customQuoteSymbols.value
-        val params = mutableListOf("lang=${I18n.activeLang()}")
+        val params = mutableListOf("lang=${I18n.contentLang()}")
         if (extra.isNotEmpty()) params += "extra=${enc(extra.joinToString(","))}"
         val j = get("/api/finance?" + params.joinToString("&"))
         Store.cacheFinance(j.toString())
@@ -540,6 +550,15 @@ object Api {
             homeScore = j.optString("home_score"),
             awayScore = j.optString("away_score"),
             refreshS = j.optInt("refresh_s", 0),
+            commentary = (j.optJSONArray("commentary") ?: JSONArray()).let { ca ->
+                (0 until ca.length()).mapNotNull { i ->
+                    val o = ca.optJSONObject(i) ?: return@mapNotNull null
+                    CommentaryItem(o.optString("clock"), o.optString("text"), o.optString("type"), o.optBoolean("goal"))
+                }
+            },
+            highlights = j.optJSONObject("highlights")?.let { h ->
+                HighlightsInfo(h.optString("teams_score"), h.optString("competition"), h.optString("year"), h.optString("sp"))
+            },
         )
     }
 
@@ -552,7 +571,7 @@ object Api {
                 conn.readTimeout = 12_000
                 conn.doOutput = true
                 conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
-                val payload = JSONObject().put("text", text.take(2400)).put("voice", voice).put("rate", rate.toDouble()).put("lang", I18n.activeLang())
+                val payload = JSONObject().put("text", text.take(2400)).put("voice", voice).put("rate", rate.toDouble()).put("lang", I18n.contentLang())
                 conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
                 if (conn.responseCode in 200..299) conn.inputStream.use { it.readBytes() } else null
             } finally {
@@ -563,7 +582,7 @@ object Api {
 
     suspend fun checkUpdate(target: String = "app"): UpdateInfo? {
         val lbl = "${Build.MANUFACTURER} ${Build.MODEL}".trim()
-        val j = get("/api/update?target=${enc(target)}&device_id=${enc(Store.deviceId())}&label=${enc(lbl)}&v=${enc(BuildConfig.VERSION_NAME)}")
+        val j = get("/api/update?target=${enc(target)}&device_id=${enc(Store.deviceId())}&label=${enc(lbl)}&v=${enc(BuildConfig.VERSION_NAME)}&name=${enc(Store.userName.value)}")
         val code = j.optInt("version_code", 0)
         val url = j.optString("download_url")
         if (code <= 0 || url.isBlank()) return null

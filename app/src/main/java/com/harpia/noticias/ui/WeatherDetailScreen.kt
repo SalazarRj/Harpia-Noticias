@@ -211,7 +211,7 @@ fun WeatherDetailScreen(
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Icon(Icons.Outlined.WaterDrop, null, tint = Color(0xFF60A5FA), modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Probabilidade de chuva por hora", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                                Text(tl("Probabilidade de chuva por hora"), color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                             }
                             Spacer(Modifier.height(14.dp))
                             val bars = weather.hourly.take(8)
@@ -253,7 +253,7 @@ fun WeatherDetailScreen(
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Filled.Radar, null, tint = Color(0xFF38BDF8), modifier = Modifier.size(20.dp))
                             Spacer(Modifier.width(8.dp))
-                            Text("Radar de Tempestade ao vivo", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                            Text(tl("Radar de Tempestade ao vivo"), color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, modifier = Modifier.weight(1f))
                         }
                         Spacer(Modifier.height(8.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -261,13 +261,13 @@ fun WeatherDetailScreen(
                                 FilterChip(
                                     selected = radarMode == key,
                                     onClick = { radarMode = key },
-                                    label = { Text(lbl, fontSize = 12.sp) },
+                                    label = { Text(tl(lbl), fontSize = 12.sp) },
                                     shape = RoundedCornerShape(50),
                                 )
                             }
                         }
                         Spacer(Modifier.height(10.dp))
-                        val radarHtml = remember(effLat, effLon, radarMode) { buildRadarHtml(effLat, effLon, radarMode) }
+                        val radarHtml = remember(effLat, effLon, radarMode, I18n.activeLang()) { buildRadarHtml(effLat, effLon, radarMode, com.harpia.noticias.data.Store.workerUrl()) }
                         Box(
                             Modifier
                                 .fillMaxWidth()
@@ -309,7 +309,7 @@ fun WeatherDetailScreen(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                     ) {
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text("Próximos 7 dias", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                            Text(tl("Próximos 7 dias"), color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
                             weather.daily.forEachIndexed { idx, day ->
                                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                     Text(formatDayLabel(day.date, idx), color = Color.White, fontWeight = FontWeight.Medium, fontSize = 13.sp, modifier = Modifier.width(86.dp))
@@ -338,9 +338,25 @@ private fun formatDayLabel(isoDate: String, index: Int): String {
     }.getOrDefault(isoDate)
 }
 
-private fun buildRadarHtml(lat: Double, lon: Double, mode: String): String {
+/*
+ * v0.17 — Radar e satélite gratuitos (a RainViewer cortou o satélite, a previsão e limitou o zoom a 7 em 2026):
+ *  - Chuva: quadros das últimas ~2 h da RainViewer (zoom nativo 7, ampliado pelo mapa) — crédito obrigatório na tela;
+ *  - Satélite: nuvens no infravermelho da NASA GIBS (GOES-East/West para as Américas, Himawari para a Ásia/Oceania);
+ *  - Mapa de fundo: CARTO escuro; se não carregar, troca sozinho para OpenStreetMap e depois Esri.
+ */
+private fun buildRadarHtml(lat: Double, lon: Double, mode: String, workerUrl: String): String {
     val latStr = String.format(Locale.US, "%.4f", lat)
     val lonStr = String.format(Locale.US, "%.4f", lon)
+    fun js(s: String) = "'" + s.replace("\\", "\\\\").replace("'", "\\'") + "'"
+    val txtLoading = js(tl("Carregando radar..."))
+    val txtNoFrames = js(tl("Sem dados de radar agora"))
+    val txtUnavailable = js(tl("Radar indisponível agora"))
+    val txtNow = js(tl("Agora"))
+    val txtPause = js(tl("Pausar"))
+    val txtPlay = js(tl("Rodar"))
+    val txtNoSat = js(tl("Satélite indisponível para esta região"))
+    val worker = js(workerUrl.trimEnd('/'))
+    val credit = if (mode == "satellite") "Satélite: NASA GIBS / NOAA" else "Radar: RainViewer.com"
     return """<!DOCTYPE html>
 <html>
 <head>
@@ -354,66 +370,102 @@ private fun buildRadarHtml(lat: Double, lon: Double, mode: String): String {
          background:rgba(11,18,32,0.86); border:1px solid rgba(255,255,255,0.16); border-radius:999px; padding:6px 12px; color:#fff; }
   .btn { background:#2563EB; border:none; color:#fff; border-radius:999px; padding:5px 12px; font-size:12px; font-weight:700; }
   .ts { font-size:12px; color:#cbd5e1; flex:1; text-align:right; }
+  .credit { position:fixed; top:6px; right:8px; z-index:999; font-size:10px; color:#cbd5e1; background:rgba(11,18,32,0.7); padding:2px 6px; border-radius:6px; }
 </style>
 </head>
 <body>
 <div id="map"></div>
+<div class="credit">$credit</div>
 <div class="hud">
-  <button id="toggle" class="btn">Pausar</button>
-  <span id="status" class="ts">Carregando radar...</span>
+  <button id="toggle" class="btn"></button>
+  <span id="status" class="ts"></span>
 </div>
 <script>
-  const map = L.map('map', { zoomControl: false, attributionControl: false }).setView([$latStr, $lonStr], 8);
-  L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', { maxZoom: 14 }).addTo(map);
-  L.circleMarker([$latStr, $lonStr], { radius: 7, color: '#ffffff', weight: 2, fillColor: '#38BDF8', fillOpacity: 1 }).addTo(map);
-
-  let layers = [];
-  let times = [];
-  let idx = 0;
-  let playing = true;
-  let timer = null;
+  const T = { loading: $txtLoading, noFrames: $txtNoFrames, unavailable: $txtUnavailable, now: $txtNow, pause: $txtPause, play: $txtPlay, noSat: $txtNoSat };
   const statusEl = document.getElementById('status');
   const btn = document.getElementById('toggle');
+  btn.textContent = T.pause;
+  statusEl.textContent = T.loading;
+  const LAT = $latStr, LON = $lonStr;
+  const map = L.map('map', { zoomControl: false, attributionControl: false, maxZoom: 10 }).setView([LAT, LON], 7);
 
-  function fmtTime(sec) {
-    const d = new Date(sec * 1000);
-    return d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+  // Mapa de fundo com reserva automática
+  const bases = [
+    ['https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {}],
+    ['https://tile.openstreetmap.org/{z}/{x}/{y}.png', { className: 'osm-dark' }],
+    ['https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}', {}],
+  ];
+  let baseIdx = 0, baseLayer = null, baseOk = false, baseErr = 0;
+  function loadBase() {
+    if (baseLayer) map.removeLayer(baseLayer);
+    baseOk = false; baseErr = 0;
+    const [url, opt] = bases[baseIdx];
+    baseLayer = L.tileLayer(url, Object.assign({ maxZoom: 10 }, opt)).addTo(map);
+    baseLayer.bringToBack();
+    baseLayer.on('tileload', () => { baseOk = true; });
+    baseLayer.on('tileerror', () => { baseErr++; if (!baseOk && baseErr >= 3 && baseIdx < bases.length - 1) { baseIdx++; loadBase(); } });
   }
+  const st = document.createElement('style');
+  st.textContent = '.osm-dark { filter: invert(1) hue-rotate(180deg) brightness(0.85) contrast(0.9); }';
+  document.head.appendChild(st);
+  loadBase();
+  L.circleMarker([LAT, LON], { radius: 7, color: '#ffffff', weight: 2, fillColor: '#38BDF8', fillOpacity: 1 }).addTo(map);
 
+  let layers = [], labels = [], idx = 0, playing = true;
+  btn.onclick = () => { playing = !playing; btn.textContent = playing ? T.pause : T.play; };
+  function fmtTime(ms) { return new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); }
   function showFrame(n) {
     if (!layers.length) return;
-    layers.forEach((l, i) => l.setOpacity(i === n ? 0.72 : 0));
-    statusEl.textContent = (n === layers.length - 1 ? 'Agora · ' : '') + fmtTime(times[n]);
+    layers.forEach((l, i) => l.setOpacity(i === n ? 0.8 : 0));
+    statusEl.textContent = labels[n];
+  }
+  function startLoop() {
+    idx = layers.length - 1; showFrame(idx);
+    setInterval(() => { if (!playing || layers.length < 2) return; idx = (idx + 1) % layers.length; showFrame(idx); }, 800);
   }
 
-  btn.onclick = () => {
-    playing = !playing;
-    btn.textContent = playing ? 'Pausar' : 'Rodar';
-  };
+  function radar(data) {
+    const frames = (data && data.frames) ? data.frames : ((data && data.radar && data.radar.past) ? data.radar.past : []);
+    if (!frames.length) { statusEl.textContent = T.noFrames; return; }
+    const host = (data && data.host) || 'https://tilecache.rainviewer.com';
+    frames.slice(-8).forEach((f, i, arr) => {
+      // zoom nativo 7 (limite grátis) — o mapa amplia as imagens nos zooms maiores
+      layers.push(L.tileLayer(host + f.path + '/256/{z}/{x}/{y}/2/1_1.png', { opacity: 0, maxNativeZoom: 7, maxZoom: 10 }).addTo(map));
+      labels.push((i === arr.length - 1 ? T.now + ' · ' : '') + fmtTime(f.time * 1000));
+    });
+    startLoop();
+  }
 
-  fetch('https://api.rainviewer.com/public/weather-maps.json')
-    .then(r => r.json())
-    .then(data => {
-      const host = data.host || 'https://tilecache.rainviewer.com';
-      const frames = '$mode' === 'satellite'
-        ? (data.satellite && data.satellite.infrared ? data.satellite.infrared.slice(-8) : [])
-        : ((data.radar && data.radar.past ? data.radar.past.slice(-6) : []).concat(data.radar && data.radar.nowcast ? data.radar.nowcast.slice(0, 3) : []));
-      if (!frames.length) { statusEl.textContent = 'Sem frames no momento'; return; }
-      frames.forEach(f => {
-        const suffix = '$mode' === 'satellite' ? '/256/{z}/{x}/{y}/0/0_0.png' : '/256/{z}/{x}/{y}/2/1_1.png';
-        const l = L.tileLayer(host + f.path + suffix, { opacity: 0, maxZoom: 12 }).addTo(map);
-        layers.push(l);
-        times.push(f.time);
-      });
-      idx = layers.length - 1;
-      showFrame(idx);
-      timer = setInterval(() => {
-        if (!playing || !layers.length) return;
-        idx = (idx + 1) % layers.length;
-        showFrame(idx);
-      }, 750);
-    })
-    .catch(() => { statusEl.textContent = 'Radar indisponível agora'; });
+  function satellite() {
+    let layer = '';
+    if (LON >= -110 && LON <= -15) layer = 'GOES-East_ABI_Band13_Clean_Infrared';
+    else if (LON < -110) layer = 'GOES-West_ABI_Band13_Clean_Infrared';
+    else if (LON >= 80) layer = 'Himawari_AHI_Band13_Clean_Infrared';
+    if (!layer) { statusEl.textContent = T.noSat; return; }
+    // últimas imagens de 10 em 10 min (as mais recentes levam ~30 min para chegar à NASA)
+    const step = 10 * 60 * 1000;
+    const base = Math.floor((Date.now() - 40 * 60 * 1000) / step) * step;
+    for (let k = 5; k >= 0; k--) {
+      const t = new Date(base - k * step);
+      const iso = t.toISOString().slice(0, 17) + '00Z';
+      layers.push(L.tileLayer.wms('https://gibs.earthdata.nasa.gov/wms/epsg3857/best/wms.cgi', {
+        layers: layer, format: 'image/png', transparent: true, version: '1.1.1', time: iso, opacity: 0, maxZoom: 10,
+      }).addTo(map));
+      labels.push((k === 0 ? T.now + ' · ' : '') + fmtTime(t.getTime()));
+    }
+    startLoop();
+  }
+
+  if ('$mode' === 'satellite') {
+    satellite();
+  } else {
+    const viaWorker = $worker ? fetch($worker + '/api/radar').then(r => r.json()) : Promise.reject();
+    viaWorker
+      .then(d => { if (d && d.frames && d.frames.length) return d; throw new Error('vazio'); })
+      .catch(() => fetch('https://api.rainviewer.com/public/weather-maps.json').then(r => r.json()))
+      .then(radar)
+      .catch(() => { statusEl.textContent = T.unavailable; });
+  }
 </script>
 </body>
 </html>"""

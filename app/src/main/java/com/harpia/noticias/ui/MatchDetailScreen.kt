@@ -152,7 +152,7 @@ fun MatchDetailScreen(
                                     away = match.away,
                                     awayLogo = match.awayLogo,
                                     score = if (state == "pre") "x" else "$homeScore x $awayScore",
-                                    status = if (state == "in") "AO VIVO · $statusText" else statusText,
+                                    status = if (state == "in") tl("AO VIVO") + " · " + localizeStatus(statusText) else localizeStatus(statusText),
                                     events = detail?.events.orEmpty(),
                                 )
                             }
@@ -177,7 +177,7 @@ fun MatchDetailScreen(
                             color = if (live) Color(0x33E53935) else MaterialTheme.colorScheme.secondaryContainer,
                         ) {
                             Text(
-                                if (live) "AO VIVO · $statusText" else statusText,
+                                if (live) tl("AO VIVO") + " · " + localizeStatus(statusText) else localizeStatus(statusText),
                                 color = if (live) Color(0xFFFF6B6B) else MaterialTheme.colorScheme.onSecondaryContainer,
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
@@ -209,7 +209,7 @@ fun MatchDetailScreen(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Outlined.Tv, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
                             Spacer(Modifier.width(6.dp))
-                            Text("Onde assistir: ${match.broadcast.ifBlank { "A confirmar" }}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(tl("Onde assistir") + ": " + match.broadcast.ifBlank { tl("A confirmar") }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         if (state == "in" || (state == "pre" && startsSoon(match.dateIso))) {
                             val followingNow = match.id in com.harpia.noticias.push.LiveMatchService.following.value
@@ -224,7 +224,7 @@ fun MatchDetailScreen(
                             ) {
                                 Icon(androidx.compose.material.icons.Icons.Outlined.NotificationsActive, null, Modifier.size(18.dp))
                                 Spacer(Modifier.width(8.dp))
-                                Text(if (followingNow) "Acompanhando · toque para parar" else "Acompanhar ao vivo (alerta de gol)")
+                                Text(if (followingNow) tl("Acompanhando · toque para parar") else tl("Acompanhar ao vivo (alerta de gol)"))
                             }
                             if (followNotice.isNotBlank()) {
                                 Text(followNotice, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center)
@@ -243,6 +243,70 @@ fun MatchDetailScreen(
                 }
             }
 
+            // v0.17 — Melhores momentos (só depois do apito final) → busca pronta no YouTube
+            val hl = detail?.highlights
+            if (state == "post" && hl != null) {
+                item(key = "highlights") {
+                    Surface(shape = RoundedCornerShape(22.dp), color = LocalNewsColors.current.card, modifier = Modifier.fillMaxWidth()) {
+                        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                Modifier.size(46.dp).clip(RoundedCornerShape(12.dp)).background(Color(0xFFFF0033)),
+                                contentAlignment = Alignment.Center,
+                            ) { Text("▶", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold) }
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(tl("Melhores momentos"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                                Text(tl("Gols e lances no YouTube"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            androidx.compose.material3.Button(onClick = { openHighlights(context, hl) }) { Text(tl("Assistir")) }
+                        }
+                    }
+                }
+            }
+
+            // v0.17 — Lance a lance (texto, no idioma que o ESPN enviar)
+            val comm = detail?.commentary.orEmpty()
+            if (comm.isNotEmpty()) {
+                item(key = "commentary") {
+                    var expanded by remember { mutableStateOf(false) }
+                    Surface(shape = RoundedCornerShape(22.dp), color = LocalNewsColors.current.card, modifier = Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(tl("Lance a lance"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                                if (live) {
+                                    Box(Modifier.size(8.dp).clip(RoundedCornerShape(50)).background(Color(0xFFE53935)))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(tl("ao vivo"), style = MaterialTheme.typography.labelMedium, color = Color(0xFFE53935), fontWeight = FontWeight.Bold)
+                                }
+                            }
+                            val shown = if (expanded) comm else comm.take(8)
+                            shown.forEach { c ->
+                                Row(verticalAlignment = Alignment.Top) {
+                                    Text(
+                                        c.clock.ifBlank { "•" },
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.width(48.dp),
+                                    )
+                                    Text(
+                                        (if (c.goal) "⚽ " else "") + c.text,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = if (c.goal) FontWeight.Bold else FontWeight.Normal,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
+                            }
+                            if (comm.size > 8) {
+                                androidx.compose.material3.TextButton(onClick = { expanded = !expanded }) {
+                                    Text(if (expanded) tl("Mostrar menos") else tl("Ver tudo") + " (${comm.size})")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             if (loading) {
                 item {
                     Box(Modifier.fillMaxWidth().padding(28.dp), contentAlignment = Alignment.Center) {
@@ -255,7 +319,7 @@ fun MatchDetailScreen(
                     item {
                         Surface(shape = RoundedCornerShape(22.dp), color = LocalNewsColors.current.card, modifier = Modifier.fillMaxWidth()) {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Text("Lances da partida", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                                Text(tl("Lances da partida"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                                 d.events.forEach { ev ->
                                     val icon = when (ev.kind) {
                                         "goal" -> "⚽"
@@ -287,7 +351,7 @@ fun MatchDetailScreen(
                     item {
                         Surface(shape = RoundedCornerShape(22.dp), color = LocalNewsColors.current.card, modifier = Modifier.fillMaxWidth()) {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Text("Estatísticas", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                                Text(tl("Estatísticas"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                                 d.stats.forEach { st ->
                                     val hv = st.home.replace("%", "").toFloatOrNull() ?: 0f
                                     val av = st.away.replace("%", "").toFloatOrNull() ?: 0f
@@ -296,7 +360,7 @@ fun MatchDetailScreen(
                                     Column {
                                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                             Text(st.home, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
-                                            Text(st.label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            Text(tl(st.label), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                             Text(st.away, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
                                         }
                                         Spacer(Modifier.height(4.dp))
@@ -314,7 +378,7 @@ fun MatchDetailScreen(
                     item {
                         Surface(shape = RoundedCornerShape(20.dp), color = LocalNewsColors.current.card, modifier = Modifier.fillMaxWidth()) {
                             Text(
-                                "A partida ainda não começou. Assim que a bola rolar, gols, cartões e estatísticas ao vivo aparecem aqui.",
+                                tl("A partida ainda não começou. Assim que a bola rolar, gols, cartões e estatísticas ao vivo aparecem aqui."),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(16.dp),
@@ -325,14 +389,14 @@ fun MatchDetailScreen(
             }
             table?.let { t ->
                 item(key = "standings") {
-                    StandingsCard(t, highlight = setOf(match.home, match.away), title = "Classificação")
+                    StandingsCard(t, highlight = setOf(match.home, match.away), title = tl("Classificação"))
                 }
             }
             item(key = "all_tables") {
                 OutlinedButton(onClick = { showAllTables = true }, modifier = Modifier.fillMaxWidth()) {
                     Icon(Icons.Outlined.Leaderboard, null, Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text("Ver tabelas de outros países e campeonatos")
+                    Text(tl("Ver tabelas de outros países e campeonatos"))
                 }
             }
         }
@@ -348,7 +412,7 @@ private fun TeamBigCol(name: String, logo: String, rank: Int, modifier: Modifier
         }
         Text(name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, maxLines = 2)
         if (rank > 0) {
-            Text("${rank}º na tabela", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(tf("%dº na tabela", rank), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
@@ -365,3 +429,25 @@ private fun startsSoon(dateIso: String): Boolean {
 }
 
 private fun hhmmss(ms: Long): String = SimpleDateFormat("HH:mm:ss", Locale("pt", "BR")).format(Date(ms))
+
+
+/**
+ * Abre a busca dos melhores momentos no app do YouTube (ou no navegador, se não tiver o app).
+ * A busca leva placar, nomes, campeonato e ano, e o filtro de data de envio,
+ * para não confundir com outro jogo entre os mesmos times (ida/volta, outro campeonato).
+ */
+fun openHighlights(context: android.content.Context, h: com.harpia.noticias.data.HighlightsInfo) {
+    val query = listOf(h.teamsScore, tl("melhores momentos"), h.competition, h.year).filter { it.isNotBlank() }.joinToString(" ")
+    val enc = java.net.URLEncoder.encode(query, "UTF-8")
+    val url = "https://www.youtube.com/results?search_query=$enc" + if (h.sp.isNotBlank()) "&sp=${h.sp}" else ""
+    val yt = "com.google.android.youtube"
+    val viewInApp = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))
+        .setPackage(yt).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+    val searchInApp = android.content.Intent(android.content.Intent.ACTION_SEARCH)
+        .setPackage(yt).putExtra(android.app.SearchManager.QUERY, query).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+    val browser = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))
+        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+    for (intent in listOf(viewInApp, searchInApp, browser)) {
+        if (runCatching { context.startActivity(intent) }.isSuccess) return
+    }
+}

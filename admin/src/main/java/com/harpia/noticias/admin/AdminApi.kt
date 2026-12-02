@@ -105,6 +105,16 @@ data class ReleaseChannels(
     val adminAlpha: ChannelRelease?,
 )
 
+data class TtsStatus(
+    val provider: String,
+    val source: String,
+    val googleKey: String,
+    val azureKey: String,
+    val azureRegion: String,
+    val usedChars: Long,
+    val limitChars: Long,
+)
+
 data class DeviceItem(
     val deviceId: String,
     val label: String,
@@ -112,7 +122,16 @@ data class DeviceItem(
     val channel: String,
     val lastSeen: Long,
     val email: String,
-)
+    // v0.16
+    val name: String = "",
+    val adminNote: String = "",
+    val nickname: String = "",
+    val model: String = "",
+) {
+    /** Apelido do admin > nome informado pelo cliente > e-mail Pro > apelido do bolão > modelo do celular. */
+    val displayName: String
+        get() = listOf(adminNote, name, email.substringBefore("@"), nickname, model).firstOrNull { it.isNotBlank() } ?: "Aparelho sem nome"
+}
 
 data class AdminProPost(
     val id: Long,
@@ -412,15 +431,70 @@ object AdminApi {
         val arr = call("GET", "/admin/devices").optJSONArray("devices") ?: JSONArray()
         return (0 until arr.length()).map { i ->
             val o = arr.getJSONObject(i)
+            val model = o.optString("label")
             DeviceItem(
                 deviceId = o.optString("device_id"),
-                label = o.optString("label").ifBlank { "Celular Android" },
+                label = model.ifBlank { "Celular Android" },
                 appVersion = o.optString("app_version"),
                 channel = o.optString("channel", "stable").ifBlank { "stable" },
                 lastSeen = o.optLong("last_seen"),
                 email = o.optString("email"),
+                name = o.optString("name"),
+                adminNote = o.optString("admin_note"),
+                nickname = o.optString("nickname"),
+                model = model,
             )
         }
+    }
+
+    // ------------------------------------------------------------ v0.17 — voz natural
+    suspend fun ttsStatus(): TtsStatus {
+        val j = call("GET", "/admin/tts")
+        return TtsStatus(
+            provider = j.optString("provider"),
+            source = j.optString("source"),
+            googleKey = j.optString("google_key"),
+            azureKey = j.optString("azure_key"),
+            azureRegion = j.optString("azure_region", "brazilsouth"),
+            usedChars = j.optLong("used_chars"),
+            limitChars = j.optLong("limit_chars"),
+        )
+    }
+
+    suspend fun saveTts(googleKey: String? = null, azureKey: String? = null, azureRegion: String? = null, clear: Boolean = false) {
+        val b = JSONObject()
+        if (clear) b.put("clear", true)
+        if (googleKey != null) b.put("google_key", googleKey)
+        if (azureKey != null) b.put("azure_key", azureKey)
+        if (azureRegion != null) b.put("azure_region", azureRegion)
+        call("POST", "/admin/tts", b)
+    }
+
+    /** Gera um áudio de teste no Worker e devolve o MP3. */
+    suspend fun testTts(voice: String): ByteArray = withContext(Dispatchers.IO) {
+        val conn = URL(AdminPrefs.workerUrl.trimEnd('/') + "/admin/tts/test").openConnection() as HttpURLConnection
+        try {
+            conn.requestMethod = "POST"
+            conn.connectTimeout = 15_000
+            conn.readTimeout = 30_000
+            conn.doOutput = true
+            conn.setRequestProperty("X-Admin-Key", AdminPrefs.adminKey)
+            conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            conn.outputStream.use { it.write(JSONObject().put("voice", voice).toString().toByteArray(Charsets.UTF_8)) }
+            val code = conn.responseCode
+            if (code !in 200..299) {
+                val text = conn.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                val msg = runCatching { JSONObject(text).optString("error") }.getOrNull()
+                throw AdminException(msg?.takeIf { it.isNotBlank() } ?: "Erro HTTP $code")
+            }
+            conn.inputStream.use { it.readBytes() }
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    suspend fun setDeviceNote(deviceId: String, note: String) {
+        call("POST", "/admin/devices", JSONObject().put("device_id", deviceId).put("note", note))
     }
 
     suspend fun setDeviceChannel(deviceId: String, channel: String) {

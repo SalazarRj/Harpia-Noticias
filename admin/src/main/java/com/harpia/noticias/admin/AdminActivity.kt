@@ -208,6 +208,7 @@ private fun ReleasesScreen(snack: (String) -> Unit) {
     val scope = rememberCoroutineScope()
     var channels by remember { mutableStateOf<ReleaseChannels?>(null) }
     var devices by remember { mutableStateOf<List<DeviceItem>>(emptyList()) }
+    var renaming by remember { mutableStateOf<DeviceItem?>(null) }
     var loading by remember { mutableStateOf(true) }
     var busy by remember { mutableStateOf(false) }
 
@@ -271,6 +272,36 @@ private fun ReleasesScreen(snack: (String) -> Unit) {
                     )
                 } else {
                     Spacer(Modifier.height(6.dp))
+                    renaming?.let { rd ->
+                        var note by remember(rd.deviceId) { mutableStateOf(rd.adminNote.ifBlank { rd.name }) }
+                        androidx.compose.material3.AlertDialog(
+                            onDismissRequest = { renaming = null },
+                            title = { Text("Nome do cliente") },
+                            text = {
+                                Column {
+                                    Text("Só aparece aqui no Admin. ${rd.model.ifBlank { "" }}".trim(), color = AdminColors.muted, fontSize = 12.sp)
+                                    Spacer(Modifier.height(8.dp))
+                                    androidx.compose.material3.OutlinedTextField(
+                                        value = note,
+                                        onValueChange = { note = it.take(40) },
+                                        singleLine = true,
+                                        label = { Text("Ex.: João (S23)") },
+                                    )
+                                }
+                            },
+                            confirmButton = {
+                                TextButton(onClick = {
+                                    val id = rd.deviceId
+                                    renaming = null
+                                    scope.launch {
+                                        runCatching { AdminApi.setDeviceNote(id, note); snack("Nome salvo"); load() }
+                                            .onFailure { snack("Erro: ${it.message}") }
+                                    }
+                                }) { Text("Salvar") }
+                            },
+                            dismissButton = { TextButton(onClick = { renaming = null }) { Text("Cancelar") } },
+                        )
+                    }
                     devices.forEach { d ->
                         Surface(
                             shape = RoundedCornerShape(14.dp),
@@ -279,10 +310,19 @@ private fun ReleasesScreen(snack: (String) -> Unit) {
                         ) {
                             Column(Modifier.padding(12.dp)) {
                                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                    Text(d.label, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                                    Text(d.displayName, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, modifier = Modifier.weight(1f))
                                     if (d.appVersion.isNotBlank()) {
                                         Text("v${d.appVersion}", color = AdminColors.muted, fontSize = 12.sp)
                                     }
+                                    TextButton(onClick = { renaming = d }) { Text("Renomear", fontSize = 11.sp) }
+                                }
+                                val extra = listOf(
+                                    d.model,
+                                    if (d.name.isNotBlank() && d.name != d.displayName) "nome no app: ${d.name}" else "",
+                                    if (d.nickname.isNotBlank() && d.nickname != d.displayName) "bolão: ${d.nickname}" else "",
+                                ).filter { it.isNotBlank() }.joinToString(" · ")
+                                if (extra.isNotBlank()) {
+                                    Text(extra, color = AdminColors.muted, fontSize = 11.sp)
                                 }
                                 if (d.email.isNotBlank()) {
                                     Text(d.email, color = AdminColors.gold, fontSize = 11.sp)
@@ -295,7 +335,7 @@ private fun ReleasesScreen(snack: (String) -> Unit) {
                                             selected = d.channel == key,
                                             onClick = {
                                                 scope.launch {
-                                                    runCatching { AdminApi.setDeviceChannel(d.deviceId, key); snack("${d.label} movido para $lbl"); load() }
+                                                    runCatching { AdminApi.setDeviceChannel(d.deviceId, key); snack("${d.displayName} movido para $lbl"); load() }
                                                         .onFailure { snack("Erro: ${it.message}") }
                                                 }
                                             },
@@ -468,5 +508,7 @@ private fun SettingsScreen(snack: (String) -> Unit, onSaved: () -> Unit) {
             )
             foundUpd?.let { AdminUpdateDialog(info = it, onDismiss = { foundUpd = null }) }
         }
+        // v0.17 — guia da voz natural
+        VoiceSetupPanel(snack)
     }
 }

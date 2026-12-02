@@ -27,6 +27,10 @@ import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Article as ArticleOutlined
 import androidx.compose.material.icons.outlined.SportsSoccer
 import androidx.compose.material.icons.outlined.TrendingUp
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -77,6 +81,7 @@ import com.harpia.noticias.ui.MatchDetailScreen
 import com.harpia.noticias.ui.WeatherDetailScreen
 import com.harpia.noticias.ui.openLink
 import com.harpia.noticias.ui.tr
+import com.harpia.noticias.ui.tl
 import com.harpia.noticias.data.Story
 import com.harpia.noticias.push.LiveMatchService
 import com.harpia.noticias.widget.ScoreWidgetProvider
@@ -86,6 +91,9 @@ import com.harpia.noticias.ui.MyTeamScreen
 import com.harpia.noticias.ui.Onboarding
 import com.harpia.noticias.ui.OnboardingScreen
 import com.harpia.noticias.ui.StoryScreen
+import com.harpia.noticias.ui.SavedScreen
+import com.harpia.noticias.ui.VipActivationDialog
+import com.harpia.noticias.ui.VipInvite
 
 class MainActivity : ComponentActivity() {
     private val pendingIntentState = mutableStateOf<Intent?>(null)
@@ -107,12 +115,13 @@ class MainActivity : ComponentActivity() {
 
 private data class Tab(val label: String, val icon: ImageVector, val selectedIcon: ImageVector)
 
-private val TAB_KEYS = listOf("tab_home", "tab_news", "tab_sports", "tab_finance")
+private val TAB_KEYS = listOf("tab_home", "tab_news", "tab_sports", "tab_finance", "saved")
 private val TABS = listOf(
     Tab("Início", Icons.Outlined.Home, Icons.Filled.Home),
     Tab("Notícias", Icons.Outlined.ArticleOutlined, Icons.Filled.ArticleFilled),
     Tab("Esportes", Icons.Outlined.SportsSoccer, Icons.Filled.SportsSoccer),
     Tab("Finanças", Icons.Outlined.TrendingUp, Icons.Filled.TrendingUp),
+    Tab("Salvas", Icons.Outlined.BookmarkBorder, Icons.Filled.Bookmark),
 )
 
 private fun hasPermission(ctx: Context, p: String) = ContextCompat.checkSelfPermission(ctx, p) == PackageManager.PERMISSION_GRANTED
@@ -149,6 +158,10 @@ private fun NewsRoot(deepIntent: Intent?, onDeepIntentConsumed: () -> Unit) {
     var showBolao by rememberSaveable { mutableStateOf(false) }
     var openStory by remember { mutableStateOf<Story?>(null) }
     var showOnboarding by remember { mutableStateOf(Onboarding.needed(context)) }
+    var showExitDialog by remember { mutableStateOf(false) }
+    var vipCode by remember { mutableStateOf<String?>(null) }
+    var vipAskFirst by remember { mutableStateOf(false) }
+    var bolaoJoinCode by remember { mutableStateOf<String?>(null) }
 
     val home = remember { HomeState(scope) }
     val news = remember {
@@ -230,6 +243,32 @@ private fun NewsRoot(deepIntent: Intent?, onDeepIntentConsumed: () -> Unit) {
 
     LaunchedEffect(deepIntent) {
         val itx = deepIntent ?: return@LaunchedEffect
+        // v0.17 — links de convite: harpianoticias://vip?code=... e harpianoticias://bolao?code=...
+        val link = itx.data
+        if (link != null && link.scheme == "harpianoticias") {
+            val code = link.getQueryParameter("code").orEmpty().trim()
+            when (link.host) {
+                "vip" -> VipInvite.extract(code)?.let { vipCode = it; vipAskFirst = false }
+                "bolao" -> if (code.isNotBlank()) {
+                    readingArticle = null
+                    selectedMatch = null
+                    bolaoJoinCode = code.uppercase()
+                    showBolao = true
+                }
+            }
+            onDeepIntentConsumed()
+            return@LaunchedEffect
+        }
+        // v0.17 — notificação "Resumo da noite" abre direto o jogo
+        com.harpia.noticias.data.sportMatchFromJson(itx.getStringExtra("open_match_json"))?.let { m ->
+            readingArticle = null
+            showProfile = false
+            showPro = false
+            tab = 2
+            selectedMatch = m
+            onDeepIntentConsumed()
+            return@LaunchedEffect
+        }
         val dt = itx.getStringExtra("deep_tab").orEmpty()
         val expW = itx.getBooleanExtra("expand_weather", false)
         val artUrl = itx.getStringExtra("article_url").orEmpty()
@@ -308,6 +347,53 @@ private fun NewsRoot(deepIntent: Intent?, onDeepIntentConsumed: () -> Unit) {
         }
     }
 
+    // v0.16 — Voltar na tela Início: o app vai para segundo plano (abre na hora depois).
+    // Só pergunta algo se houver jogo sendo acompanhado ao vivo.
+    BackHandler(enabled = readingArticle == null && selectedMatch == null && openStory == null && !showMyTeam && !showAudio &&
+        !showBolao && !showWeather && !showPro && !showProfile && tab == 0 && !showOnboarding) {
+        if (LiveMatchService.following.value.isNotEmpty()) showExitDialog = true
+        else (context as? android.app.Activity)?.moveTaskToBack(true)
+    }
+
+    if (showExitDialog) {
+        val n = LiveMatchService.following.value.size
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showExitDialog = false },
+            title = { Text(tl("Sair do Harpia?")) },
+            text = {
+                Text(
+                    if (n == 1) "Você está acompanhando 1 jogo ao vivo. Quer continuar recebendo o placar e os alertas de gol com o app fechado?"
+                    else "Você está acompanhando $n jogos ao vivo. Quer continuar recebendo o placar e os alertas de gol com o app fechado?",
+                )
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    showExitDialog = false
+                    (context as? android.app.Activity)?.moveTaskToBack(true)
+                }) { Text(tl("Continuar em segundo plano")) }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    showExitDialog = false
+                    LiveMatchService.stopAll(context)
+                    (context as? android.app.Activity)?.finish()
+                }) { Text(tl("Sair e parar")) }
+            },
+        )
+    }
+
+    // Convite VIP copiado (veio da página /convite): oferece ativar ao abrir o app
+    LaunchedEffect(showOnboarding) {
+        kotlinx.coroutines.delay(900)
+        if (vipCode == null && !Store.isPro.value) {
+            VipInvite.fromClipboard(context)?.let { vipCode = it; vipAskFirst = true }
+        }
+    }
+
+    vipCode?.let { code ->
+        VipActivationDialog(code = code, askFirst = vipAskFirst, onClose = { vipCode = null })
+    }
+
     if (showOnboarding) {
         OnboardingScreen(onFinish = { askLocation ->
             Onboarding.markDone(context)
@@ -348,7 +434,11 @@ private fun NewsRoot(deepIntent: Intent?, onDeepIntentConsumed: () -> Unit) {
     }
 
     if (showBolao) {
-        BolaoScreen(onBack = { showBolao = false }, onPro = { showPro = true })
+        BolaoScreen(
+            onBack = { showBolao = false; bolaoJoinCode = null },
+            onPro = { showPro = true },
+            initialJoinCode = bolaoJoinCode,
+        )
         return
     }
 
@@ -391,6 +481,7 @@ private fun NewsRoot(deepIntent: Intent?, onDeepIntentConsumed: () -> Unit) {
                         PushWorker.schedule(context)
                     },
                     onJumpTab = { targetTab -> tab = targetTab },
+                    onOpenSaved = { showProfile = false; tab = 4 },
                 )
             }
         }
@@ -405,8 +496,18 @@ private fun NewsRoot(deepIntent: Intent?, onDeepIntentConsumed: () -> Unit) {
                     NavigationBarItem(
                         selected = sel,
                         onClick = { tab = i },
-                        icon = { Icon(if (sel) t.selectedIcon else t.icon, t.label) },
-                        label = { Text(tr(TAB_KEYS[i]), fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal) },
+                        icon = {
+                            // v0.17 — aba Salvas mostra quantas ainda faltam ler
+                            val pending = if (i == 4) Store.saved.count { !Store.isRead(it.link) } else 0
+                            if (pending > 0) {
+                                BadgedBox(badge = { Badge { Text(if (pending > 99) "99+" else pending.toString()) } }) {
+                                    Icon(if (sel) t.selectedIcon else t.icon, t.label)
+                                }
+                            } else {
+                                Icon(if (sel) t.selectedIcon else t.icon, t.label)
+                            }
+                        },
+                        label = { Text(tr(TAB_KEYS[i]), fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1, softWrap = false) },
                         colors = NavigationBarItemDefaults.colors(indicatorColor = MaterialTheme.colorScheme.secondaryContainer),
                     )
                 }
@@ -421,6 +522,7 @@ private fun NewsRoot(deepIntent: Intent?, onDeepIntentConsumed: () -> Unit) {
                     onOpenMyTeam = { showMyTeam = true },
                     onOpenStory = { openStory = it },
                     onOpenAudio = { showAudio = true },
+                    onOpenSaved = { tab = 4 },
                     onAlertClick = { al ->
                         when {
                             al.expandWeather -> showWeather = true
@@ -453,7 +555,8 @@ private fun NewsRoot(deepIntent: Intent?, onDeepIntentConsumed: () -> Unit) {
                     onOpenMyTeam = { showMyTeam = true },
                     onOpenBolao = { showBolao = true },
                 )
-                else -> FinanceScreen(finance, onOpen)
+                3 -> FinanceScreen(finance, onOpen)
+                else -> SavedScreen(onBack = { tab = 0 }, onOpen = onOpen, showBack = false)
             }
         }
     }

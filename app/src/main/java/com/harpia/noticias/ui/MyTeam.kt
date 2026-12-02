@@ -139,7 +139,7 @@ private fun CountdownRow(dateIso: String) {
             Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surface, modifier = Modifier.weight(1f)) {
                 Column(Modifier.padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(v.toString(), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                    Text(labels[i], style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(tl(labels[i]), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
@@ -178,8 +178,8 @@ fun MyTeamBanner(onOpenMyTeam: () -> Unit, modifier: Modifier = Modifier) {
                 Text("⚽", fontSize = 26.sp)
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
-                    Text("Escolha seu time do coração", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                    Text("Contagem para o próximo jogo, onde assistir, tabela e alertas de gol.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(tl("Escolha seu time do coração"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    Text(tl("Contagem para o próximo jogo, onde assistir, tabela e alertas de gol."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
@@ -199,7 +199,7 @@ fun MyTeamBanner(onOpenMyTeam: () -> Unit, modifier: Modifier = Modifier) {
                     Spacer(Modifier.width(6.dp))
                 }
                 Text(
-                    if (live != null) "${t?.name.orEmpty()} · AO VIVO" else "Próximo jogo do ${t?.name.orEmpty()}",
+                    if (live != null) "${t?.name.orEmpty()} · " + tl("AO VIVO") else tf("Próximo jogo do %s", t?.name.orEmpty()),
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold,
                     color = if (live != null) Color(0xFFE53935) else MaterialTheme.colorScheme.onSecondaryContainer,
@@ -210,7 +210,7 @@ fun MyTeamBanner(onOpenMyTeam: () -> Unit, modifier: Modifier = Modifier) {
             }
             if (live != null) {
                 TeamsLine(live, showScore = true)
-                Text(live.statusText, style = MaterialTheme.typography.labelMedium, color = Color(0xFFE53935), modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+                Text(localizeStatus(live.statusText), style = MaterialTheme.typography.labelMedium, color = Color(0xFFE53935), modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
             } else if (next != null) {
                 TeamsLine(next, showScore = false)
                 CountdownRow(next.dateIso)
@@ -286,8 +286,8 @@ fun MyTeamScreen(
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = LocalNewsColors.current.card),
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Filled.ArrowBack, "Voltar") } },
-                title = { Text("Meu time", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold) },
-                actions = { TextButton(onClick = { showPicker = true }) { Text("Trocar / adicionar") } },
+                title = { Text(tl("Meu time"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold) },
+                actions = { TextButton(onClick = { showPicker = true }) { Text(tl("Trocar / adicionar")) } },
             )
         },
     ) { pad ->
@@ -349,7 +349,7 @@ fun MyTeamScreen(
                             val following = g.id in LiveMatchService.following.value
                             Surface(onClick = { onOpenMatch(g.toSportMatch()) }, shape = RoundedCornerShape(22.dp), color = Color(0x1FE53935), modifier = Modifier.fillMaxWidth()) {
                                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    Text("AO VIVO · ${g.statusText}", color = Color(0xFFE53935), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                                    Text(tl("AO VIVO") + " · " + localizeStatus(g.statusText), color = Color(0xFFE53935), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                                     TeamsLine(g, showScore = true)
                                     Button(
                                         onClick = {
@@ -360,7 +360,7 @@ fun MyTeamScreen(
                                     ) {
                                         Icon(Icons.Outlined.NotificationsActive, null, Modifier.size(18.dp))
                                         Spacer(Modifier.width(8.dp))
-                                        Text(if (following) "Acompanhando (toque para parar)" else "Acompanhar ao vivo com alerta de gol")
+                                        Text(if (following) tl("Acompanhando (toque para parar)") else tl("Acompanhar ao vivo com alerta de gol"))
                                     }
                                 }
                             }
@@ -370,21 +370,21 @@ fun MyTeamScreen(
                         item(key = "next") {
                             Surface(shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.secondaryContainer, modifier = Modifier.fillMaxWidth()) {
                                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    Text("Próximo jogo · ${g.league}", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                                    Text(tl("Próximo jogo") + " · " + g.league, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                                     TeamsLine(g, showScore = false)
                                     CountdownRow(g.dateIso)
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         Icon(Icons.Outlined.Tv, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
                                         Spacer(Modifier.width(6.dp))
                                         Text(
-                                            MatchTime.kickoffLabel(g.dateIso) + " · Onde assistir: " + g.broadcast.ifBlank { "a confirmar" },
+                                            MatchTime.kickoffLabel(g.dateIso) + " · " + tl("Onde assistir") + ": " + g.broadcast.ifBlank { tl("A confirmar") },
                                             style = MaterialTheme.typography.bodySmall,
                                         )
                                     }
                                     OutlinedButton(onClick = { addToCalendar(context, g) }, modifier = Modifier.fillMaxWidth()) {
                                         Icon(Icons.Outlined.CalendarMonth, null, Modifier.size(18.dp))
                                         Spacer(Modifier.width(8.dp))
-                                        Text("Adicionar à agenda")
+                                        Text(tl("Adicionar à agenda"))
                                     }
                                 }
                             }
@@ -404,21 +404,21 @@ fun MyTeamScreen(
                         item(key = "table") {
                             Surface(shape = RoundedCornerShape(22.dp), color = LocalNewsColors.current.card, modifier = Modifier.fillMaxWidth()) {
                                 Column(Modifier.padding(16.dp)) {
-                                    Text("Na tabela · ${s.league}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                                    Text(tl("Na tabela") + " · " + s.league, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                                     Spacer(Modifier.height(10.dp))
                                     StandingsTable(s.around, highlight = setOf(t.name))
                                     Spacer(Modifier.height(8.dp))
                                     OutlinedButton(onClick = { showTable = true }, modifier = Modifier.fillMaxWidth()) {
                                         Icon(Icons.Outlined.Leaderboard, null, Modifier.size(18.dp))
                                         Spacer(Modifier.width(8.dp))
-                                        Text("Ver tabela completa")
+                                        Text(tl("Ver tabela completa"))
                                     }
                                 }
                             }
                         }
                     }
                     if (news.isNotEmpty()) {
-                        item(key = "news_title") { SectionTitle("Notícias do ${t.name}") }
+                        item(key = "news_title") { SectionTitle(tf("Notícias do %s", t.name)) }
                         items(news, key = { "n_" + it.link }) { a -> CompactNewsCard(a, onOpen) }
                     }
                 }
@@ -500,11 +500,11 @@ fun TeamPickerDialog(onDismiss: () -> Unit, onPicked: (String) -> Unit, onPro: (
 
     androidx.compose.material3.AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Seu time") },
+        title = { Text(tl("Seu time")) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (Store.favoriteTeams.value.isNotEmpty()) {
-                    Text("Seguindo:", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(tl("Seguindo:"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Store.favoriteTeams.value.forEach { name ->
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(name, Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
@@ -516,7 +516,7 @@ fun TeamPickerDialog(onDismiss: () -> Unit, onPicked: (String) -> Unit, onPro: (
                     value = q,
                     onValueChange = { q = it },
                     singleLine = true,
-                    placeholder = { Text("Buscar time (ex.: Flamengo, Real Madrid)") },
+                    placeholder = { Text(tl("Buscar time (ex.: Flamengo, Real Madrid)")) },
                     trailingIcon = { IconButton(onClick = { search() }) { Icon(Icons.Outlined.Search, "Buscar") } },
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(onSearch = { search() }),
@@ -540,7 +540,7 @@ fun TeamPickerDialog(onDismiss: () -> Unit, onPicked: (String) -> Unit, onPro: (
                         }
                     }
                 } else {
-                    Text("Populares", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(tl("Populares"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         quick.forEach { n ->
                             FilterChip(selected = n in Store.favoriteTeams.value, onClick = { pick(n) }, label = { Text(n, fontSize = 12.sp) }, shape = RoundedCornerShape(50))
@@ -549,10 +549,10 @@ fun TeamPickerDialog(onDismiss: () -> Unit, onPicked: (String) -> Unit, onPro: (
                 }
                 if (msg.isNotBlank()) {
                     Text(msg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                    TextButton(onClick = onPro) { Text("Conhecer o Pro") }
+                    TextButton(onClick = onPro) { Text(tl("Conhecer o Pro")) }
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Fechar") } },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(tl("Fechar")) } },
     )
 }

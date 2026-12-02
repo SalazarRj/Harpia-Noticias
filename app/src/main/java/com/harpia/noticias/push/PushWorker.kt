@@ -25,6 +25,7 @@ import com.harpia.noticias.MainActivity
 import com.harpia.noticias.R
 import com.harpia.noticias.data.Api
 import com.harpia.noticias.data.Store
+import com.harpia.noticias.data.toJsonString
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 
@@ -56,6 +57,7 @@ class PushWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
             checkPriceAlerts()
             checkMatchAlerts()
             checkWeatherAlert()
+            checkMorningSummary()
             com.harpia.noticias.widget.ScoreWidgetProvider.refresh(applicationContext)
             Result.success()
         } catch (e: Exception) {
@@ -123,6 +125,34 @@ class PushWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
         }
     }
 
+    /**
+     * v0.17 — "Resumo da noite": de manhã (7h às 13h, horário de Brasília), uma vez por dia,
+     * avisa o placar dos jogos de ontem do(s) time(s) favorito(s). Tocar abre o jogo com os melhores momentos.
+     */
+    private suspend fun checkMorningSummary() {
+        val favs = Store.favoriteTeams.value
+        if (favs.isEmpty() || !Store.notificationsOn.value) return
+        val hour = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("America/Sao_Paulo")).get(java.util.Calendar.HOUR_OF_DAY)
+        if (hour < 7 || hour > 13) return
+        val todayKey = com.harpia.noticias.data.MatchTime.dateKey(0)
+        val prefs = applicationContext.getSharedPreferences("morning_summary", Context.MODE_PRIVATE)
+        if (prefs.getString("day", "") == todayKey) return
+        val yesterday = runCatching { Api.sportsFeed(date = com.harpia.noticias.data.MatchTime.dateKey(-1)).items }.getOrNull() ?: return
+        prefs.edit().putString("day", todayKey).apply()
+        yesterday
+            .filter { m -> m.state == "post" && favs.any { f -> com.harpia.noticias.data.sameTeamName(f, m.home) || com.harpia.noticias.data.sameTeamName(f, m.away) } }
+            .forEach { m ->
+                notify(
+                    ("summary_" + m.id).hashCode().toLong(),
+                    com.harpia.noticias.ui.tl("Resumo da noite") + ": ${m.home} ${m.homeScore} x ${m.awayScore} ${m.away}",
+                    m.league + " · " + com.harpia.noticias.ui.tl("veja os gols e os melhores momentos"),
+                    "",
+                    deepTab = "sports",
+                    openMatch = m,
+                )
+            }
+    }
+
     private suspend fun checkWeatherAlert() {
         if (!Store.notificationsOn.value) return
         val latLon = Store.manualLatLon()
@@ -152,6 +182,7 @@ class PushWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
         expandWeather: Boolean = false,
         source: String = "Harpia Notícias",
         followMatch: com.harpia.noticias.data.SportMatch? = null,
+        openMatch: com.harpia.noticias.data.SportMatch? = null,
     ) {
         val kind = when {
             expandWeather -> "weather"
@@ -168,6 +199,7 @@ class PushWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             putExtra("deep_tab", deepTab)
             putExtra("expand_weather", expandWeather)
+            if (openMatch != null) putExtra("open_match_json", openMatch.toJsonString())
             if (link.isNotBlank()) {
                 putExtra("article_url", link)
                 putExtra("article_title", title)

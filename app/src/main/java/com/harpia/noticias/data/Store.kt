@@ -91,6 +91,8 @@ object Store {
     )
 
     val saved = mutableStateListOf<Article>()
+    /** v0.17 — quando cada notícia foi salva (link -> epoch ms), para a tela "Salvas". */
+    val savedAt = mutableStateOf<Map<String, Long>>(emptyMap())
     val topics = mutableStateOf<Set<String>>(emptySet())
     val notificationsOn = mutableStateOf(true)
     val selectedQuotes = mutableStateOf<Set<String>>(DEFAULT_QUOTES)
@@ -127,6 +129,8 @@ object Store {
     val proExpiresAt = mutableStateOf(0L)
     val readLinks = mutableStateOf<Set<String>>(emptySet())
     val continueReading = mutableStateListOf<Article>()
+    /** v0.16 — nome que o leitor informa (aparece no Admin e na saudação do áudio). */
+    val userName = mutableStateOf("")
 
     fun init(context: Context) {
         if (::prefs.isInitialized) return
@@ -136,6 +140,13 @@ object Store {
             val arr = JSONArray(prefs.getString("saved", "[]"))
             for (i in 0 until arr.length()) saved.add(Api.articleFrom(arr.getJSONObject(i)))
         }
+        runCatching {
+            val jo = JSONObject(prefs.getString("saved_at", "{}"))
+            val m = mutableMapOf<String, Long>()
+            jo.keys().forEach { k -> m[k] = jo.optLong(k) }
+            savedAt.value = m
+        }
+        userName.value = prefs.getString("user_name", "").orEmpty()
         topics.value = prefs.getStringSet("topics", null)?.toSet() ?: ALL_TOPICS.toSet()
         notificationsOn.value = prefs.getBoolean("notifications_on", true)
         selectedQuotes.value = prefs.getStringSet("selected_quotes", null)?.toSet() ?: DEFAULT_QUOTES
@@ -282,7 +293,7 @@ object Store {
     }
 
     fun setAppLang(lang: String) {
-        val norm = if (lang in listOf("pt", "en", "es")) lang else "auto"
+        val norm = if (lang in listOf("pt", "en", "es", "ja")) lang else "auto"
         appLang.value = norm
         prefs.edit().putString("app_lang", norm).apply()
     }
@@ -453,13 +464,71 @@ object Store {
         val idx = saved.indexOfFirst { it.link == a.link }
         if (idx >= 0) {
             saved.removeAt(idx)
+            savedAt.value = savedAt.value - a.link
         } else {
             saved.add(0, a)
+            savedAt.value = savedAt.value + (a.link to System.currentTimeMillis())
         }
+        persistSaved()
+    }
+
+    private fun persistSaved() {
         val arr = JSONArray()
         saved.take(200).forEach { arr.put(Api.articleToJson(it)) }
-        prefs.edit().putString("saved", arr.toString()).apply()
+        val keep = saved.take(200).map { it.link }.toSet()
+        val at = JSONObject()
+        savedAt.value.filterKeys { it in keep }.forEach { (k, v) -> at.put(k, v) }
+        prefs.edit().putString("saved", arr.toString()).putString("saved_at", at.toString()).apply()
     }
+
+    /** Remove dos salvos e devolve a posição (para o "Desfazer"). -1 se não estava salva. */
+    fun removeSaved(a: Article): Int {
+        val idx = saved.indexOfFirst { it.link == a.link }
+        if (idx < 0) return -1
+        saved.removeAt(idx)
+        persistSaved()
+        return idx
+    }
+
+    /** Desfazer: devolve a notícia para a mesma posição, mantendo a data em que foi salva. */
+    fun restoreSaved(a: Article, index: Int) {
+        if (isSaved(a)) return
+        saved.add(index.coerceIn(0, saved.size), a)
+        if (a.link !in savedAt.value) savedAt.value = savedAt.value + (a.link to System.currentTimeMillis())
+        persistSaved()
+    }
+
+    /** Marca/desmarca como lida sem abrir a notícia. */
+    fun setRead(link: String, read: Boolean) {
+        if (link.isBlank()) return
+        val cur = readLinks.value
+        val next = if (read) {
+            val s = cur.toMutableSet().apply { add(link) }
+            if (s.size > 400) s.toList().takeLast(400).toSet() else s
+        } else cur - link
+        readLinks.value = next
+        prefs.edit().putStringSet("read_links", next).apply()
+    }
+
+    /** Remove de uma vez todas as salvas já lidas. Devolve quantas saíram. */
+    fun clearSavedRead(): List<Article> {
+        val gone = saved.filter { isRead(it.link) }
+        if (gone.isEmpty()) return gone
+        saved.removeAll { isRead(it.link) }
+        persistSaved()
+        return gone
+    }
+
+    /** Apaga todas as salvas e os textos offline (usado em "Excluir dados da conta"). */
+    fun clearAllSaved() {
+        saved.clear()
+        savedAt.value = emptyMap()
+        prefs.edit().putString("saved", "[]").putString("saved_at", "{}").putString("offline_bodies", "{}").apply()
+    }
+
+    /** Links que têm texto guardado para leitura offline (lê o JSON uma vez só). */
+    fun offlineLinks(): Set<String> =
+        runCatching { JSONObject(prefs.getString("offline_bodies", "{}")).keys().asSequence().toSet() }.getOrDefault(emptySet())
 
     // ---------------------------------------------------------------- finanças e alertas
 
@@ -544,6 +613,12 @@ object Store {
     }
 
     // ---------------------------------------------------------------- times (multipipe)
+
+    fun setUserName(name: String) {
+        val clean = name.replace(Regex("[\\u0000-\\u001f<>]"), "").trim().take(40)
+        userName.value = clean
+        prefs.edit().putString("user_name", clean).apply()
+    }
 
     fun toggleFavoriteTeam(team: String) {
         val clean = team.trim()

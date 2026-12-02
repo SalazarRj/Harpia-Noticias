@@ -125,11 +125,11 @@ fun ProScreen(onBack: () -> Unit) {
 
         AlertDialog(
             onDismissRequest = { if (!activating) showActivateDialog = false },
-            title = { Text("Ativar convite ou restaurar Pro") },
+            title = { Text(tl("Ativar convite ou restaurar Pro")) },
             text = {
                 Column {
                     Text(
-                        "Informe o e-mail cadastrado ou o código de convite (HRPA-XXXX-XXXX-XXXX).",
+                        tl("Informe o e-mail cadastrado ou o código de convite (HRPA-XXXX-XXXX-XXXX)."),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -137,7 +137,7 @@ fun ProScreen(onBack: () -> Unit) {
                     OutlinedTextField(
                         value = identifier,
                         onValueChange = { identifier = it },
-                        label = { Text("E-mail ou código de convite") },
+                        label = { Text(tl("E-mail ou código de convite")) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -171,10 +171,10 @@ fun ProScreen(onBack: () -> Unit) {
                             }
                         }
                     },
-                ) { Text(if (activating) "Validando..." else "Ativar") }
+                ) { Text(if (activating) tl("Validando...") else tl("Ativar")) }
             },
             dismissButton = {
-                if (!activating) TextButton(onClick = { showActivateDialog = false }) { Text("Cancelar") }
+                if (!activating) TextButton(onClick = { showActivateDialog = false }) { Text(tl("Cancelar")) }
             },
         )
     }
@@ -186,7 +186,7 @@ fun ProScreen(onBack: () -> Unit) {
                 navigationIcon = {
                     IconButton(onClick = { tts?.stop(); onBack() }) { Icon(Icons.Filled.ArrowBack, "Voltar") }
                 },
-                title = { Text("Harpia Pro", fontWeight = FontWeight.Bold) },
+                title = { Text(tl("Harpia Pro"), fontWeight = FontWeight.Bold) },
             )
         },
     ) { pad ->
@@ -210,10 +210,10 @@ fun ProScreen(onBack: () -> Unit) {
                             }
                             Spacer(Modifier.height(6.dp))
                             val expStr = if (proExpires > 0L) SimpleDateFormat("dd/MM/yyyy", Locale("pt", "BR")).format(Date(proExpires)) else "—"
-                            Text("Conta: $proEmail · Válido até $expStr", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(tl("Conta") + ": $proEmail · " + if (proExpires >= 4102444800000L - 86_400_000L) tl("sem vencimento ∞") else tl("Válido até") + " $expStr", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Spacer(Modifier.height(10.dp))
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                Text("Resumo diário por e-mail", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                                Text(tl("Resumo diário por e-mail"), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
                                 Switch(
                                     checked = Store.emailDigestOn.value,
                                     onCheckedChange = { on ->
@@ -223,7 +223,7 @@ fun ProScreen(onBack: () -> Unit) {
                                 )
                             }
                             Spacer(Modifier.height(6.dp))
-                            OutlinedButton(onClick = { Store.clearProSession(); loadPosts() }) { Text("Sair da conta Pro") }
+                            OutlinedButton(onClick = { Store.clearProSession(); loadPosts() }) { Text(tl("Sair da conta Pro")) }
                         }
                     }
                 }
@@ -247,15 +247,15 @@ fun ProScreen(onBack: () -> Unit) {
                                     )
                                 }
                             }
-                            Text("Desbloqueie o Harpia Pro", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                            Text(tl("Desbloqueie o Harpia Pro"), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                             Text(
-                                "Placar ao vivo de vários jogos, o Harpia em 5 minutos completo com voz neural, alertas e times ilimitados.",
+                                tl("Placar ao vivo de vários jogos, o Harpia em 5 minutos completo, alertas e times ilimitados."),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                             val benefits = listOf(
                                 "Acompanhe até 5 jogos ao vivo com alerta de gol (grátis: ${cfg.freeMaxLiveFollow})",
-                                "Harpia em 5 minutos completo, com voz neural (grátis: versão curta)",
+                                "Harpia em 5 minutos completo, todas as manchetes e seus times (grátis: versão curta)",
                                 "Bolões ilimitados com os amigos (grátis: ${cfg.freeMaxPools})",
                                 "Boletins matinais exclusivos + resumo diário por e-mail",
                                 "Alertas ilimitados de compra e venda (grátis: ${cfg.freeMaxAlerts})",
@@ -293,7 +293,7 @@ fun ProScreen(onBack: () -> Unit) {
                                                 }
                                                 Spacer(Modifier.height(6.dp))
                                             }
-                                            Text("Anual", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                            Text(tl("Anual"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                                             Text("${cfg.annualMonthlyEquiv}/mês", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
                                             Text("${cfg.annualPriceLabel}/ano", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         }
@@ -309,9 +309,9 @@ fun ProScreen(onBack: () -> Unit) {
                                     ) {
                                         Column(Modifier.padding(12.dp)) {
                                             Spacer(Modifier.height(if (cfg.highlightAnnual) 24.dp else 0.dp))
-                                            Text("Mensal", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                            Text(tl("Mensal"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                                             Text(cfg.monthlyPriceLabel, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                                            Text("por mês", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            Text(tl("por mês"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         }
                                     }
                                 }
@@ -328,12 +328,12 @@ fun ProScreen(onBack: () -> Unit) {
                                     Text(cta, fontWeight = FontWeight.Bold)
                                 }
                                 Text(
-                                    "Cobrança segura via Google Play · Cancele quando quiser",
+                                    tl("Cobrança segura via Google Play · Cancele quando quiser"),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                                 TextButton(onClick = { showActivateDialog = true }, modifier = Modifier.align(Alignment.CenterHorizontally)) {
-                                    Text("Tenho um código de convite VIP")
+                                    Text(tl("Tenho um código de convite VIP"))
                                 }
                             } else {
                                 Spacer(Modifier.height(4.dp))
@@ -342,7 +342,7 @@ fun ProScreen(onBack: () -> Unit) {
                                     modifier = Modifier.fillMaxWidth().height(48.dp),
                                     shape = RoundedCornerShape(16.dp),
                                 ) {
-                                    Text("Ativar código de convite VIP")
+                                    Text(tl("Ativar código de convite VIP"))
                                 }
                             }
 
@@ -355,7 +355,7 @@ fun ProScreen(onBack: () -> Unit) {
             }
 
             item {
-                Text("Boletins e Radar Pro", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                Text(tl("Boletins e Radar Pro"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
             }
 
             if (loading) {
@@ -367,7 +367,7 @@ fun ProScreen(onBack: () -> Unit) {
             } else if (posts.isEmpty()) {
                 item {
                     Text(
-                        "Nenhum boletim exclusivo publicado ainda.",
+                        tl("Nenhum boletim exclusivo publicado ainda."),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -398,7 +398,7 @@ fun ProScreen(onBack: () -> Unit) {
                                     }) {
                                         Icon(if (isSpeakingThis) Icons.Filled.Stop else Icons.Filled.VolumeUp, null, Modifier.size(16.dp))
                                         Spacer(Modifier.width(4.dp))
-                                        Text(if (isSpeakingThis) "Parar" else "Ouvir", fontSize = 12.sp)
+                                        Text(if (isSpeakingThis) tl("Parar") else tl("Ouvir"), fontSize = 12.sp)
                                     }
                                 }
                                 Text(timeAgo(p.createdAt), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -416,7 +416,7 @@ fun ProScreen(onBack: () -> Unit) {
                                 TextButton(onClick = { showActivateDialog = true }) {
                                     Icon(Icons.Filled.Lock, null, Modifier.size(16.dp))
                                     Spacer(Modifier.width(6.dp))
-                                    Text("Desbloquear conteúdo completo")
+                                    Text(tl("Desbloquear conteúdo completo"))
                                 }
                             } else {
                                 Text(p.body, style = MaterialTheme.typography.bodyMedium, lineHeight = 23.sp)

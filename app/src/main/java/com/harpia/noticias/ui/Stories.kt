@@ -71,10 +71,10 @@ fun StoriesShelf(onOpenStory: (Story) -> Unit, modifier: Modifier = Modifier) {
         Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Outlined.AutoAwesome, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
             Spacer(Modifier.width(6.dp))
-            Text("Em várias fontes", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Text(tl("Em várias fontes"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
         }
         Text(
-            "O mesmo fato contado por veículos diferentes, com resumo.",
+            tl("O mesmo fato contado por veículos diferentes, com resumo."),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 16.dp),
@@ -125,7 +125,7 @@ fun StoryScreen(story: Story, onBack: () -> Unit, onOpen: (Article) -> Unit) {
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = LocalNewsColors.current.card),
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Filled.ArrowBack, "Voltar") } },
-                title = { Text("${story.sourceCount} fontes", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold) },
+                title = { Text(tf("%d fontes", story.sourceCount), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold) },
             )
         },
     ) { pad ->
@@ -155,12 +155,12 @@ fun StoryScreen(story: Story, onBack: () -> Unit, onOpen: (Article) -> Unit) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Icon(Icons.Outlined.AutoAwesome, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
                                 Spacer(Modifier.width(6.dp))
-                                Text("Resumo", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                Text(tl("Resumo"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                             }
                             Text(story.summary, style = MaterialTheme.typography.bodyMedium)
                             if (story.why.isNotBlank()) {
                                 Spacer(Modifier.height(4.dp))
-                                Text("Por que importa", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                Text(tl("Por que importa"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                                 Text(story.why, style = MaterialTheme.typography.bodyMedium)
                             }
                             Text(
@@ -172,7 +172,7 @@ fun StoryScreen(story: Story, onBack: () -> Unit, onOpen: (Article) -> Unit) {
                     }
                 }
             }
-            item(key = "sources_title") { SectionTitle("Como cada fonte contou") }
+            item(key = "sources_title") { SectionTitle(tl("Como cada fonte contou")) }
             items(story.items, key = { "s_" + it.link }) { a -> CompactNewsCard(a, onOpen) }
             item(key = "bottom") { Box(Modifier.height(12.dp)) }
         }

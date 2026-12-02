@@ -4,7 +4,7 @@
 
 import { parseFeed } from "./rss.js";
 
-const VERSION = "0.15";
+const VERSION = "0.17";
 const CATEGORIES = ["Brasil", "Economia", "Mercados", "Futebol", "F1", "Esportes", "Mundo", "Tecnologia", "Geral"];
 const SPORT_CATEGORIES = ["Futebol", "F1", "Esportes"];
 const FINANCE_CATEGORIES = ["Economia", "Mercados"];
@@ -524,6 +524,7 @@ async function runAll(env) {
   const results = await Promise.allSettled([runRss(env), runFinance(env), runWeather(env), generateAutoBriefing(env, false)]);
   // v0.15: agrupa notícias de várias fontes e gera os resumos com IA (se o binding AI existir)
   try { await buildStories(env, { useAi: true, aiBudget: 6 }); } catch (_) {}
+  await cleanupTtsCache(env);
   if (results[0].status === "rejected") await setJob(env, "rss", false, String(results[0].reason?.message || results[0].reason));
   if (results[1].status === "rejected") await setJob(env, "finance", false, String(results[1].reason?.message || results[1].reason));
 }
@@ -937,7 +938,8 @@ async function getLeagueStandings(env, slug) {
   if (!info) return { league: slug, label: slug, rows: [], zones: [], rules: null };
   const key = `sports:standings:${slug}:v2`;
   const cached = await kvGet(env, key);
-  if (cached && now() - cached.updated_at < 30 * 60e3) return cached.value;
+  // tabela cheia: 30 min; campeonato sem tabela (mata-mata, entre temporadas): 6 h, para não consultar o ESPN a cada pedido
+  if (cached && now() - cached.updated_at < ((cached.value?.rows?.length || 0) > 0 ? 30 * 60e3 : 6 * 3600e3)) return cached.value;
 
   try {
     const data = await getJson(`https://site.api.espn.com/apis/v2/sports/soccer/${slug}/standings?lang=pt`, 8000);
@@ -1015,8 +1017,8 @@ async function getLeagueStandings(env, slug) {
       zones,
       rules,
     };
-    if (rows.length) await kvSet(env, key, out);
-    return out;
+    if (rows.length || !cached?.value?.rows?.length) await kvSet(env, key, out);
+    return rows.length ? out : (cached?.value?.rows?.length ? cached.value : out);
   } catch (_) {
     if (cached) return cached.value;
     return { league: slug, label: info.label, country: info.country, flag: info.flag, rows: [], zones: [], rules: null };
@@ -1102,18 +1104,25 @@ function parseScoreboardDetails(comp, homeId) {
   return out;
 }
 
+function brtDateKey(ms = Date.now()) {
+  const d = new Date(ms - 3 * 3600e3);
+  return `${d.getUTCFullYear()}${String(d.getUTCMonth() + 1).padStart(2, "0")}${String(d.getUTCDate()).padStart(2, "0")}`;
+}
+
 async function getLeagueScoreboard(env, lg, opts = {}) {
-  const key = `sports:sb:${lg.slug}:v1`;
+  const date = /^\d{8}$/.test(String(opts.date || "")) ? String(opts.date) : "";
+  const key = `sports:sb:${lg.slug}${date ? ":" + date : ""}:v1`;
   const cached = await kvGet(env, key);
   if (cached) {
     const age = now() - cached.updated_at;
     const hot = !!cached.value?.hot;
+    const past = date && date < brtDateKey();
     // "force" (puxar para atualizar no app) ainda respeita 5 s para não martelar o ESPN
-    const maxAge = opts.force ? 5e3 : hot ? LIVE_TTL_MS : IDLE_TTL_MS;
+    const maxAge = opts.force ? 5e3 : hot ? LIVE_TTL_MS : past ? 6 * 3600e3 : IDLE_TTL_MS;
     if (age < maxAge) return cached.value;
   }
   try {
-    const data = await getJson(`https://site.api.espn.com/apis/site/v2/sports/soccer/${lg.slug}/scoreboard?lang=pt`, 8000);
+    const data = await getJson(`https://site.api.espn.com/apis/site/v2/sports/soccer/${lg.slug}/scoreboard?lang=pt${date ? "&dates=" + date : ""}`, 8000);
     const events = [];
     let hot = false;
     for (const ev of data?.events || []) {
@@ -1187,7 +1196,7 @@ async function getSportsMatches(env, opts = {}) {
     const lg = SOCCER_LEAGUES[i];
     const rMap = rankMaps[i];
     for (const ev of r.value?.events || []) {
-      if (ev.date) {
+      if (ev.date && !opts.date) {
         const evMs = Date.parse(ev.date);
         const diffH = (evMs - Date.now()) / 3600e3;
         // Ignora jogos antigos (>14h atrás) ou muito distantes (>42h à frente)
@@ -1217,8 +1226,9 @@ async function getSportsMatches(env, opts = {}) {
     }
   });
   const rank = { in: 0, pre: 1, post: 2 };
-  matches.sort((a, b) => (rank[a.state] ?? 9) - (rank[b.state] ?? 9));
-  return matches.slice(0, 40);
+  if (opts.date) matches.sort((a, b) => Date.parse(a.date_iso || 0) - Date.parse(b.date_iso || 0) || (rank[a.state] ?? 9) - (rank[b.state] ?? 9));
+  else matches.sort((a, b) => (rank[a.state] ?? 9) - (rank[b.state] ?? 9));
+  return matches.slice(0, opts.date ? 80 : 40);
 }
 
 async function getMatchDetail(env, slug, eventId) {
@@ -1231,9 +1241,10 @@ async function getMatchDetail(env, slug, eventId) {
   } catch (_) {}
 
   // 2) Estatísticas/estádio pelo summary — cache curto se ao vivo, longo se encerrado
-  const key = `sports:match:${slug}:${eventId}:v2`;
+  const key = `sports:match:${slug}:${eventId}:v3`;
   const cached = await kvGet(env, key);
-  const live = !sb || sb.state === "in" || (cached?.value?.state === "in");
+  // Jogo de outro dia não está no scoreboard de hoje: decide pelo último summary guardado
+  const live = sb ? sb.state === "in" : (cached?.value?.state ? cached.value.state === "in" : true);
   const ttl = live ? LIVE_TTL_MS : sb?.state === "post" ? 30 * 60e3 : 5 * 60e3;
   let base = cached && now() - cached.updated_at < ttl ? cached.value : null;
 
@@ -1252,10 +1263,28 @@ async function getMatchDetail(env, slug, eventId) {
   const sbEvents = sb?.events || [];
   const events = sbEvents.length >= (base.events?.length || 0) ? sbEvents : base.events;
 
+  const finalState = sb?.state || base.state || "";
+  const hs = sb?.home_score ?? base.home_score ?? "";
+  const as = sb?.away_score ?? base.away_score ?? "";
+  let highlights = null;
+  if (finalState === "post" && hs !== "" && as !== "") {
+    const dIso = base.date_iso || sb?.date || "";
+    const dMs = Date.parse(dIso);
+    const ageDays = Number.isNaN(dMs) ? 0 : (now() - dMs) / 86400e3;
+    const comp = [standingsLeagueInfo(slug)?.label || lg.label || "", base.stage || ""].filter(Boolean).join(" ");
+    highlights = {
+      teams_score: `${base.home_full || sb?.home || ""} ${hs} x ${as} ${base.away_full || sb?.away || ""}`.replace(/\s+/g, " ").trim(),
+      competition: comp,
+      year: Number.isNaN(dMs) ? "" : String(new Date(dMs - 3 * 3600e3).getUTCFullYear()),
+      // filtro de data de envio do YouTube: esta semana / este mês / este ano
+      sp: ageDays <= 6 ? "EgIIAw%3D%3D" : ageDays <= 30 ? "EgIIBA%3D%3D" : "EgIIBQ%3D%3D",
+    };
+  }
   return {
     ...base,
     id: String(eventId),
     league_slug: slug,
+    highlights,
     state: sb?.state || base.state || "",
     status_text: sb?.status_text || base.status_text || "",
     clock: sb?.clock || base.clock || "",
@@ -1265,6 +1294,13 @@ async function getMatchDetail(env, slug, eventId) {
     refresh_s: (sb?.state || base.state) === "in" ? 15 : 0,
     updated_at: now(),
   };
+}
+
+function searchName(team) {
+  const full = String(team?.displayName || "").trim();
+  const short = String(team?.shortDisplayName || "").trim();
+  if (short && full.toLowerCase().startsWith(short.toLowerCase())) return short;
+  return full || short;
 }
 
 async function fetchMatchSummary(slug, eventId) {
@@ -1277,6 +1313,21 @@ async function fetchMatchSummary(slug, eventId) {
   const venue = data?.gameInfo?.venue?.fullName || "";
   const city = data?.gameInfo?.venue?.address?.city || "";
   const stInfo = matchStatus(comp?.status, comp?.date || "");
+
+  // v0.17 — lance a lance (vem no idioma que o ESPN mandar; com lang=pt costuma ser português)
+  const commentary = [];
+  for (const c of data?.commentary || []) {
+    const text = String(c?.text || "").trim();
+    if (!text) continue;
+    commentary.push({
+      seq: Number(c?.sequence ?? commentary.length),
+      clock: String(c?.time?.displayValue || ""),
+      text: text.slice(0, 280),
+      type: String(c?.play?.type?.text || ""),
+      goal: /gol|goal/i.test(String(c?.play?.type?.text || "")) && !/anulado|disallowed/i.test(text),
+    });
+  }
+  commentary.sort((a, b) => b.seq - a.seq);
 
   const events = [];
   for (const ev of data?.keyEvents || []) {
@@ -1322,6 +1373,12 @@ async function fetchMatchSummary(slug, eventId) {
     away_score: String(away?.score ?? ""),
     events: events.slice(0, 30),
     stats,
+    commentary: commentary.slice(0, 120),
+    // Nome para a busca: o curto quando ele é o começo do completo ("Vasco" de "Vasco da Gama"), senão o completo ("Atlético de Madrid")
+    home_full: searchName(home?.team),
+    away_full: searchName(away?.team),
+    date_iso: comp?.date || "",
+    stage: translateStageText(comp?.notes?.[0]?.headline || comp?.series?.title || ""),
   };
 }
 
@@ -1651,6 +1708,7 @@ function spokenPct(v) {
 async function buildDailyAudio(env, url) {
   const teams = (url.searchParams.get("teams") || "").split("|").map((s) => s.trim()).filter(Boolean).slice(0, 3);
   const { greeting, dateText } = brtNowParts();
+  const uname = (url.searchParams.get("name") || "").replace(/[^\p{L}\p{N} '-]/gu, "").trim().slice(0, 20);
   const [weather, stories, fin, topNews] = await Promise.all([
     weatherFor(env, url).catch(() => null),
     getStories(env).catch(() => []),
@@ -1658,7 +1716,7 @@ async function buildDailyAudio(env, url) {
     queryArticles(env, { limit: 8, lang: "pt" }).catch(() => []),
   ]);
   const paragraphs = [];
-  paragraphs.push({ kind: "intro", title: "Abertura", text: `${greeting}! Este é o Harpia em 5 minutos de ${dateText}. Vamos ao que importa.` });
+  paragraphs.push({ kind: "intro", title: "Abertura", text: `${greeting}${uname ? ", " + uname : ""}! Este é o Harpia em 5 minutos de ${dateText}. Vamos ao que importa.` });
 
   if (weather) {
     paragraphs.push({
@@ -1920,6 +1978,154 @@ async function handlePools(env, request, url, path) {
   return null;
 }
 
+
+// ---------------------------------------------------------------- Voz natural (v0.17)
+// Provedores, em ordem: Google Cloud TTS (Chirp 3 HD, o mais natural) → Azure Neural → nenhum (o app usa a voz do aparelho).
+// Cada trecho gerado fica guardado no D1 por 7 dias: manchetes, mercado e encerramento do "Harpia em 5 minutos"
+// são iguais para todo mundo, então só são gerados uma vez por dia. Há um teto mensal de caracteres para nunca estourar a cota grátis.
+// Chaves: as do GitHub/wrangler (env) têm prioridade; senão, as coladas no app Admin (guardadas no D1).
+async function ttsConfig(env) {
+  const saved = (await kvGet(env, "tts:config"))?.value || {};
+  const googleKey = env.GOOGLE_TTS_KEY || saved.google_key || "";
+  const azureKey = env.AZURE_TTS_KEY || saved.azure_key || "";
+  const azureRegion = env.AZURE_TTS_REGION || saved.azure_region || "brazilsouth";
+  const provider = googleKey ? "google" : azureKey ? "azure" : "";
+  const source = (env.GOOGLE_TTS_KEY || env.AZURE_TTS_KEY) ? "github" : (saved.google_key || saved.azure_key) ? "admin" : "";
+  return { provider, googleKey, azureKey, azureRegion, source, saved };
+}
+
+function ttsLimit(env, provider) {
+  const def = provider === "azure" ? 480000 : 950000;
+  const n = Number(env.TTS_MONTHLY_LIMIT || def);
+  return Number.isFinite(n) && n > 0 ? n : def;
+}
+
+function maskKey(k) {
+  return k ? `${k.slice(0, 4)}…${k.slice(-4)}` : "";
+}
+
+async function sha1Hex(s) {
+  const d = await crypto.subtle.digest("SHA-1", new TextEncoder().encode(s));
+  return [...new Uint8Array(d)].map((x) => x.toString(16).padStart(2, "0")).join("");
+}
+
+function b64ToBytes(b64) {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+function bytesToB64(bytes) {
+  let bin = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) bin += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  return btoa(bin);
+}
+
+let ttsSchemaReady = false;
+async function ensureTtsSchema(env) {
+  if (ttsSchemaReady) return;
+  await env.DB.prepare("CREATE TABLE IF NOT EXISTS tts_cache (k TEXT PRIMARY KEY, b64 TEXT NOT NULL, created_at INTEGER NOT NULL)").run();
+  ttsSchemaReady = true;
+}
+
+function googleVoice(env, lang, gender) {
+  if (lang === "en") return gender === "male" ? "en-US-Chirp3-HD-Charon" : "en-US-Chirp3-HD-Zephyr";
+  if (lang === "es") return gender === "male" ? "es-US-Chirp3-HD-Charon" : "es-US-Chirp3-HD-Zephyr";
+  return gender === "male" ? (env.GOOGLE_TTS_VOICE_MALE || "pt-BR-Chirp3-HD-Charon") : (env.GOOGLE_TTS_VOICE_FEMALE || "pt-BR-Chirp3-HD-Zephyr");
+}
+
+async function googleSynth(env, cfg, text, lang, gender) {
+  const languageCode = lang === "en" ? "en-US" : lang === "es" ? "es-US" : "pt-BR";
+  const tries = [googleVoice(env, lang, gender)];
+  // Reserva caso a voz Chirp 3 HD falhe: Neural2 (também natural, um pouco menos expressiva)
+  if (lang === "pt") tries.push(gender === "male" ? "pt-BR-Neural2-B" : "pt-BR-Neural2-A");
+  let lastErr = "";
+  for (const name of tries) {
+    const r = await fetch(`https://texttospeech.googleapis.com/v1/text:synthesize?key=${encodeURIComponent(cfg.googleKey)}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json; charset=utf-8" },
+      body: JSON.stringify({
+        input: { text },
+        voice: { languageCode, name },
+        audioConfig: { audioEncoding: "MP3" },
+      }),
+    });
+    if (r.ok) {
+      const j = await r.json();
+      if (j.audioContent) return { ok: true, b64: j.audioContent, voice: name };
+      lastErr = "sem áudio";
+    } else {
+      lastErr = `Google TTS HTTP ${r.status}`;
+    }
+  }
+  return { ok: false, error: lastErr };
+}
+
+async function azureSynth(env, cfg, text, lang, gender) {
+  const xmlLang = lang === "en" ? "en-US" : lang === "es" ? "es-ES" : "pt-BR";
+  const voice = lang === "en"
+    ? (gender === "male" ? "en-US-GuyNeural" : "en-US-JennyNeural")
+    : lang === "es"
+      ? (gender === "male" ? "es-ES-AlvaroNeural" : "es-ES-ElviraNeural")
+      : (gender === "male" ? (env.AZURE_TTS_VOICE_MALE || "pt-BR-AntonioNeural") : (env.AZURE_TTS_VOICE_FEMALE || "pt-BR-FranciscaNeural"));
+  const region = cfg.azureRegion || "brazilsouth";
+  const esc = text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const ssml = `<speak version='1.0' xml:lang='${xmlLang}'><voice name='${voice}'>${esc}</voice></speak>`;
+  const r = await fetch(`https://${region}.tts.speech.microsoft.com/cognitiveservices/v1`, {
+    method: "POST",
+    headers: {
+      "Ocp-Apim-Subscription-Key": cfg.azureKey,
+      "Content-Type": "application/ssml+xml",
+      "X-Microsoft-OutputFormat": "audio-24khz-48kbitrate-mono-mp3",
+      "User-Agent": "HarpiaNoticias-Worker",
+    },
+    body: ssml,
+  });
+  if (!r.ok) return { ok: false, error: `Azure TTS HTTP ${r.status}` };
+  const bytes = new Uint8Array(await r.arrayBuffer());
+  return { ok: true, b64: bytesToB64(bytes), voice };
+}
+
+async function synthesizeSpeech(env, b, opts = {}) {
+  const cfg = await ttsConfig(env);
+  const provider = cfg.provider;
+  if (!provider) return { ok: false, status: 501, error: "Voz natural não configurada" };
+  const text = String(b.text || "").replace(/\s+/g, " ").trim().slice(0, 2400);
+  if (!text) return { ok: false, status: 400, error: "Texto vazio" };
+  const lang = b.lang === "en" ? "en" : b.lang === "es" ? "es" : "pt";
+  const gender = b.voice === "male" ? "male" : "female";
+  await ensureTtsSchema(env);
+  const key = await sha1Hex(`${provider}|${lang}|${gender}|${text}`);
+  const hit = opts.noCache ? null : await env.DB.prepare("SELECT b64 FROM tts_cache WHERE k=?").bind(key).first();
+  if (hit?.b64) return { ok: true, bytes: b64ToBytes(hit.b64), provider, cached: true };
+
+  const month = new Date().toISOString().slice(0, 7);
+  const usageKey = `tts:usage:${month}`;
+  const used = (await kvGet(env, usageKey))?.value?.chars || 0;
+  if (used + text.length > ttsLimit(env, provider)) return { ok: false, status: 429, error: "Cota mensal da voz natural atingida" };
+
+  let res = provider === "google" ? await googleSynth(env, cfg, text, lang, gender) : await azureSynth(env, cfg, text, lang, gender);
+  if (!res.ok && provider === "google" && cfg.azureKey) res = await azureSynth(env, cfg, text, lang, gender);
+  if (!res.ok) return { ok: false, status: 502, error: res.error };
+
+  await kvSet(env, usageKey, { chars: used + text.length });
+  if (res.b64.length < 1_500_000) {
+    try {
+      await env.DB.prepare("INSERT OR REPLACE INTO tts_cache (k, b64, created_at) VALUES (?,?,?)").bind(key, res.b64, now()).run();
+    } catch (_) {}
+  }
+  return { ok: true, bytes: b64ToBytes(res.b64), provider, cached: false };
+}
+
+async function cleanupTtsCache(env) {
+  try {
+    await ensureTtsSchema(env);
+    await env.DB.prepare("DELETE FROM tts_cache WHERE created_at < ?").bind(now() - 7 * 86400e3).run();
+  } catch (_) {}
+}
+
 // ---------------------------------------------------------------- Harpia Pro (v0.6 — revisado)
 
 let proSchemaReady = false;
@@ -1966,6 +2172,9 @@ async function ensureProSchema(env) {
       last_seen INTEGER NOT NULL
     )`).run();
   } catch (_) {}
+  // v0.16: nome que o cliente informa no app e apelido dado pelo admin
+  try { await db.prepare("ALTER TABLE devices ADD COLUMN name TEXT NOT NULL DEFAULT ''").run(); } catch (_) {}
+  try { await db.prepare("ALTER TABLE devices ADD COLUMN admin_note TEXT NOT NULL DEFAULT ''").run(); } catch (_) {}
   proSchemaReady = true;
 }
 
@@ -2068,6 +2277,39 @@ async function sendDigestEmails(env, title, body) {
     } catch (_) {}
   }
   return { sent, total: (results || []).length };
+}
+
+// 01/01/2100 — "sem vencimento"
+const UNLIMITED_EXPIRES = 4102444800000;
+
+function escHtml(s) {
+  return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+// Página de convite (VIP ou bolão): baixa o app, copia o código e abre o app já ativando.
+function invitePage({ title, badge, lines, code, deepLink, downloadUrl, ok = true }) {
+  const steps = ok ? `
+    <ol>
+      <li><b>Baixe o app</b> (o código já é copiado sozinho).</li>
+      <li>Abra o arquivo baixado e toque em <b>Instalar</b>. Se o celular pedir, permita “instalar apps desta fonte”.</li>
+      <li>Volte aqui e toque em <b>Já instalei — ativar</b>. O app abre e ativa sozinho.</li>
+    </ol>
+    <a class="btn" href="${escHtml(downloadUrl)}" onclick="copyCode()">⬇️ Baixar o Harpia Notícias</a>
+    <a class="btn ghost" href="${escHtml(deepLink)}">✅ Já instalei — ativar</a>
+    <div class="code" onclick="copyCode(true)">Seu código: <b>${escHtml(code)}</b><span>toque para copiar</span></div>
+    <p class="muted">Se o botão de ativar não abrir o app: abra o Harpia Notícias — ele encontra o código copiado e pergunta se quer ativar. Ou cole o código em Perfil → Harpia Pro.</p>` : "";
+  return `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escHtml(title)}</title>
+<style>body{font-family:system-ui,-apple-system,sans-serif;background:#0d1117;color:#e6e8ec;margin:0;padding:22px;display:flex;justify-content:center}
+.card{max-width:440px;width:100%;background:linear-gradient(180deg,#1b2333,#151b27);border-radius:26px;padding:26px;border:1px solid #2a3346;box-shadow:0 10px 40px #0007}
+.tag{display:inline-block;background:#e2b85733;color:#e2b857;font-weight:800;padding:5px 12px;border-radius:99px;font-size:12px;letter-spacing:.5px}
+h1{font-size:25px;margin:14px 0 6px}p{color:#aeb6c2;line-height:1.55}ol{padding-left:20px;color:#c9d0da;line-height:1.7}
+.btn{display:block;text-align:center;background:#e2b857;color:#1b1405;text-decoration:none;font-weight:800;padding:16px;border-radius:16px;margin-top:14px;font-size:16px}
+.btn.ghost{background:transparent;color:#e2b857;border:1.5px solid #e2b857}
+.code{margin-top:16px;background:#0d1117;border:1px dashed #3a4558;border-radius:14px;padding:14px;text-align:center;font-size:15px;cursor:pointer}
+.code b{letter-spacing:1.5px;color:#fff}.code span{display:block;font-size:11px;color:#7d8796;margin-top:4px}.muted{font-size:12px;color:#7d8796}
+#ok{display:none;color:#22c55e;font-weight:700;text-align:center;margin-top:8px}</style></head>
+<body><div class="card"><span class="tag">${escHtml(badge)}</span><h1>${escHtml(title)}</h1>${lines.map((l) => `<p>${l}</p>`).join("")}${steps}<div id="ok">Código copiado!</div></div>
+<script>function copyCode(show){try{navigator.clipboard.writeText(${JSON.stringify(String(code || ""))});if(show){document.getElementById('ok').style.display='block'}}catch(e){}}</script></body></html>`;
 }
 
 function generateAccessCode() {
@@ -2289,6 +2531,8 @@ async function handleProAdmin(env, request, path) {
   if (path === "/admin/subscribers" && m === "POST") {
     const b = await readBody(request);
     const email = String(b.email || "").trim().toLowerCase();
+    // v0.17: dias = 0 (ou unlimited) → VIP sem vencimento
+    const unlimited = b.unlimited === true || String(b.days) === "0";
     const days = Math.max(1, parseInt(b.days ?? 30, 10) || 30);
     const plan = b.plan === "vip" ? "vip" : "pro";
     const channel = b.channel === "alpha" || b.channel === "beta" ? b.channel : "stable";
@@ -2297,16 +2541,16 @@ async function handleProAdmin(env, request, path) {
     const existing = await env.DB.prepare("SELECT * FROM subscribers WHERE LOWER(email)=LOWER(?)").bind(email).first();
     if (existing) {
       const base = Number(existing.expires_at) > t ? Number(existing.expires_at) : t;
-      const newExp = base + days * 86400e3;
+      const newExp = unlimited ? UNLIMITED_EXPIRES : Math.min(UNLIMITED_EXPIRES, base + days * 86400e3);
       await env.DB.prepare("UPDATE subscribers SET status='active', plan=?, expires_at=?, updated_at=? WHERE id=?").bind(plan, newExp, t, existing.id).run();
       const upd = await env.DB.prepare("SELECT * FROM subscribers WHERE id=?").bind(existing.id).first();
       return json({ renewed: true, subscriber: { ...upd, effective_status: subEffectiveStatus(upd) } });
     }
     const code = generateAccessCode();
-    const exp = t + days * 86400e3;
+    const exp = unlimited ? UNLIMITED_EXPIRES : t + days * 86400e3;
     const ins = await env.DB.prepare(
       "INSERT INTO subscribers (email, access_code, plan, status, expires_at, channel, created_at, updated_at) VALUES (?, ?, ?, 'active', ?, ?, ?, ?) RETURNING id"
-    ).bind(email, code, plan, exp, t, t).first();
+    ).bind(email, code, plan, exp, channel, t, t).first();
     const created = await env.DB.prepare("SELECT * FROM subscribers WHERE id=?").bind(ins.id).first();
     return json({ renewed: false, subscriber: { ...created, effective_status: subEffectiveStatus(created) } }, 201);
   }
@@ -2335,7 +2579,11 @@ async function handleProAdmin(env, request, path) {
       if (b.action === "activate") { status = "active"; }
       if (b.action === "renew") {
         const days = Math.max(1, parseInt(b.days ?? 30, 10) || 30);
-        exp = (exp > t ? exp : t) + days * 86400e3;
+        if (exp < UNLIMITED_EXPIRES) exp = Math.min(UNLIMITED_EXPIRES, (exp > t ? exp : t) + days * 86400e3);
+        status = "active";
+      }
+      if (b.action === "unlimited") {
+        exp = UNLIMITED_EXPIRES;
         status = "active";
       }
       if (b.action === "reset_device") {
@@ -2620,7 +2868,8 @@ async function handlePublic(env, url, path) {
   }
   if (path === "/api/sports/matches") {
     try {
-      const items = await getSportsMatches(env, { force: url.searchParams.get("force") === "1" });
+      const dateParam = (url.searchParams.get("date") || "").trim();
+      const items = await getSportsMatches(env, { force: url.searchParams.get("force") === "1", date: /^\d{8}$/.test(dateParam) ? dateParam : "" });
       const anyLive = items.some((x) => x.state === "in");
       return json({ items, live: anyLive, refresh_s: anyLive ? 20 : 120, updated_at: now() }, 200, { "Cache-Control": anyLive ? "no-store" : "public, max-age=30" });
     } catch (_) {
@@ -2663,6 +2912,20 @@ async function handlePublic(env, url, path) {
   }
   if (path === "/api/daily-audio") {
     return json(await buildDailyAudio(env, url), 200, { "Cache-Control": "no-store" });
+  }
+  if (path === "/api/radar") {
+    // v0.17 — quadros do radar da RainViewer (grátis: só passado, zoom máx. 7, cor Universal Blue). Cache de 2 min.
+    const cached = await kvGet(env, "radar:frames:v1");
+    if (cached && now() - cached.updated_at < 120e3) return json(cached.value, 200, { "Cache-Control": "public, max-age=60" });
+    try {
+      const d = await getJson("https://api.rainviewer.com/public/weather-maps.json", 8000);
+      const frames = (d?.radar?.past || []).slice(-8).map((f) => ({ time: Number(f.time || 0), path: String(f.path || "") })).filter((f) => f.path);
+      const out = { host: d?.host || "https://tilecache.rainviewer.com", frames, max_zoom: 7, color: 2 };
+      if (frames.length) await kvSet(env, "radar:frames:v1", out);
+      return json(frames.length ? out : (cached?.value || out), 200, { "Cache-Control": "public, max-age=60" });
+    } catch (_) {
+      return json(cached?.value || { host: "https://tilecache.rainviewer.com", frames: [], max_zoom: 7, color: 2 });
+    }
   }
   if (path === "/api/sports/catalog") {
     return json({ catalog: standingsCatalogPublic() }, 200, { "Cache-Control": "public, max-age=3600" });
@@ -2773,17 +3036,19 @@ async function handlePublic(env, url, path) {
     const devId = (url.searchParams.get("device_id") || "").trim();
     const devLabel = (url.searchParams.get("label") || "").trim().slice(0, 60);
     const devVer = (url.searchParams.get("v") || "").trim().slice(0, 20);
+    const devName = (url.searchParams.get("name") || "").replace(/[\u0000-\u001f<>]/g, "").trim().slice(0, 40);
     if (devId && target === "app") {
       try {
         await ensureProSchema(env);
         await env.DB.prepare(
-          `INSERT INTO devices (device_id, label, app_version, channel, last_seen)
-           VALUES (?, ?, ?, 'stable', ?)
+          `INSERT INTO devices (device_id, label, app_version, channel, last_seen, name)
+           VALUES (?, ?, ?, 'stable', ?, ?)
            ON CONFLICT(device_id) DO UPDATE SET
              label = CASE WHEN excluded.label != '' THEN excluded.label ELSE devices.label END,
              app_version = CASE WHEN excluded.app_version != '' THEN excluded.app_version ELSE devices.app_version END,
+             name = CASE WHEN excluded.name != '' THEN excluded.name ELSE devices.name END,
              last_seen = excluded.last_seen`
-        ).bind(devId, devLabel, devVer, now()).run();
+        ).bind(devId, devLabel, devVer, now(), devName).run();
         if (!rawCh) {
           const dRow = await env.DB.prepare("SELECT channel FROM devices WHERE device_id=? LIMIT 1").bind(devId).first();
           if (dRow?.channel) rawCh = String(dRow.channel).toLowerCase();
@@ -2929,6 +3194,47 @@ async function handleAdmin(env, request, url, path) {
     const proAdm = await handleProAdmin(env, request, path);
     if (proAdm) return proAdm;
   }
+
+  if (path === "/admin/tts" && m === "GET") {
+    const cfg = await ttsConfig(env);
+    const month = new Date().toISOString().slice(0, 7);
+    const used = (await kvGet(env, `tts:usage:${month}`))?.value?.chars || 0;
+    return json({
+      provider: cfg.provider,
+      source: cfg.source,
+      google_key: maskKey(cfg.googleKey),
+      azure_key: maskKey(cfg.azureKey),
+      azure_region: cfg.azureRegion,
+      month,
+      used_chars: used,
+      limit_chars: ttsLimit(env, cfg.provider),
+    });
+  }
+
+  if (path === "/admin/tts" && m === "POST") {
+    const b = await readBody(request);
+    const cur = (await kvGet(env, "tts:config"))?.value || {};
+    const clean = (v) => String(v || "").replace(/\s+/g, "").slice(0, 200);
+    const next = { ...cur };
+    if (b.clear) { delete next.google_key; delete next.azure_key; }
+    if (b.google_key !== undefined) next.google_key = clean(b.google_key);
+    if (b.azure_key !== undefined) next.azure_key = clean(b.azure_key);
+    if (b.azure_region !== undefined) next.azure_region = clean(b.azure_region).toLowerCase() || "brazilsouth";
+    await kvSet(env, "tts:config", next);
+    return json({ ok: true });
+  }
+
+  if (path === "/admin/tts/test" && m === "POST") {
+    const b = await readBody(request);
+    const res = await synthesizeSpeech(env, {
+      text: String(b.text || "Olá! Esta é a voz natural do Harpia Notícias. Se você está ouvindo isso, deu tudo certo."),
+      voice: b.voice === "male" ? "male" : "female",
+      lang: "pt",
+    }, { noCache: true });
+    if (!res.ok) return json({ ok: false, error: res.error }, res.status || 502);
+    return new Response(res.bytes, { headers: { "Content-Type": "audio/mpeg", "X-TTS-Provider": res.provider, ...CORS } });
+  }
+
 
   if (path === "/admin/status" && m === "GET") return json(await adminStatus(env));
 
@@ -3098,9 +3404,12 @@ async function handleAdmin(env, request, url, path) {
 
   if (path === "/admin/devices" && m === "GET") {
     await ensureProSchema(env);
+    await ensurePoolSchema(env);
     const { results } = await env.DB.prepare(
       `SELECT d.device_id, d.label, d.app_version, d.channel, d.last_seen,
-              COALESCE(s.email, '') AS email
+              COALESCE(d.name, '') AS name, COALESCE(d.admin_note, '') AS admin_note,
+              COALESCE(s.email, '') AS email,
+              COALESCE((SELECT pm.nickname FROM pool_members pm WHERE pm.device_id = d.device_id ORDER BY pm.joined_at DESC LIMIT 1), '') AS nickname
        FROM devices d
        LEFT JOIN subscribers s ON s.active_device_id = d.device_id
        ORDER BY d.last_seen DESC LIMIT 100`
@@ -3113,6 +3422,11 @@ async function handleAdmin(env, request, url, path) {
     const b = await readBody(request);
     const devId = String(b.device_id || "").trim();
     if (!devId) return err("device_id obrigatório");
+    if (b.note !== undefined) {
+      const note = String(b.note || "").replace(/[\u0000-\u001f<>]/g, "").trim().slice(0, 40);
+      await env.DB.prepare("UPDATE devices SET admin_note=? WHERE device_id=?").bind(note, devId).run();
+      if (b.channel === undefined) return json({ ok: true, device_id: devId, admin_note: note });
+    }
     const ch = b.channel === "alpha" || b.channel === "beta" ? b.channel : "stable";
     await env.DB.prepare("UPDATE devices SET channel=? WHERE device_id=?").bind(ch, devId).run();
     await env.DB.prepare("UPDATE subscribers SET channel=?, updated_at=? WHERE active_device_id=?").bind(ch, now(), devId).run();
@@ -3145,47 +3459,67 @@ export default {
       if (path === "/api/webhook/mercadopago" && request.method === "POST") {
         return await handleMercadoPagoWebhook(env, request, url);
       }
+      const vipInv = path.match(/^\/convite\/(HRPA-[A-Za-z0-9]{4}-[A-Za-z0-9]{4}-[A-Za-z0-9]{4})$/);
+      if (vipInv && request.method === "GET") {
+        await ensureProSchema(env);
+        const code = vipInv[1].toUpperCase();
+        const sub = await env.DB.prepare("SELECT plan, status, expires_at, channel FROM subscribers WHERE UPPER(access_code)=?").bind(code).first();
+        const valid = sub && sub.status === "active" && Number(sub.expires_at) > now();
+        const exp = Number(sub?.expires_at || 0);
+        const validity = exp >= UNLIMITED_EXPIRES - 86400e3 ? "Acesso sem data para acabar." : `Válido até ${new Date(exp - 3 * 3600e3).toISOString().slice(0, 10).split("-").reverse().join("/")}.`;
+        const html = valid
+          ? invitePage({
+              title: sub.plan === "vip" ? "Você ganhou acesso VIP ao Harpia Notícias" : "Seu acesso ao Harpia Pro está pronto",
+              badge: sub.plan === "vip" ? "CONVITE VIP ★" : "HARPIA PRO ★",
+              lines: [
+                "Notícias, placar ao vivo com alerta de gol, tabelas, o seu time, bolão com os amigos e o resumo diário em áudio — tudo liberado.",
+                validity,
+              ],
+              code,
+              deepLink: `harpianoticias://vip?code=${code}`,
+              downloadUrl: `${url.origin}/api/download/app?channel=${sub.channel === "alpha" || sub.channel === "beta" ? sub.channel : "stable"}`,
+            })
+          : invitePage({ title: "Convite indisponível", badge: "HARPIA NOTÍCIAS", lines: ["Este convite expirou ou foi desativado. Fale com quem te enviou."], ok: false });
+        return new Response(html, { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });
+      }
+      const poolInv = path.match(/^\/bolao\/([A-Za-z0-9]{4,10})$/);
+      if (poolInv && request.method === "GET") {
+        await ensurePoolSchema(env);
+        const pool = await poolByCode(env, poolInv[1]);
+        const count = pool ? (await env.DB.prepare("SELECT COUNT(*) AS n FROM pool_members WHERE pool_id=?").bind(pool.id).first())?.n || 0 : 0;
+        const html = pool
+          ? invitePage({
+              title: `Entre no bolão “${pool.name}”`,
+              badge: "BOLÃO ENTRE AMIGOS ⚽",
+              lines: [`${count} ${count === 1 ? "pessoa já está" : "pessoas já estão"} palpitando. Placar exato vale 10 pontos, acertar o vencedor vale 5. Só pontos, sem dinheiro.`],
+              code: pool.code,
+              deepLink: `harpianoticias://bolao?code=${pool.code}`,
+              downloadUrl: `${url.origin}/api/download/app?channel=stable`,
+            })
+          : invitePage({ title: "Bolão não encontrado", badge: "HARPIA NOTÍCIAS", lines: ["Confira o código com quem te convidou."], ok: false });
+        return new Response(html, { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });
+      }
       if (path === "/assinar") {
         const checkout = env.MP_CHECKOUT_URL || "";
         const btnHtml = checkout
           ? `<a class="btn" href="${checkout}">Assinar Harpia Pro (Pix ou Cartão)</a>`
           : `<p class="muted">Checkout em configuração. Em breve disponível.</p>`;
-        const html = `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Assinar Harpia Pro</title><style>body{font-family:system-ui,sans-serif;background:#111318;color:#e3e5ea;margin:0;padding:24px;display:flex;justify-content:center}.card{max-width:460px;width:100%;background:#1e2128;border-radius:24px;padding:28px;border:1px solid #30343c}h1{margin:0 0 8px;font-size:26px}.tag{display:inline-block;background:#a8c7fa;color:#0b2342;font-weight:700;padding:4px 12px;border-radius:99px;font-size:12px;margin-bottom:12px}ul{padding-left:20px;line-height:1.7;color:#c7cdd6}.btn{display:block;text-align:center;background:#a8c7fa;color:#0b2342;text-decoration:none;font-weight:700;padding:15px 18px;border-radius:14px;margin-top:20px}.muted{color:#aeb5c0;font-size:13px;margin-top:14px}</style></head><body><div class="card"><span class="tag">HARPIA PRO ★</span><h1>Notícias limpas, alertas e resumo diário</h1><ul><li>Acompanhe até 5 jogos ao vivo com alerta de gol</li><li>Harpia em 5 minutos completo, com voz neural</li><li>Bolões ilimitados com os amigos</li><li>Resumo automático do mercado e boletins exclusivos</li><li>Envio do resumo diário direto no seu e-mail</li><li>Alertas ilimitados de compra e venda (Dólar, Euro, B3)</li><li>Múltiplos times em Esportes e leitura offline ilimitada</li></ul>${btnHtml}<p class="muted">Após o pagamento, seu código de acesso (HRPA-XXXX-XXXX-XXXX) chega automaticamente no e-mail informado.</p></div></body></html>`;
+        const html = `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Assinar Harpia Pro</title><style>body{font-family:system-ui,sans-serif;background:#111318;color:#e3e5ea;margin:0;padding:24px;display:flex;justify-content:center}.card{max-width:460px;width:100%;background:#1e2128;border-radius:24px;padding:28px;border:1px solid #30343c}h1{margin:0 0 8px;font-size:26px}.tag{display:inline-block;background:#a8c7fa;color:#0b2342;font-weight:700;padding:4px 12px;border-radius:99px;font-size:12px;margin-bottom:12px}ul{padding-left:20px;line-height:1.7;color:#c7cdd6}.btn{display:block;text-align:center;background:#a8c7fa;color:#0b2342;text-decoration:none;font-weight:700;padding:15px 18px;border-radius:14px;margin-top:20px}.muted{color:#aeb5c0;font-size:13px;margin-top:14px}</style></head><body><div class="card"><span class="tag">HARPIA PRO ★</span><h1>Notícias limpas, alertas e resumo diário</h1><ul><li>Acompanhe até 5 jogos ao vivo com alerta de gol</li><li>Harpia em 5 minutos completo, com todas as manchetes e seus times</li><li>Bolões ilimitados com os amigos</li><li>Resumo automático do mercado e boletins exclusivos</li><li>Envio do resumo diário direto no seu e-mail</li><li>Alertas ilimitados de compra e venda (Dólar, Euro, B3)</li><li>Múltiplos times em Esportes e leitura offline ilimitada</li></ul>${btnHtml}<p class="muted">Após o pagamento, seu código de acesso (HRPA-XXXX-XXXX-XXXX) chega automaticamente no e-mail informado.</p></div></body></html>`;
         return new Response(html, { headers: { "Content-Type": "text/html; charset=utf-8" } });
       }
       if (path === "/api/tts" && request.method === "POST") {
-        if (!env.AZURE_TTS_KEY) {
-          return json({ ok: false, fallback: true, error: "Neural TTS não configurado" }, 501);
-        }
         const b = await readBody(request);
-        const text = String(b.text || "").trim().slice(0, 2400);
-        if (!text) return err("Texto vazio");
-        const lang = b.lang === "en" ? "en" : b.lang === "es" ? "es" : "pt";
-        const xmlLang = lang === "en" ? "en-US" : lang === "es" ? "es-ES" : "pt-BR";
-        const voice = lang === "en"
-          ? (b.voice === "male" ? "en-US-GuyNeural" : "en-US-JennyNeural")
-          : lang === "es"
-            ? (b.voice === "male" ? "es-ES-AlvaroNeural" : "es-ES-ElviraNeural")
-            : (b.voice === "male" ? "pt-BR-AntonioNeural" : "pt-BR-FranciscaNeural");
-        const rate = Math.max(0.75, Math.min(2.0, Number(b.rate || 1.0)));
-        const ratePct = `${rate >= 1 ? "+" : ""}${Math.round((rate - 1) * 100)}%`;
-        const region = env.AZURE_TTS_REGION || "brazilsouth";
-        const esc = text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-        const ssml = `<speak version='1.0' xml:lang='${xmlLang}'><voice name='${voice}'><prosody rate='${ratePct}'>${esc}</prosody></voice></speak>`;
-        const r = await fetch(`https://${region}.tts.speech.microsoft.com/cognitiveservices/v1`, {
-          method: "POST",
-          headers: {
-            "Ocp-Apim-Subscription-Key": env.AZURE_TTS_KEY,
-            "Content-Type": "application/ssml+xml",
-            "X-Microsoft-OutputFormat": "audio-16khz-64kbitrate-mono-mp3",
-            "User-Agent": "HarpiaNoticias-Worker",
-          },
-          body: ssml,
+        const res = await synthesizeSpeech(env, b);
+        if (!res.ok) return json({ ok: false, fallback: true, error: res.error }, res.status || 502);
+        return new Response(res.bytes, {
+          headers: { "Content-Type": "audio/mpeg", "Cache-Control": "public, max-age=86400", "X-TTS-Provider": res.provider, "X-TTS-Cache": res.cached ? "hit" : "miss", ...CORS },
         });
-        if (!r.ok) return json({ ok: false, fallback: true, error: `TTS HTTP ${r.status}` }, 502);
-        return new Response(r.body, {
-          headers: { "Content-Type": "audio/mpeg", "Cache-Control": "public, max-age=3600", ...CORS },
-        });
+      }
+      if (path === "/api/tts/status") {
+        const cfg = await ttsConfig(env);
+        const month = new Date().toISOString().slice(0, 7);
+        const used = (await kvGet(env, `tts:usage:${month}`))?.value?.chars || 0;
+        return json({ provider: cfg.provider, month, used_chars: used, limit_chars: ttsLimit(env, cfg.provider) });
       }
       if (path === "/privacy") {
         const html = `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Política de Privacidade · Harpia Notícias</title><style>body{font-family:system-ui,sans-serif;max-width:720px;margin:32px auto;padding:0 20px;line-height:1.6;color:#1b1e24;background:#f7f8fa}h1{font-size:24px}h2{font-size:18px;margin-top:24px}</style></head><body><h1>Política de Privacidade — Harpia Notícias</h1><p>Atualizada em dezembro de 2026.</p><h2>1. Dados coletados</h2><p><strong>Localização aproximada:</strong> usada opcionalmente apenas para consultar a previsão do tempo da sua cidade. Você pode escolher uma cidade manualmente sem conceder GPS.</p><p><strong>E-mail (Harpia Pro / VIP):</strong> usado exclusivamente para ativar, restaurar em troca de aparelho e enviar resumos por e-mail quando habilitado.</p><h2>2. Armazenamento e exclusão</h2><p>Preferências de leitura, matérias salvas, times e alertas ficam armazenados localmente no seu aparelho. Assinantes podem excluir seus dados de conta diretamente na tela Perfil &gt; Excluir dados da conta dentro do aplicativo.</p><h2>3. Conteúdo de terceiros</h2><p>Notícias exibidas são agregadas via feeds públicos com crédito e link para o portal de origem.</p></body></html>`;

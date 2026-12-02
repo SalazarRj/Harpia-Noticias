@@ -71,3 +71,32 @@ O admin grava o push no Worker; o app cliente consulta a cada ~15 min (WorkManag
 - **Boas-vindas:** na primeira abertura, escolhe assuntos, time e libera localização/notificações.
 - **Bolão entre amigos:** criar, convidar por código, palpitar até o apito inicial e ranking (placar exato 10, vencedor/empate 5). Só pontos, sem dinheiro. Worker: `/api/pools...` + tabelas D1 `pools`, `pool_members`, `pool_predictions`, `match_results` (criadas sozinhas).
 - **Limites do plano grátis** (editáveis no Admin → Pro): jogos ao vivo simultâneos (1), bolões (2), blocos do áudio (4).
+
+## v0.16 — Nome do cliente e botão voltar
+
+- **Admin → Aparelhos / Clientes:** mostra o nome em vez de "Celular Android". Ordem: apelido que você der no Admin (botão **Renomear**) → nome que o leitor informou no app → e-mail Pro → apelido no bolão → modelo do celular. Abaixo aparecem o modelo e a versão.
+- **App cliente:** campo "Como podemos te chamar?" no Perfil e nas boas-vindas (opcional). O nome vai para o Admin e para a saudação do "Harpia em 5 minutos".
+- **Voltar na tela Início:** o app vai para segundo plano em vez de fechar (reabre na hora). Se houver jogo sendo acompanhado ao vivo, pergunta se quer continuar recebendo o placar ou sair e parar.
+
+## v0.17 — Voz natural
+
+- **Vozes:** o Worker gera a narração com **Google Cloud Text-to-Speech (Chirp 3 HD, pt-BR)**; se não houver chave do Google, usa **Azure Neural**; sem nenhuma das duas, o app usa a voz do aparelho.
+- **Como ativar (Google):** no Google Cloud, crie um projeto, ative a *Cloud Text-to-Speech API* (exige faturamento ativo, mas há cota grátis mensal), crie uma **chave de API** restrita a essa API e salve no GitHub como secret `GOOGLE_TTS_KEY`. O workflow envia para o Worker. Opcional: `GOOGLE_TTS_VOICE_FEMALE` / `GOOGLE_TTS_VOICE_MALE` (ex.: `pt-BR-Chirp3-HD-Zephyr`).
+- **Economia:** cada trecho gerado fica 7 dias no D1 (`tts_cache`) e no celular (~60 MB). Manchetes e mercado do "Harpia em 5 minutos" são iguais para todos, então são gerados uma vez só. Teto mensal em `TTS_MONTHLY_LIMIT` (padrão 950 mil caracteres no Google, 480 mil no Azure); passou disso, o app volta para a voz do aparelho até virar o mês. Consumo em `/api/tts/status`.
+- **App:** "Harpia em 5 minutos" e o leitor de matérias falam trecho por trecho (já baixando o próximo), sem o corte de 2.400 caracteres de antes; velocidade muda na hora; botão **"Baixar para ouvir offline"** no resumo diário (fica guardado o último resumo do dia).
+- **Ativar pelo Admin (sem GitHub):** Admin → Sistema → Conexão & Update → **Voz natural**. Guia passo a passo com botões (Azure grátis F0 ou Google), campo para colar a chave (fica guardada no Worker, nunca volta inteira), botões "Ouvir feminina/masculina" para testar e "Remover chaves salvas". Chaves nos secrets do GitHub têm prioridade sobre as coladas no Admin.
+
+## v0.17 — Convite VIP por link e tela nova do bolão
+
+- **Admin → Pro → Assinantes:** opção **"Sem vencimento ∞"** (VIP ilimitado; pode suspender quando quiser), botão **Enviar convite** em cada assinante (e automático ao liberar acesso) e botão **Sem vencimento** para quem já existe. Corrigido: cadastrar assinante novo falhava (faltava gravar o canal).
+- **Link do convite** `<worker>/convite/HRPA-...`: página que baixa o APK, copia o código e tem o botão **"Já instalei — ativar"**, que abre o app (`harpianoticias://vip?code=...`) e ativa sozinho. Se a pessoa só abrir o app, ele encontra o código copiado e pergunta se quer ativar. Não mostra o e-mail do assinante.
+- **Bolão:** tela própria (não mais pop-up) para entrar e criar, com código grande, botão "Colar código", sugestões de nome e regras. Convite por link `<worker>/bolao/CODIGO`, que abre o app já com o código preenchido.
+
+## v0.17 — Melhores momentos, lance a lance, jogos por data e idiomas
+
+- **Tela do jogo:** depois do apito final aparece **Melhores momentos**, que abre o YouTube (app ou navegador) com a busca pronta: placar + times + campeonato/fase + ano e filtro de data de envio, para não confundir com outro confronto entre os mesmos times. **Lance a lance** em texto (vem do ESPN, no idioma que ele mandar), atualizando junto com o placar.
+- **Esportes:** seletor **Ontem · Hoje · Amanhã · 📅 Outro dia** nos jogos. Worker: `/api/sports/matches?date=AAAAMMDD` (cache de 6 h para dias que já passaram).
+- **Resumo da noite:** de manhã (7h–13h), uma notificação por dia com o placar dos jogos de ontem do seu time; ao tocar, abre o jogo.
+- **Idiomas:** Perfil → Idioma: **Idioma do celular**, Português, English, Español, 日本語. Toda a interface passa por `tl()` (dicionário em `UiDictionary.kt`); notícias e textos gerados no servidor seguem no idioma da fonte (no japonês, o conteúdo vem em inglês).
+- **Radar de tempestade corrigido:** a RainViewer limitou a API grátis em 2026 (só passado, zoom máx. 7, sem satélite/previsão). Agora o radar usa zoom nativo 7 ampliado pelo mapa, vem pelo Worker (`/api/radar`, cache 2 min) com crédito "Radar: RainViewer.com" na tela; a aba Satélite usa nuvens infravermelhas da **NASA GIBS** (GOES/Himawari, grátis, sem chave); o mapa de fundo troca sozinho para OpenStreetMap/Esri se o CARTO falhar.
+- **Notícias salvas (aba própria):** nova aba **Salvas** na barra de baixo, com contador das que faltam ler. Abas **Para ler · Lidas · Todas**, barra de progresso, busca (a partir de 6 salvas), selo **Offline** quando o texto está guardado. Em cada card: **Marcar lida** e **Remover**, com **Desfazer**; arrastar para a esquerda remove, para a direita marca como lida. Botão **Limpar lidas**. No fim de uma notícia salva aparece **"Terminou de ler? Remover das salvas"**. No Início, faixa **"Para ler depois"**; no Perfil, atalho. Ao salvar, aviso "Salva! Veja na aba Salvas". "Excluir dados da conta" agora apaga também as salvas.

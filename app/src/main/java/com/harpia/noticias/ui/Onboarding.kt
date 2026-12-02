@@ -62,8 +62,10 @@ fun OnboardingScreen(onFinish: (askLocation: Boolean) -> Unit) {
     var step by remember { mutableIntStateOf(0) }
     var picked by remember { mutableStateOf(Store.topics.value.filter { it != "Geral" }.toSet().ifEmpty { setOf("Brasil", "Futebol", "Economia") }) }
     var showTeamPicker by remember { mutableStateOf(false) }
+    var name by remember { mutableStateOf(Store.userName.value) }
 
     fun applyTopics() {
+        if (name.trim() != Store.userName.value) Store.setUserName(name)
         val want = picked + "Geral"
         Store.ALL_TOPICS.forEach { t -> if ((t in want) != (t in Store.topics.value)) Store.toggleTopic(t) }
     }
@@ -85,14 +87,21 @@ fun OnboardingScreen(onFinish: (askLocation: Boolean) -> Unit) {
                     )
                 }
                 Spacer(Modifier.weight(1f))
-                TextButton(onClick = { applyTopics(); onFinish(false) }) { Text("Pular") }
+                TextButton(onClick = { applyTopics(); onFinish(false) }) { Text(tl("Pular")) }
             }
             Spacer(Modifier.height(16.dp))
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 when (step) {
                     0 -> {
-                        Text("Bem-vindo ao Harpia Notícias", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-                        Text("Escolha o que você quer acompanhar. Dá para mudar depois no Perfil.", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(tl("Bem-vindo ao Harpia Notícias"), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                        androidx.compose.material3.OutlinedTextField(
+                            value = name,
+                            onValueChange = { name = it.take(40) },
+                            singleLine = true,
+                            label = { Text(tl("Como podemos te chamar? (opcional)")) },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Text(tl("Escolha o que você quer acompanhar. Dá para mudar depois no Perfil."), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             INTERESTS.forEach { (t, emoji) ->
                                 FilterChip(
@@ -105,9 +114,9 @@ fun OnboardingScreen(onFinish: (askLocation: Boolean) -> Unit) {
                         }
                     }
                     1 -> {
-                        Text("Qual é o seu time?", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                        Text(tl("Qual é o seu time?"), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
                         Text(
-                            "Você recebe a contagem para o próximo jogo, onde assistir, a posição na tabela e pode acompanhar o jogo ao vivo com alerta de gol.",
+                            tl("Você recebe a contagem para o próximo jogo, onde assistir, a posição na tabela e pode acompanhar o jogo ao vivo com alerta de gol."),
                             style = MaterialTheme.typography.bodyLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -118,17 +127,17 @@ fun OnboardingScreen(onFinish: (askLocation: Boolean) -> Unit) {
                             }
                         }
                         OutlinedButton(onClick = { showTeamPicker = true }, modifier = Modifier.fillMaxWidth()) {
-                            Text(if (favs.isEmpty()) "Escolher meu time" else "Trocar time")
+                            Text(if (favs.isEmpty()) tl("Escolher meu time") else tl("Trocar time"))
                         }
                     }
                     else -> {
-                        Text("Clima da sua cidade", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                        Text(tl("Clima da sua cidade"), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
                         Text(
-                            "Usamos só a localização aproximada para mostrar o tempo e avisar de chuva forte. Também vamos pedir permissão para notificações de gols, alertas e notícias.",
+                            tl("Usamos só a localização aproximada para mostrar o tempo e avisar de chuva forte. Também vamos pedir permissão para notificações de gols, alertas e notícias."),
                             style = MaterialTheme.typography.bodyLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        Text("Prefere escolher a cidade na mão? Dá para fazer isso no Perfil.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(tl("Prefere escolher a cidade na mão? Dá para fazer isso no Perfil."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
@@ -138,11 +147,11 @@ fun OnboardingScreen(onFinish: (askLocation: Boolean) -> Unit) {
                     onClick = { if (step == 0) applyTopics(); step++ },
                     enabled = step != 0 || picked.isNotEmpty(),
                     modifier = Modifier.fillMaxWidth().height(52.dp),
-                ) { Text(if (step == 1 && Store.favoriteTeams.value.isEmpty()) "Agora não" else "Continuar") }
+                ) { Text(if (step == 1 && Store.favoriteTeams.value.isEmpty()) tl("Agora não") else tl("Continuar")) }
             } else {
-                Button(onClick = { onFinish(true) }, modifier = Modifier.fillMaxWidth().height(52.dp)) { Text("Permitir e começar") }
+                Button(onClick = { onFinish(true) }, modifier = Modifier.fillMaxWidth().height(52.dp)) { Text(tl("Permitir e começar")) }
                 TextButton(onClick = { onFinish(false) }, modifier = Modifier.fillMaxWidth()) {
-                    Text("Agora não", textAlign = TextAlign.Center)
+                    Text(tl("Agora não"), textAlign = TextAlign.Center)
                 }
             }
         }

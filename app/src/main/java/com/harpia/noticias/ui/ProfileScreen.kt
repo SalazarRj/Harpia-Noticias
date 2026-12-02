@@ -77,6 +77,7 @@ fun ProfileScreen(
     onEnableNotifications: () -> Unit,
     onServerChanged: () -> Unit,
     onJumpTab: (Int) -> Unit = {},
+    onOpenSaved: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
@@ -98,9 +99,9 @@ fun ProfileScreen(
     if (showDeleteConfirm) {
         AlertDialog(
             onDismissRequest = { showDeleteConfirm = false },
-            title = { Text("Excluir dados da conta") },
+            title = { Text(tl("Excluir dados da conta")) },
             text = {
-                Text("Isso remove sua assinatura salva no aparelho, matérias salvas, alertas e preferências locais" +
+                Text(tl("Isso remove sua assinatura salva no aparelho, matérias salvas, alertas e preferências locais") +
                     if (isPro) " e apaga seu e-mail do servidor." else ".")
             },
             confirmButton = {
@@ -109,14 +110,15 @@ fun ProfileScreen(
                         if (isPro) runCatching { Api.deleteProAccount(Store.proToken()) }
                         Store.clearProSession()
                         Store.clearContinueReading()
+                        Store.clearAllSaved()
                         Store.clearFavoriteTeams()
                         showDeleteConfirm = false
                         updateMsg = "Dados da conta removidos."
                     }
-                }) { Text("Excluir", color = MaterialTheme.colorScheme.error) }
+                }) { Text(tl("Excluir"), color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = {
-                TextButton(onClick = { showDeleteConfirm = false }) { Text("Cancelar") }
+                TextButton(onClick = { showDeleteConfirm = false }) { Text(tl("Cancelar")) }
             },
         )
     }
@@ -126,6 +128,38 @@ fun ProfileScreen(
             Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 16.dp, top = 12.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onBack) { Icon(Icons.Filled.ArrowBack, "Voltar") }
                 Text(tr("profile"), style = MaterialTheme.typography.headlineMedium)
+            }
+        }
+
+        // v0.16 — Seu nome (aparece para o administrador e na saudação do áudio)
+        item {
+            var nameDraft by remember { mutableStateOf(Store.userName.value) }
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = LocalNewsColors.current.card,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp).fillMaxWidth(),
+            ) {
+                Column(Modifier.padding(16.dp)) {
+                    Text(tl("Como podemos te chamar?"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(8.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        androidx.compose.material3.OutlinedTextField(
+                            value = nameDraft,
+                            onValueChange = { nameDraft = it.take(40) },
+                            singleLine = true,
+                            placeholder = { Text(tl("Seu nome")) },
+                            modifier = Modifier.weight(1f),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        TextButton(
+                            enabled = nameDraft.trim() != Store.userName.value,
+                            onClick = {
+                                Store.setUserName(nameDraft)
+                                scope.launch { runCatching { Api.checkUpdate("app") } }
+                            },
+                        ) { Text(tl("Salvar")) }
+                    }
+                }
             }
         }
 
@@ -157,13 +191,17 @@ fun ProfileScreen(
                         if (isPro) {
                             val expStr = if (Store.proExpiresAt.value > 0L) SimpleDateFormat("dd/MM/yyyy", Locale("pt", "BR")).format(Date(Store.proExpiresAt.value)) else "—"
                             Text(Store.proEmail.value, style = MaterialTheme.typography.bodyMedium, maxLines = 1)
-                            Text("Válido até $expStr", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(
+                                if (Store.proExpiresAt.value >= 4102444800000L - 86_400_000L) "Sem vencimento ∞" else "Válido até $expStr",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         } else {
-                            Text("Ative com convite ou conheça o Pro", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(tl("Ative com convite ou conheça o Pro"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                     OutlinedButton(onClick = onPro, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)) {
-                        Text(if (isPro) "Gerenciar" else "Ativar", fontSize = 12.sp)
+                        Text(if (isPro) tl("Gerenciar") else tl("Ativar"), fontSize = 12.sp)
                     }
                 }
             }
@@ -175,7 +213,7 @@ fun ProfileScreen(
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                StatTile(Icons.Filled.Bookmark, "${Store.saved.size} Salvos", Modifier.weight(1f)) {}
+                StatTile(Icons.Filled.Bookmark, "${Store.saved.size} " + tl("Salvas"), Modifier.weight(1f)) { onOpenSaved() }
                 StatTile(Icons.Filled.Notifications, "$activeAlertsCount Alertas", Modifier.weight(1f)) { onBack(); onJumpTab(3) }
                 StatTile(Icons.Filled.Groups, "$favTeamsCount Times", Modifier.weight(1f)) { onBack(); onJumpTab(2) }
             }
@@ -191,9 +229,9 @@ fun ProfileScreen(
                 Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(tr("appearance"), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     val curLang = Store.appLang.value
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(tr("language"), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                        listOf("auto" to "Auto", "pt" to "PT", "en" to "EN", "es" to "ES").forEach { (code, lbl) ->
+                    Text(tr("language"), style = MaterialTheme.typography.bodyMedium)
+                    androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("auto" to tl("Idioma do celular"), "pt" to "Português", "en" to "English", "es" to "Español", "ja" to "日本語").forEach { (code, lbl) ->
                             FilterChip(
                                 selected = curLang == code,
                                 onClick = {
@@ -212,7 +250,7 @@ fun ProfileScreen(
                             FilterChip(
                                 selected = themeMode == key,
                                 onClick = { Store.setThemeMode(key) },
-                                label = { Text(label, fontSize = 12.sp) },
+                                label = { Text(tl(label), fontSize = 12.sp) },
                                 shape = RoundedCornerShape(50),
                             )
                         }
@@ -223,13 +261,13 @@ fun ProfileScreen(
                             FilterChip(
                                 selected = fontScale == sc,
                                 onClick = { Store.setFontScale(sc) },
-                                label = { Text(label, fontSize = 12.sp) },
+                                label = { Text(tl(label), fontSize = 12.sp) },
                                 shape = RoundedCornerShape(50),
                             )
                         }
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Ocultar notícias já lidas", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                        Text(tl("Ocultar notícias já lidas"), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
                         Switch(checked = hideRead, onCheckedChange = { Store.setHideRead(it) })
                     }
                 }
@@ -247,7 +285,7 @@ fun ProfileScreen(
                 Column(Modifier.padding(18.dp)) {
                     Text(tr("championships"), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.height(4.dp))
-                    Text("Escolha quais ligas aparecem nos cards de jogos", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(tl("Escolha quais ligas aparecem nos cards de jogos"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.height(10.dp))
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Store.ALL_LEAGUES.forEach { (slug, label) ->
@@ -258,7 +296,7 @@ fun ProfileScreen(
                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                     Store.toggleLeague(slug)
                                 },
-                                label = { Text(label) },
+                                label = { Text(tl(label)) },
                                 leadingIcon = checkIcon(sel),
                                 shape = RoundedCornerShape(50),
                             )
@@ -296,7 +334,7 @@ fun ProfileScreen(
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
                             Text(tr("widget_home"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                            Text("Clima, Dólar, IBOV e manchete direto na sua tela", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(tl("Clima, Dólar, IBOV e manchete direto na sua tela"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Icon(Icons.Filled.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
@@ -316,12 +354,12 @@ fun ProfileScreen(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp).fillMaxWidth(),
             ) {
                 Column(Modifier.padding(18.dp)) {
-                    Text("Notificações e E-mail", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(tl("Notificações e E-mail"), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.height(10.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text("Alertas da redação", style = MaterialTheme.typography.titleMedium)
-                            Text("Receba as notícias mais importantes", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(tl("Alertas da redação"), style = MaterialTheme.typography.titleMedium)
+                            Text(tl("Receba as notícias mais importantes"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Switch(checked = notifOn, onCheckedChange = {
                             Store.setNotificationsOn(it)
@@ -336,7 +374,7 @@ fun ProfileScreen(
                                 FilterChip(
                                     selected = sel,
                                     onClick = { Store.toggleTopic(t) },
-                                    label = { Text(t) },
+                                    label = { Text(tl(t)) },
                                     leadingIcon = checkIcon(sel),
                                     shape = RoundedCornerShape(50),
                                 )
@@ -348,7 +386,7 @@ fun ProfileScreen(
                     Spacer(Modifier.height(10.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text("Resumo diário por e-mail (Pro)", style = MaterialTheme.typography.bodyMedium)
+                            Text(tl("Resumo diário por e-mail (Pro)"), style = MaterialTheme.typography.bodyMedium)
                             Text(
                                 if (isPro) "Enviado para ${Store.proEmail.value}" else "Disponível para assinantes Pro/VIP",
                                 style = MaterialTheme.typography.bodySmall,
@@ -372,19 +410,30 @@ fun ProfileScreen(
         }
 
         // 5. Salvos (Offline)
-        item { SectionTitle("Salvos (${Store.saved.size})", Modifier.padding(top = 12.dp)) }
-        if (Store.saved.isEmpty()) {
-            item {
-                Text(
-                    "Toque no marcador de uma notícia para guardá-la para leitura offline.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 20.dp),
-                )
+        // v0.17 — as salvas agora têm aba própria; aqui fica só o atalho.
+        item {
+            val pending = Store.saved.count { !Store.isRead(it.link) }
+            Surface(
+                onClick = onOpenSaved,
+                shape = RoundedCornerShape(22.dp),
+                color = LocalNewsColors.current.card,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp).fillMaxWidth(),
+            ) {
+                Row(Modifier.padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Filled.Bookmark, null, tint = MaterialTheme.colorScheme.primary)
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(tl("Notícias salvas"), style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            if (Store.saved.isEmpty()) tl("Toque no marcador de uma notícia para guardá-la para leitura offline.")
+                            else tf("%d para ler · %d no total", pending, Store.saved.size),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Icon(Icons.Filled.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
-        }
-        items(Store.saved.toList(), key = { "s" + it.link }) { a ->
-            ArticleCard(a, onOpen, Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
         }
 
         // 6. Sobre e Privacidade
@@ -403,7 +452,7 @@ fun ProfileScreen(
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Row(Modifier.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text("Política de privacidade", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                            Text(tl("Política de privacidade"), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
                             Icon(Icons.Filled.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
@@ -414,7 +463,7 @@ fun ProfileScreen(
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Row(Modifier.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text("Excluir dados da conta", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                            Text(tl("Excluir dados da conta"), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
                             Icon(Icons.Filled.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
@@ -439,7 +488,7 @@ fun ProfileScreen(
                                         updateMsg = "Você já está na última versão."
                                     }
                                 }
-                            }) { Text("Verificar") }
+                            }) { Text(tl("Verificar")) }
                         }
                     }
 

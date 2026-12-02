@@ -4,17 +4,30 @@ import com.harpia.noticias.data.Store
 import java.util.Locale
 
 object I18n {
+    /** Idioma da interface: escolhido no Perfil, ou o do celular ("auto"). v0.17: + japonês. */
     fun activeLang(): String {
         val pref = Store.appLang.value
-        if (pref == "pt" || pref == "en" || pref == "es") return pref
+        if (pref == "pt" || pref == "en" || pref == "es" || pref == "ja") return pref
         return when (Locale.getDefault().language.lowercase()) {
-            "en" -> "en"
+            "pt" -> "pt"
             "es" -> "es"
-            else -> "pt"
+            "ja" -> "ja"
+            "en" -> "en"
+            else -> "en" // celular em outro idioma: inglês é o mais universal
         }
     }
 
-    fun ttsLocale(): Locale = when (activeLang()) {
+    /** Idioma do conteúdo (notícias, voz): não há fontes em japonês, então japonês usa inglês. */
+    fun contentLang(): String = activeLang().let { if (it == "ja") "en" else it }
+
+    fun locale(): Locale = when (activeLang()) {
+        "en" -> Locale.US
+        "es" -> Locale("es", "ES")
+        "ja" -> Locale.JAPAN
+        else -> Locale("pt", "BR")
+    }
+
+    fun ttsLocale(): Locale = when (contentLang()) {
         "en" -> Locale.US
         "es" -> Locale("es", "ES")
         else -> Locale("pt", "BR")
@@ -114,6 +127,53 @@ object I18n {
         "yesterday" to "ayer",
     )
 
+    private val JA_KEYS = mapOf(
+        "tab_home" to "ホーム",
+        "tab_news" to "ニュース",
+        "tab_sports" to "スポーツ",
+        "tab_finance" to "金融",
+        "news_and_sports" to "ニュースとスポーツ",
+        "matches_today" to "今日の試合",
+        "continue_reading" to "続きを読む",
+        "clear" to "消去",
+        "featured" to "トップニュース",
+        "your_sections" to "あなたのセクション",
+        "customize" to "カスタマイズ",
+        "latest" to "最新",
+        "search_news" to "ニュースを検索",
+        "today" to "今日",
+        "saved" to "保存済み",
+        "hide_read" to "既読を隠す",
+        "hiding_read" to "既読を非表示中",
+        "already_read" to "既読",
+        "leagues" to "リーグ",
+        "standings" to "順位表",
+        "my_teams" to "マイチーム",
+        "teams" to "チーム",
+        "schedule_scores" to "日程と結果",
+        "alerts_center" to "アラートセンター",
+        "profile" to "プロフィール",
+        "appearance" to "表示と読書",
+        "language" to "言語",
+        "theme" to "テーマ",
+        "font_size" to "文字サイズ",
+        "championships" to "大会",
+        "championships_sub" to "試合カードに表示するリーグを選択",
+        "widget_home" to "ホーム画面ウィジェット",
+        "widget_sub" to "天気・為替・指数・トップ見出しをホーム画面に",
+        "about" to "このアプリについて",
+        "privacy_policy" to "プライバシーポリシー",
+        "delete_account" to "アカウントデータを削除",
+        "check_updates" to "確認",
+        "close" to "閉じる",
+        "done" to "完了",
+        "listening" to "記事を再生中",
+        "neural_hd" to "ニューラルHD音声",
+        "paused" to "一時停止中",
+        "now" to "今",
+        "yesterday" to "昨日",
+    )
+
     private val PT = mapOf(
         "tab_home" to "Início",
         "tab_news" to "Notícias",
@@ -164,6 +224,7 @@ object I18n {
     fun t(key: String): String = when (activeLang()) {
         "en" -> EN[key] ?: PT[key] ?: key
         "es" -> ES[key] ?: PT[key] ?: key
+        "ja" -> JA_KEYS[key] ?: EN[key] ?: PT[key] ?: key
         else -> PT[key] ?: key
     }
 }

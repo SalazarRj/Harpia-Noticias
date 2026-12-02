@@ -36,6 +36,13 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- v0.17: links de convite (harpianoticias://vip?code=... e harpianoticias://bolao?code=...) -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="harpianoticias" />
+            </intent-filter>
         </activity>
             <receiver
             android:name=".widget.HarpiaWidgetProvider"

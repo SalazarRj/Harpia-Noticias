@@ -57,6 +57,8 @@ import java.util.Locale
 fun ProAdminScreen(snack: (String) -> Unit) {
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var unlimited by remember { mutableStateOf(false) }
     var tab by rememberSaveable { mutableIntStateOf(0) } // 0=Assinantes, 1=Boletins, 2=Planos
     var subs by remember { mutableStateOf<List<Subscriber>>(emptyList()) }
     var posts by remember { mutableStateOf<List<AdminProPost>>(emptyList()) }
@@ -127,7 +129,12 @@ fun ProAdminScreen(snack: (String) -> Unit) {
                     }
                     Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        OutlinedTextField(
+                        FilterChip(selected = !unlimited, onClick = { unlimited = false }, label = { Text("Com prazo", fontSize = 12.sp) }, shape = RoundedCornerShape(50))
+                        FilterChip(selected = unlimited, onClick = { unlimited = true }, label = { Text("Sem vencimento ∞", fontSize = 12.sp) }, shape = RoundedCornerShape(50))
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (!unlimited) OutlinedTextField(
                             value = daysText,
                             onValueChange = { daysText = it.filter { c -> c.isDigit() } },
                             label = { Text("Dias") },
@@ -140,11 +147,13 @@ fun ProAdminScreen(snack: (String) -> Unit) {
                                 savingSub = true
                                 scope.launch {
                                     runCatching {
-                                        val created = AdminApi.createOrRenewSubscriber(email.trim(), daysText.toIntOrNull() ?: 30, planChoice, channelChoice)
+                                        val days = if (unlimited) 0 else (daysText.toIntOrNull()?.coerceAtLeast(1) ?: 30)
+                                        val created = AdminApi.createOrRenewSubscriber(email.trim(), days, planChoice, channelChoice)
                                         clipboard.setText(AnnotatedString(created.accessCode))
                                         email = ""
-                                        snack("Código copiado: ${created.accessCode}")
+                                        snack("Acesso liberado! Agora é só enviar o convite.")
                                         reload()
+                                        shareInvite(context, created.accessCode, created.plan, created.expiresAt)
                                     }.onFailure { snack("Erro: ${it.message}") }
                                     savingSub = false
                                 }
@@ -158,7 +167,7 @@ fun ProAdminScreen(snack: (String) -> Unit) {
                 item { CircularProgressIndicator() }
             }
             items(subs, key = { it.id }) { s ->
-                val exp = SimpleDateFormat("dd/MM/yyyy", Locale("pt", "BR")).format(Date(s.expiresAt))
+                val exp = if (isUnlimited(s.expiresAt)) "sem vencimento ∞" else SimpleDateFormat("dd/MM/yyyy", Locale("pt", "BR")).format(Date(s.expiresAt))
                 val isVip = s.plan.equals("vip", ignoreCase = true)
                 Panel(borderColor = if (isVip) AdminColors.gold.copy(alpha = 0.4f) else AdminColors.border) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -186,7 +195,7 @@ fun ProAdminScreen(snack: (String) -> Unit) {
                             }
                             Text("Código: ${s.accessCode}", color = AdminColors.muted, fontSize = 12.sp)
                             Text(
-                                "${s.effectiveStatus.uppercase()} · Vence: $exp" + if (s.deviceLabel.isNotBlank()) " · ${s.deviceLabel}" else "",
+                                "${s.effectiveStatus.uppercase()} · ${if (isUnlimited(s.expiresAt)) exp.replaceFirstChar { it.uppercase() } else "Vence: $exp"}" + if (s.deviceLabel.isNotBlank()) " · ${s.deviceLabel}" else "",
                                 color = AdminColors.muted,
                                 fontSize = 11.sp,
                             )
@@ -235,6 +244,20 @@ fun ProAdminScreen(snack: (String) -> Unit) {
                                     .onFailure { snack("Erro: ${it.message}") }
                             }
                         }) { Text(if (s.status == "suspended") "Reativar" else "Suspender", fontSize = 12.sp) }
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = { shareInvite(context, s.accessCode, s.plan, s.expiresAt) }) {
+                            Text("Enviar convite", fontSize = 12.sp)
+                        }
+                        if (!isUnlimited(s.expiresAt)) {
+                            OutlinedButton(onClick = {
+                                scope.launch {
+                                    runCatching { AdminApi.updateSubscriber(s.id, "unlimited"); snack("Agora sem vencimento"); reload() }
+                                        .onFailure { snack("Erro: ${it.message}") }
+                                }
+                            }) { Text("Sem vencimento", fontSize = 12.sp) }
+                        }
                     }
                 }
             }
@@ -509,5 +532,33 @@ fun ProAdminScreen(snack: (String) -> Unit) {
                 }
             }
         }
+    }
+}
+
+
+// ---------------------------------------------------------------- v0.17 — convite VIP por link
+
+/** 01/01/2100 menos um dia: tudo acima disso é "sem vencimento". */
+fun isUnlimited(expiresAt: Long): Boolean = expiresAt >= 4102444800000L - 86_400_000L
+
+/**
+ * Envia (WhatsApp, Telegram…) um link do Worker que baixa o APK e ativa o acesso sozinho:
+ * a página copia o código e o botão "Já instalei — ativar" abre o app com o código.
+ */
+fun shareInvite(context: android.content.Context, code: String, plan: String, expiresAt: Long) {
+    val link = AdminPrefs.workerUrl.trimEnd('/') + "/convite/" + code
+    val tipo = if (plan.equals("vip", ignoreCase = true)) "VIP" else "Pro"
+    val prazo = if (isUnlimited(expiresAt)) "sem data para acabar" else "até " + SimpleDateFormat("dd/MM/yyyy", Locale("pt", "BR")).format(Date(expiresAt))
+    val text = "Te liberei o Harpia Notícias $tipo ⭐ ($prazo).\n\n" +
+        "1) Abra este link: $link\n" +
+        "2) Toque em Baixar e instale o app.\n" +
+        "3) Volte no link e toque em \"Já instalei — ativar\".\n\n" +
+        "Seu código, se precisar: $code"
+    val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(android.content.Intent.EXTRA_TEXT, text)
+    }
+    runCatching {
+        context.startActivity(android.content.Intent.createChooser(send, "Enviar convite").addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 }

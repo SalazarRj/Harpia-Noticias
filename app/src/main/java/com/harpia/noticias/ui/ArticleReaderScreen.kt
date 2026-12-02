@@ -110,6 +110,8 @@ fun ArticleReaderScreen(
 
     var ttsRef by remember { mutableStateOf<TextToSpeech?>(null) }
     var mediaPlayerRef by remember { mutableStateOf<MediaPlayer?>(null) }
+    // v0.17 — voz natural trecho a trecho (com cache e pré-carregamento)
+    val narrator = remember { NarrationPlayer(context, scope) }
 
     val speechChunks = remember(body, article) {
         val b = body
@@ -138,6 +140,7 @@ fun ArticleReaderScreen(
     }
 
     fun stopSpeech(hideBar: Boolean = false) {
+        narrator.stop()
         ttsRef?.stop()
         runCatching { mediaPlayerRef?.stop(); mediaPlayerRef?.release() }
         mediaPlayerRef = null
@@ -177,30 +180,23 @@ fun ArticleReaderScreen(
         showAudioBar = true
         speaking = true
         currentChunk = start
-        scope.launch {
-            val combined = speechChunks.drop(start).joinToString(". ")
-            val mp3 = Api.neuralTts(combined, gender, rate)
-            if (mp3 != null && mp3.isNotEmpty() && speaking) {
-                val f = File(context.cacheDir, "tts_neural.mp3").apply { writeBytes(mp3) }
-                runCatching {
-                    val mp = MediaPlayer().apply {
-                        setDataSource(f.absolutePath)
-                        setOnCompletionListener {
-                            speaking = false
-                            usingNeural = false
-                        }
-                        prepare()
-                        start()
-                    }
-                    mediaPlayerRef = mp
-                    usingNeural = true
-                }.onFailure {
-                    speakLocalFrom(start, rate, gender)
-                }
-            } else if (speaking) {
-                speakLocalFrom(start, rate, gender)
-            }
-        }
+        usingNeural = true
+        narrator.speed = rate
+        narrator.play(
+            texts = speechChunks,
+            start = start,
+            voice = gender,
+            onIndex = { currentChunk = it },
+            onFallback = { i ->
+                // Voz natural indisponível (sem chave no Worker, sem internet ou cota do mês): usa a voz do aparelho
+                usingNeural = false
+                speakLocalFrom(i, rate, gender)
+            },
+            onFinished = {
+                speaking = false
+                usingNeural = false
+            },
+        )
     }
 
     DisposableEffect(context) {
@@ -233,6 +229,7 @@ fun ArticleReaderScreen(
             .getOrElse { TextToSpeech(context.applicationContext, listener) }
         ttsRef = engine
         onDispose {
+            narrator.stop()
             runCatching { mediaPlayerRef?.stop(); mediaPlayerRef?.release() }
             mediaPlayerRef = null
             engine.stop()
@@ -299,7 +296,7 @@ fun ArticleReaderScreen(
                             if (!webMode) stopSpeech(true)
                             webMode = !webMode
                         },
-                        label = { Text(if (webMode) "Leitor" else "Web", fontSize = 12.sp) },
+                        label = { Text(if (webMode) tl("Leitor") else tl("Web"), fontSize = 12.sp) },
                         leadingIcon = { Icon(Icons.Outlined.Language, null, Modifier.size(16.dp)) },
                         shape = RoundedCornerShape(50),
                     )
@@ -308,6 +305,7 @@ fun ArticleReaderScreen(
                         Store.toggleSaved(article)
                         saved = Store.isSaved(article)
                         if (saved) body?.let { Store.saveOfflineBody(article.link, it) }
+                        toastSaved(context, saved)
                     }) {
                         Icon(if (saved) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder, "Salvar")
                     }
@@ -318,11 +316,11 @@ fun ArticleReaderScreen(
                         }
                         androidx.compose.material3.DropdownMenu(expanded = shareMenu, onDismissRequest = { shareMenu = false }) {
                             androidx.compose.material3.DropdownMenuItem(
-                                text = { Text("Compartilhar link") },
+                                text = { Text(tl("Compartilhar link")) },
                                 onClick = { shareMenu = false; shareLink(context, article) },
                             )
                             androidx.compose.material3.DropdownMenuItem(
-                                text = { Text("Compartilhar como imagem") },
+                                text = { Text(tl("Compartilhar como imagem")) },
                                 onClick = {
                                     shareMenu = false
                                     scope.launch { runCatching { ShareCards.shareArticle(context, article) } }
@@ -376,7 +374,7 @@ fun ArticleReaderScreen(
                                     Store.setTtsVoiceGender(nextG)
                                     if (speaking) speakFrom(currentChunk, speechRate, nextG)
                                 },
-                                label = { Text(if (voiceGender == "male") "Masc" else "Fem", fontSize = 11.sp, fontWeight = FontWeight.SemiBold) },
+                                label = { Text(if (voiceGender == "male") tl("Masc") else tl("Fem"), fontSize = 11.sp, fontWeight = FontWeight.SemiBold) },
                                 shape = RoundedCornerShape(50),
                             )
                             Spacer(Modifier.width(4.dp))
@@ -385,7 +383,10 @@ fun ArticleReaderScreen(
                                 onClick = {
                                     val nextIdx = (speeds.indexOf(speechRate) + 1) % speeds.size
                                     speechRate = speeds[nextIdx]
-                                    if (speaking) speakFrom(currentChunk, speechRate)
+                                    if (speaking) {
+                                        // voz natural muda a velocidade na hora, sem reiniciar o trecho
+                                        if (usingNeural && narrator.playing) narrator.speed = speechRate else speakFrom(currentChunk, speechRate)
+                                    }
                                 },
                                 label = {
                                     val lbl = if (speechRate == 1.0f) "1x" else if (speechRate == 2.0f) "2x" else "${speechRate}x".replace(".", ",")
@@ -413,7 +414,7 @@ fun ArticleReaderScreen(
                 ) {
                     CircularProgressIndicator()
                     Spacer(Modifier.height(12.dp))
-                    Text("Carregando matéria...", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(tl("Carregando matéria..."), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             } else {
                 val b = body
@@ -438,7 +439,7 @@ fun ArticleReaderScreen(
                             if (isOffline) {
                                 Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.tertiaryContainer) {
                                     Text(
-                                        "Leitura offline",
+                                        tl("Leitura offline"),
                                         style = MaterialTheme.typography.labelMedium,
                                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
                                     )
@@ -496,20 +497,49 @@ fun ArticleReaderScreen(
                             ) {
                                 Column(Modifier.padding(16.dp)) {
                                     Text(
-                                        "Conteúdo resumido ou restrito pelo portal de origem.",
+                                        tl("Conteúdo resumido ou restrito pelo portal de origem."),
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                     Spacer(Modifier.height(10.dp))
                                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                         Button(onClick = { webMode = true }) {
-                                            Text("Abrir no modo Web")
+                                            Text(tl("Abrir no modo Web"))
                                         }
                                         OutlinedButton(onClick = { openLink(context, article.link) }) {
                                             Icon(Icons.Outlined.OpenInBrowser, null)
                                             Spacer(Modifier.width(6.dp))
-                                            Text("Navegador")
+                                            Text(tl("Navegador"))
                                         }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    // v0.17 — chegou ao fim de uma notícia salva: oferece tirar da lista.
+                    if (saved) {
+                        item {
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = LocalNewsColors.current.card,
+                                modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
+                            ) {
+                                Column(Modifier.padding(16.dp)) {
+                                    Text(tl("Terminou de ler?"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        tl("Esta notícia está nas suas salvas. Já marcamos como lida."),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    Spacer(Modifier.height(10.dp))
+                                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        Button(onClick = {
+                                            Store.removeSaved(article)
+                                            saved = false
+                                            toastSaved(context, false)
+                                        }) { Text(tl("Remover das salvas")) }
+                                        OutlinedButton(onClick = onBack) { Text(tl("Manter e voltar")) }
                                     }
                                 }
                             }

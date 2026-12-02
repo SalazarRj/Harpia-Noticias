@@ -320,6 +320,14 @@ class LiveMatchService : Service() {
             runCatching { ContextCompat.startForegroundService(ctx, i) }
         }
 
+        /** Para de acompanhar todos os jogos e remove a notificação fixa. */
+        fun stopAll(ctx: Context) {
+            if (following.value.isEmpty()) return
+            following.value = emptySet()
+            val i = Intent(ctx, LiveMatchService::class.java).setAction(ACTION_STOP_ALL)
+            runCatching { ContextCompat.startForegroundService(ctx, i) }
+        }
+
         fun followIntent(ctx: Context, m: SportMatch): Intent =
             Intent(ctx, LiveMatchService::class.java)
                 .setAction(ACTION_FOLLOW)

@@ -244,7 +244,7 @@ object ApiX {
     // ------------------------------------------------------------ Harpia em 5 minutos
 
     suspend fun dailyAudio(teams: List<String>, lat: Double?, lon: Double?): DailyAudio {
-        val params = mutableListOf("teams=${enc(teams.take(3).joinToString("|"))}")
+        val params = mutableListOf("teams=${enc(teams.take(3).joinToString("|"))}", "name=${enc(Store.userName.value.substringBefore(" "))}")
         if (lat != null && lon != null) { params += "lat=$lat"; params += "lon=$lon" }
         val j = getJson("/api/daily-audio?" + params.joinToString("&"))
         val arr = j.optJSONArray("paragraphs") ?: JSONArray()
@@ -335,4 +335,38 @@ object ApiX {
             rules = j.optString("rules"),
         )
     }
+}
+
+// ---------------------------------------------------------------- v0.17 — jogo em JSON (para abrir pela notificação)
+
+fun SportMatch.toJsonString(): String = JSONObject()
+    .put("id", id).put("league", league).put("league_slug", leagueSlug)
+    .put("home", home).put("home_logo", homeLogo).put("home_score", homeScore).put("home_rank", homeRank)
+    .put("away", away).put("away_logo", awayLogo).put("away_score", awayScore).put("away_rank", awayRank)
+    .put("stage", stage).put("state", state).put("status_text", statusText).put("broadcast", broadcast).put("date_iso", dateIso)
+    .toString()
+
+fun sportMatchFromJson(raw: String?): SportMatch? {
+    val o = runCatching { JSONObject(raw ?: return null) }.getOrNull() ?: return null
+    if (o.optString("id").isBlank()) return null
+    return SportMatch(
+        id = o.optString("id"), league = o.optString("league"), leagueSlug = o.optString("league_slug"),
+        home = o.optString("home"), homeLogo = o.optString("home_logo"), homeScore = o.optString("home_score"), homeRank = o.optInt("home_rank"),
+        away = o.optString("away"), awayLogo = o.optString("away_logo"), awayScore = o.optString("away_score"), awayRank = o.optInt("away_rank"),
+        stage = o.optString("stage"), state = o.optString("state", "post"), statusText = o.optString("status_text"),
+        broadcast = o.optString("broadcast"), dateIso = o.optString("date_iso"),
+    )
+}
+
+/** "Vasco" casa com "Vasco da Gama"; "Atlético-MG" casa com "Atlético Mineiro" pelo começo do nome. */
+fun sameTeamName(a: String, b: String): Boolean {
+    fun norm(s: String) = java.text.Normalizer.normalize(s, java.text.Normalizer.Form.NFD)
+        .replace(Regex("\\p{M}+"), "").lowercase().replace(Regex("[^a-z0-9 ]"), " ").replace(Regex("\\s+"), " ").trim()
+    val x = norm(a)
+    val y = norm(b)
+    if (x.isEmpty() || y.isEmpty()) return false
+    if (x == y || (x.length >= 4 && y.contains(x)) || (y.length >= 4 && x.contains(y))) return true
+    val fx = x.substringBefore(" ")
+    val fy = y.substringBefore(" ")
+    return fx.length >= 5 && fx == fy
 }

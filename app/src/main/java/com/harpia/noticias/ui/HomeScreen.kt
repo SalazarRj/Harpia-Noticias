@@ -96,6 +96,7 @@ fun HomeScreen(
     onOpenMyTeam: () -> Unit = {},
     onOpenStory: (com.harpia.noticias.data.Story) -> Unit = {},
     onOpenAudio: () -> Unit = {},
+    onOpenSaved: () -> Unit = {},
     onAlertClick: (AlertHistoryItem) -> Unit = {},
     onRequestLocation: () -> Unit,
 ) {
@@ -130,7 +131,7 @@ fun HomeScreen(
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(tr("alerts_center"), modifier = Modifier.weight(1f))
                     if (alerts.isNotEmpty()) {
-                        TextButton(onClick = { Store.clearAlertHistory() }) { Text("Limpar", fontSize = 12.sp) }
+                        TextButton(onClick = { Store.clearAlertHistory() }) { Text(tl("Limpar"), fontSize = 12.sp) }
                     }
                 }
             },
@@ -151,7 +152,7 @@ fun HomeScreen(
                     }
                     if (alerts.isEmpty() && activeWeatherAlert == null) {
                         Text(
-                            "Nenhum alerta recebido ainda. Alertas de temporal, cotações, jogos dos seus times e pushes ficam salvos aqui mesmo se você limpar a barra do Android.",
+                            tl("Nenhum alerta recebido ainda. Alertas de temporal, cotações, jogos dos seus times e pushes ficam salvos aqui mesmo se você limpar a barra do Android."),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -181,7 +182,7 @@ fun HomeScreen(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { Store.markAllAlertsRead(); showAlertsCenter = false }) { Text("Fechar") }
+                TextButton(onClick = { Store.markAllAlertsRead(); showAlertsCenter = false }) { Text(tl("Fechar")) }
             },
         )
     }
@@ -189,11 +190,11 @@ fun HomeScreen(
     if (showCustomizeShelves) {
         AlertDialog(
             onDismissRequest = { showCustomizeShelves = false },
-            title = { Text("Personalizar Início") },
+            title = { Text(tl("Personalizar Início")) },
             text = {
                 Column {
                     Text(
-                        "Escolha quais fileiras de categorias aparecem na tela inicial:",
+                        tl("Escolha quais fileiras de categorias aparecem na tela inicial:"),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -204,7 +205,7 @@ fun HomeScreen(
                             FilterChip(
                                 selected = sel,
                                 onClick = { Store.toggleHomeShelf(cat) },
-                                label = { Text(cat) },
+                                label = { Text(tl(cat)) },
                                 leadingIcon = if (sel) { { Icon(Icons.Filled.Check, null) } } else null,
                                 shape = RoundedCornerShape(50),
                             )
@@ -213,7 +214,7 @@ fun HomeScreen(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showCustomizeShelves = false }) { Text("Pronto") }
+                TextButton(onClick = { showCustomizeShelves = false }) { Text(tl("Pronto")) }
             },
         )
     }
@@ -246,7 +247,7 @@ fun HomeScreen(
                                 )
                             }
                         }
-                        RoundIconButton(Icons.Outlined.AccountCircle, "Perfil e salvos", onProfile)
+                        RoundIconButton(Icons.Outlined.AccountCircle, "Perfil", onProfile)
                     }
                 }
             }
@@ -294,6 +295,9 @@ fun HomeScreen(
                     }
                 }
             }
+            if (Store.saved.any { !Store.isRead(it.link) }) {
+                item(key = "saved_strip") { SavedHomeStrip(onOpenSaved = onOpenSaved, onOpen = onOpen) }
+            }
             val recent = Store.continueReading.toList()
             if (recent.isNotEmpty()) {
                 item(key = "continue_reading") {
@@ -303,7 +307,7 @@ fun HomeScreen(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(tr("continue_reading"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                            TextButton(onClick = { Store.clearContinueReading() }) { Text("Limpar") }
+                            TextButton(onClick = { Store.clearContinueReading() }) { Text(tl("Limpar")) }
                         }
                         LazyRow(
                             contentPadding = PaddingValues(horizontal = 16.dp),
@@ -386,7 +390,7 @@ fun HomeScreen(
                 item(key = "error") { MessageState("Não deu para carregar", state.error ?: "", onRetry = { state.load() }) }
             } else if (d != null && !state.loading && d.featured.isEmpty() && d.latest.isEmpty()) {
                 item(key = "empty") {
-                    MessageState("Ainda sem notícias", "O servidor está buscando as primeiras notícias. Puxe para atualizar em instantes.", onRetry = { state.load() })
+                    MessageState(tl("Ainda sem notícias"), tl("O servidor está buscando as primeiras notícias. Puxe para atualizar em instantes."), onRetry = { state.load() })
                 }
             }
         }
@@ -417,7 +421,7 @@ private fun WeatherCard(
 
         AlertDialog(
             onDismissRequest = { showCityDialog = false },
-            title = { Text("Cidade do Clima") },
+            title = { Text(tl("Cidade do Clima")) },
             text = {
                 Column {
                     OutlinedTextField(
@@ -434,8 +438,8 @@ private fun WeatherCard(
                                 results = emptyList()
                             }
                         },
-                        label = { Text("Buscar cidade") },
-                        placeholder = { Text("Ex: Nova Iguaçu, São Paulo...") },
+                        label = { Text(tl("Buscar cidade")) },
+                        placeholder = { Text(tl("Ex: Nova Iguaçu, São Paulo...")) },
                         leadingIcon = { Icon(Icons.Outlined.Search, null) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
@@ -470,10 +474,10 @@ private fun WeatherCard(
                     Store.clearManualCity()
                     showCityDialog = false
                     if (!hasLocation) onRequestLocation() else onReload()
-                }) { Text("Usar GPS") }
+                }) { Text(tl("Usar GPS")) }
             },
             dismissButton = {
-                TextButton(onClick = { showCityDialog = false }) { Text("Fechar") }
+                TextButton(onClick = { showCityDialog = false }) { Text(tl("Fechar")) }
             },
         )
     }
@@ -494,7 +498,7 @@ private fun WeatherCard(
                         Text("${w.description} · Sensação ${w.feels}°", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f))
                     } else {
                         Text("--°C", style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.Medium, fontSize = 40.sp))
-                        Text("Toque para escolher cidade", style = MaterialTheme.typography.titleMedium)
+                        Text(tl("Toque para escolher cidade"), style = MaterialTheme.typography.titleMedium)
                     }
                     if (manualCity.isNotBlank()) {
                         Text(manualCity, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
@@ -558,20 +562,20 @@ private fun WeatherCard(
                         FilterChip(
                             selected = forecastTab == 0,
                             onClick = { forecastTab = 0 },
-                            label = { Text("Por hora") },
+                            label = { Text(tl("Por hora")) },
                             shape = RoundedCornerShape(50),
                         )
                         FilterChip(
                             selected = forecastTab == 1,
                             onClick = { forecastTab = 1 },
-                            label = { Text("Por dia (7d)") },
+                            label = { Text(tl("Por dia (7d)")) },
                             shape = RoundedCornerShape(50),
                         )
                     }
                     Spacer(Modifier.height(8.dp))
                     if (forecastTab == 0) {
                         if (w?.hourly.isNullOrEmpty()) {
-                            Text("Previsão horária indisponível no momento.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(tl("Previsão horária indisponível no momento."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         } else {
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 items(w!!.hourly) { h ->
@@ -596,7 +600,7 @@ private fun WeatherCard(
                         }
                     } else {
                         if (w?.daily.isNullOrEmpty()) {
-                            Text("Previsão diária indisponível no momento.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(tl("Previsão diária indisponível no momento."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         } else {
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 w!!.daily.forEach { day ->
