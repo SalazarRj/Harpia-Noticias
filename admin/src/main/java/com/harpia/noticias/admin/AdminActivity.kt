@@ -25,6 +25,7 @@ import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.RssFeed
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.WorkspacePremium
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.Button
@@ -42,8 +43,10 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -76,6 +79,7 @@ private val DESTS = listOf(
     Dest("Painel Geral", Icons.Outlined.Dashboard),
     Dest("Fontes RSS", Icons.Outlined.RssFeed),
     Dest("Curadoria e Push", Icons.Outlined.Campaign),
+    Dest("Harpia Pro", Icons.Outlined.WorkspacePremium),
     Dest("Configurações", Icons.Outlined.Settings),
 )
 
@@ -84,7 +88,15 @@ private fun AdminApp() {
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val snackHost = remember { SnackbarHostState() }
-    var current by rememberSaveable { mutableIntStateOf(if (AdminPrefs.configured) 0 else 3) }
+    var current by rememberSaveable { mutableIntStateOf(if (AdminPrefs.configured) 0 else 4) }
+    var updateInfo by remember { mutableStateOf<AdminUpdateInfo?>(null) }
+    LaunchedEffect(Unit) {
+        if (AdminPrefs.configured) {
+            val upd = runCatching { AdminApi.checkUpdate() }.getOrNull()
+            if (upd != null && upd.versionCode > BuildConfig.VERSION_CODE) updateInfo = upd
+        }
+    }
+    updateInfo?.let { AdminUpdateDialog(info = it, onDismiss = { updateInfo = null }) }
     var configVersion by remember { mutableIntStateOf(0) }
     val snack: (String) -> Unit = { msg -> scope.launch { snackHost.currentSnackbarData?.dismiss(); snackHost.showSnackbar(msg) } }
 
@@ -137,7 +149,7 @@ private fun AdminApp() {
                     IconButton(onClick = { scope.launch { drawer.open() } }) { Icon(Icons.Outlined.Menu, "Menu") }
                     Spacer(Modifier.width(8.dp))
                     Text(DESTS[current].title, fontSize = 26.sp, modifier = Modifier.weight(1f))
-                    if (current == 0) Avatar("A") { current = 3 }
+                    if (current == 0) Avatar("A") { current = 4 }
                 }
             },
         ) { pad ->
@@ -147,6 +159,7 @@ private fun AdminApp() {
                         0 -> DashboardScreen(snack)
                         1 -> SourcesScreen(snack)
                         2 -> CurationScreen(snack)
+                        3 -> ProAdminScreen(snack)
                         else -> SettingsScreen(snack) { configVersion++; current = 0 }
                     }
                 }
@@ -218,6 +231,29 @@ private fun SettingsScreen(snack: (String) -> Unit, onSaved: () -> Unit) {
                 if (testing) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                 else Text("Salvar e testar", fontSize = 16.sp)
             }
+        }
+        Panel {
+            var checking by remember { mutableStateOf(false) }
+            var foundUpd by remember { mutableStateOf<AdminUpdateInfo?>(null) }
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.weight(1f)) {
+                    Text("Atualização do Admin", style = MaterialTheme.typography.titleMedium)
+                    Text("Versão atual: v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})", color = AdminColors.muted, fontSize = 13.sp)
+                }
+                TextButton(enabled = !checking, onClick = {
+                    checking = true
+                    scope.launch {
+                        val upd = runCatching { AdminApi.checkUpdate() }.getOrNull()
+                        checking = false
+                        if (upd != null && upd.versionCode > BuildConfig.VERSION_CODE) {
+                            foundUpd = upd
+                        } else {
+                            snack("Admin já está na última versão.")
+                        }
+                    }
+                }) { Text(if (checking) "Buscando..." else "Verificar") }
+            }
+            foundUpd?.let { AdminUpdateDialog(info = it, onDismiss = { foundUpd = null }) }
         }
         Panel {
             Text("Como funciona", style = MaterialTheme.typography.titleMedium)

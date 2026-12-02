@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -23,7 +24,29 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccountCircle
+import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.MyLocation
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.IconButton
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import com.harpia.noticias.data.Api
+import com.harpia.noticias.data.CityOption
+import com.harpia.noticias.data.Store
+import kotlinx.coroutines.launch
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -50,6 +73,7 @@ fun HomeScreen(
     state: HomeState,
     hasLocation: Boolean,
     onProfile: () -> Unit,
+    onPro: () -> Unit,
     onOpen: (Article) -> Unit,
     onRequestLocation: () -> Unit,
 ) {
@@ -61,13 +85,62 @@ fun HomeScreen(
     ) {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
             item(key = "header") {
-                ScreenHeader("Início") { RoundIconButton(Icons.Outlined.AccountCircle, "Perfil e salvos", onProfile) }
+                ScreenHeader("Início") {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        FilterChip(
+                            selected = Store.isPro.value,
+                            onClick = onPro,
+                            label = { Text(if (Store.isPro.value) "PRO ★" else "Harpia Pro") },
+                            shape = RoundedCornerShape(50),
+                        )
+                        RoundIconButton(Icons.Outlined.AccountCircle, "Perfil e salvos", onProfile)
+                    }
+                }
             }
             item(key = "weather") {
-                WeatherCard(d?.weather, hasLocation, onRequestLocation, Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+                WeatherCard(
+                    w = d?.weather,
+                    hasLocation = hasLocation,
+                    onRequestLocation = onRequestLocation,
+                    onReload = { state.load() },
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                )
             }
             if (!d?.ticker.isNullOrEmpty()) {
                 item(key = "ticker") { TickerStrip(d!!.ticker, Modifier.padding(start = 16.dp, top = 8.dp, bottom = 12.dp)) }
+            }
+            val recent = Store.continueReading.toList()
+            if (recent.isNotEmpty()) {
+                item(key = "continue_reading") {
+                    Column(Modifier.padding(top = 4.dp, bottom = 6.dp)) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("Continuar lendo", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                            TextButton(onClick = { Store.clearContinueReading() }) { Text("Limpar") }
+                        }
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            items(recent, key = { "cr_" + it.link }) { art ->
+                                Surface(
+                                    onClick = { onOpen(art) },
+                                    shape = RoundedCornerShape(18.dp),
+                                    color = LocalNewsColors.current.card,
+                                    modifier = Modifier.width(220.dp),
+                                ) {
+                                    Column(Modifier.padding(14.dp)) {
+                                        Text(art.brand.ifBlank { art.source }, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, maxLines = 1)
+                                        Spacer(Modifier.height(4.dp))
+                                        Text(art.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 2)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
             if (!d?.featured.isNullOrEmpty()) {
                 item(key = "featured") { FeaturedPager(d!!.featured, onOpen) }
@@ -95,33 +168,198 @@ fun HomeScreen(
 }
 
 @Composable
-private fun WeatherCard(w: Weather?, hasLocation: Boolean, onRequestLocation: () -> Unit, modifier: Modifier = Modifier) {
+private fun WeatherCard(
+    w: Weather?,
+    hasLocation: Boolean,
+    onRequestLocation: () -> Unit,
+    onReload: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    var forecastTab by rememberSaveable { mutableIntStateOf(0) } // 0=Por hora, 1=Por dia
+    var showCityDialog by remember { mutableStateOf(false) }
+    val manualCity = Store.manualCity.value
+
+    if (showCityDialog) {
+        val scope = rememberCoroutineScope()
+        var query by remember { mutableStateOf("") }
+        var results by remember { mutableStateOf<List<CityOption>>(emptyList()) }
+        var searching by remember { mutableStateOf(false) }
+
+        AlertDialog(
+            onDismissRequest = { showCityDialog = false },
+            title = { Text("Cidade do Clima") },
+            text = {
+                Column {
+                    OutlinedTextField(
+                        value = query,
+                        onValueChange = {
+                            query = it
+                            if (it.trim().length >= 2) {
+                                scope.launch {
+                                    searching = true
+                                    results = runCatching { Api.searchCities(it) }.getOrDefault(emptyList())
+                                    searching = false
+                                }
+                            } else {
+                                results = emptyList()
+                            }
+                        },
+                        label = { Text("Buscar cidade") },
+                        placeholder = { Text("Ex: Nova Iguaçu, São Paulo...") },
+                        leadingIcon = { Icon(Icons.Outlined.Search, null) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    if (searching) {
+                        CircularProgressIndicator(Modifier.size(22.dp))
+                    }
+                    results.forEach { c ->
+                        val label = listOf(c.name, c.state, c.country).filter { it.isNotBlank() }.joinToString(", ")
+                        Surface(
+                            onClick = {
+                                Store.setManualCity(c.name, c.lat, c.lon)
+                                showCityDialog = false
+                                onReload()
+                            },
+                            color = LocalNewsColors.current.card,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
+                        ) {
+                            Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Outlined.LocationOn, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+                                Spacer(Modifier.width(8.dp))
+                                Text(label, style = MaterialTheme.typography.bodyMedium)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    Store.clearManualCity()
+                    showCityDialog = false
+                    if (!hasLocation) onRequestLocation() else onReload()
+                }) { Text("Usar GPS") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCityDialog = false }) { Text("Fechar") }
+            },
+        )
+    }
+
     Surface(
-        onClick = { if (!hasLocation) onRequestLocation() },
+        onClick = { if (w != null) expanded = !expanded else showCityDialog = true },
         shape = RoundedCornerShape(26.dp),
         color = LocalNewsColors.current.card,
         modifier = modifier.fillMaxWidth(),
     ) {
-        Row(Modifier.padding(horizontal = 20.dp, vertical = 18.dp), verticalAlignment = Alignment.CenterVertically) {
-            WeatherArt(w?.icon ?: "partly", w?.isDay ?: true)
-            Spacer(Modifier.width(14.dp))
-            Column(Modifier.weight(1f)) {
-                if (w != null) {
-                    Text("${w.temp}°C", style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.Medium, fontSize = 40.sp))
-                    Text(w.description, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f))
-                } else {
-                    Text("--°C", style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.Medium, fontSize = 40.sp))
-                    Text("Clima indisponível", style = MaterialTheme.typography.titleMedium)
+        Column(Modifier.padding(horizontal = 20.dp, vertical = 16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                WeatherArt(w?.icon ?: "partly", w?.isDay ?: true)
+                Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f)) {
+                    if (w != null) {
+                        Text("${w.temp}°C", style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.Medium, fontSize = 40.sp))
+                        Text("${w.description} · Sensação ${w.feels}°", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f))
+                    } else {
+                        Text("--°C", style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.Medium, fontSize = 40.sp))
+                        Text("Toque para escolher cidade", style = MaterialTheme.typography.titleMedium)
+                    }
+                    if (manualCity.isNotBlank()) {
+                        Text(manualCity, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                    }
+                }
+                Column(horizontalAlignment = Alignment.End) {
+                    if (w != null) {
+                        Text("↑ ${w.max}°", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("↓ ${w.min}°", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = { showCityDialog = true }, modifier = Modifier.size(32.dp)) {
+                            Icon(
+                                if (manualCity.isNotBlank()) Icons.Outlined.LocationOn else Icons.Outlined.MyLocation,
+                                "Alterar cidade",
+                                Modifier.size(18.dp),
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                        if (w != null) {
+                            Icon(
+                                if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                                "Previsão detalhada",
+                                Modifier.size(20.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
                 }
             }
-            Column(horizontalAlignment = Alignment.End) {
-                if (w != null) {
-                    Text("↑ ${w.max}°", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text("↓ ${w.min}°", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                if (!hasLocation) {
-                    Spacer(Modifier.height(4.dp))
-                    Icon(Icons.Outlined.MyLocation, "Usar minha localização", Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+
+            AnimatedVisibility(visible = expanded && w != null) {
+                Column(Modifier.padding(top = 12.dp)) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = forecastTab == 0,
+                            onClick = { forecastTab = 0 },
+                            label = { Text("Por hora") },
+                            shape = RoundedCornerShape(50),
+                        )
+                        FilterChip(
+                            selected = forecastTab == 1,
+                            onClick = { forecastTab = 1 },
+                            label = { Text("Por dia (7d)") },
+                            shape = RoundedCornerShape(50),
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    if (forecastTab == 0) {
+                        if (w?.hourly.isNullOrEmpty()) {
+                            Text("Previsão horária indisponível no momento.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        } else {
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                items(w!!.hourly) { h ->
+                                    Surface(
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = MaterialTheme.colorScheme.surface,
+                                    ) {
+                                        Column(
+                                            Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                        ) {
+                                            Text(h.time, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            Spacer(Modifier.height(4.dp))
+                                            Text("${h.temp}°", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                                            if (h.rain > 0) {
+                                                Text("${h.rain}% chuva", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        if (w?.daily.isNullOrEmpty()) {
+                            Text("Previsão diária indisponível no momento.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        } else {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                w!!.daily.forEach { day ->
+                                    val label = if (day.date.length >= 10) "${day.date.substring(8, 10)}/${day.date.substring(5, 7)}" else day.date
+                                    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Text(label, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, modifier = Modifier.width(52.dp))
+                                        Text(day.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                                        if (day.rain > 0) {
+                                            Text("${day.rain}% ", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                                        }
+                                        Text("${day.min}° / ${day.max}°", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

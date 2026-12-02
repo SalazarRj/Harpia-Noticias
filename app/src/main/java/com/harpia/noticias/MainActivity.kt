@@ -48,7 +48,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.compose.runtime.DisposableEffect
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.harpia.noticias.data.Api
 import com.harpia.noticias.data.Article
+import com.harpia.noticias.data.UpdateDialog
+import com.harpia.noticias.data.UpdateInfo
 import com.harpia.noticias.data.Store
 import com.harpia.noticias.push.PushWorker
 import com.harpia.noticias.ui.Chip
@@ -60,6 +67,8 @@ import com.harpia.noticias.ui.LocalNewsColors
 import com.harpia.noticias.ui.NewsScreen
 import com.harpia.noticias.ui.NewsState
 import com.harpia.noticias.ui.NewsTheme
+import com.harpia.noticias.ui.ArticleReaderScreen
+import com.harpia.noticias.ui.ProScreen
 import com.harpia.noticias.ui.ProfileScreen
 import com.harpia.noticias.ui.openLink
 
@@ -102,6 +111,10 @@ private fun NewsRoot() {
     val scope = rememberCoroutineScope()
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var showProfile by rememberSaveable { mutableStateOf(false) }
+    var showPro by rememberSaveable { mutableStateOf(false) }
+    var readingArticle by remember { mutableStateOf<Article?>(null) }
+    var updateInfo by remember { mutableStateOf<UpdateInfo?>(null) }
+    var lastAutoRefresh by remember { mutableStateOf(0L) }
 
     val home = remember { HomeState(scope) }
     val news = remember {
@@ -121,7 +134,13 @@ private fun NewsRoot() {
     var hasLocation by remember { mutableStateOf(hasPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION)) }
 
     fun reloadHome() {
-        lastLocation(context)?.let { home.lat = it.latitude; home.lon = it.longitude }
+        val manual = Store.manualLatLon()
+        if (manual != null) {
+            home.lat = manual.first
+            home.lon = manual.second
+        } else {
+            lastLocation(context)?.let { home.lat = it.latitude; home.lon = it.longitude }
+        }
         home.load()
     }
 
@@ -130,6 +149,12 @@ private fun NewsRoot() {
         if (granted) reloadHome()
     }
     val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    val startupPermsLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { res ->
+        val locGranted = res[Manifest.permission.ACCESS_COARSE_LOCATION] == true ||
+            hasPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION)
+        hasLocation = locGranted
+        if (locGranted) reloadHome()
+    }
 
     fun askNotifications(force: Boolean) {
         if (Build.VERSION.SDK_INT >= 33 && !hasPermission(context, Manifest.permission.POST_NOTIFICATIONS)) {
@@ -140,15 +165,71 @@ private fun NewsRoot() {
         }
     }
 
-    LaunchedEffect(Unit) {
-        reloadHome()
-        askNotifications(false)
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val obs = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                val nowMs = System.currentTimeMillis()
+                if (nowMs - lastAutoRefresh > 5 * 60_000L) {
+                    lastAutoRefresh = nowMs
+                    reloadHome()
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
     }
 
-    val onOpen: (Article) -> Unit = { openLink(context, it.link) }
+    LaunchedEffect(Unit) {
+        lastAutoRefresh = System.currentTimeMillis()
+        reloadHome()
+        if (!Store.askedInitialPermissions()) {
+            Store.setAskedInitialPermissions()
+            Store.setAskedNotificationPermission()
+            val perms = mutableListOf<String>()
+            if (!hasPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION)) {
+                perms += Manifest.permission.ACCESS_COARSE_LOCATION
+            }
+            if (Build.VERSION.SDK_INT >= 33 && !hasPermission(context, Manifest.permission.POST_NOTIFICATIONS)) {
+                perms += Manifest.permission.POST_NOTIFICATIONS
+            }
+            if (perms.isNotEmpty()) startupPermsLauncher.launch(perms.toTypedArray())
+        }
+        val upd = runCatching { Api.checkUpdate("app") }.getOrNull()
+        if (upd != null && upd.versionCode > BuildConfig.VERSION_CODE) updateInfo = upd
+        val tok = Store.proToken()
+        if (tok.isNotBlank()) {
+            val st = runCatching { Api.proStatus(tok, Store.deviceId()) }.getOrNull()
+            if (st != null) {
+                if (st.active) Store.saveProSession(tok, st.email, st.expiresAt)
+                else if (st.reason in listOf("SESSION_REVOKED", "EXPIRED", "SUSPENDED", "NOT_FOUND")) Store.clearProSession()
+            }
+        }
+    }
 
-    BackHandler(enabled = showProfile || tab != 0) {
-        if (showProfile) showProfile = false else tab = 0
+    val onOpen: (Article) -> Unit = { Store.markArticleOpened(it); readingArticle = it }
+
+    BackHandler(enabled = readingArticle != null || showPro || showProfile || tab != 0) {
+        when {
+            readingArticle != null -> readingArticle = null
+            showPro -> showPro = false
+            showProfile -> showProfile = false
+            else -> tab = 0
+        }
+    }
+
+    updateInfo?.let { info ->
+        UpdateDialog(info = info, onDismiss = { updateInfo = null })
+    }
+
+    readingArticle?.let { art ->
+        ArticleReaderScreen(article = art, onBack = { readingArticle = null })
+        return
+    }
+
+    if (showPro) {
+        ProScreen(onBack = { showPro = false })
+        return
     }
 
     if (showProfile) {
@@ -156,6 +237,7 @@ private fun NewsRoot() {
             Box(Modifier.padding(pad)) {
                 ProfileScreen(
                     onBack = { showProfile = false },
+                    onPro = { showProfile = false; showPro = true },
                     onOpen = onOpen,
                     onEnableNotifications = { askNotifications(true) },
                     onServerChanged = {
@@ -187,7 +269,7 @@ private fun NewsRoot() {
     ) { pad ->
         Box(Modifier.fillMaxSize().padding(pad)) {
             when (tab) {
-                0 -> HomeScreen(home, hasLocation, onProfile = { showProfile = true }, onOpen = onOpen, onRequestLocation = {
+                0 -> HomeScreen(home, hasLocation, onProfile = { showProfile = true }, onPro = { showPro = true }, onOpen = onOpen, onRequestLocation = {
                     locationLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
                 })
                 1 -> NewsScreen("Notícias e Esportes", news, onOpen)

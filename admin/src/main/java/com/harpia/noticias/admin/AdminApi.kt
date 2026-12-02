@@ -52,6 +52,26 @@ data class SentPush(val id: Long, val title: String, val body: String, val topic
 
 data class FeedTest(val ok: Boolean, val count: Int, val sample: List<String>, val message: String)
 
+data class AdminUpdateInfo(val versionCode: Int, val versionName: String, val notes: String, val downloadUrl: String)
+
+data class Subscriber(
+    val id: Long,
+    val email: String,
+    val accessCode: String,
+    val status: String,
+    val effectiveStatus: String,
+    val expiresAt: Long,
+    val deviceLabel: String,
+)
+
+data class AdminProPost(
+    val id: Long,
+    val title: String,
+    val body: String,
+    val tag: String,
+    val createdAt: Long,
+)
+
 class AdminException(message: String) : Exception(message)
 
 object AdminPrefs {
@@ -209,6 +229,69 @@ object AdminApi {
         return (0 until arr.length()).map { i ->
             val o = arr.getJSONObject(i)
             SentPush(o.optLong("id"), o.optString("title"), o.optString("body"), o.optString("topic"), o.optLong("created_at"))
+        }
+    }
+
+    suspend fun subscribers(): List<Subscriber> {
+        val arr = call("GET", "/admin/subscribers").optJSONArray("subscribers") ?: JSONArray()
+        return (0 until arr.length()).map { i -> parseSubscriber(arr.getJSONObject(i)) }
+    }
+
+    suspend fun createOrRenewSubscriber(email: String, days: Int): Subscriber {
+        val j = call("POST", "/admin/subscribers", JSONObject().put("email", email).put("days", days))
+        return parseSubscriber(j.getJSONObject("subscriber"))
+    }
+
+    suspend fun updateSubscriber(id: Long, action: String, days: Int = 30): Subscriber {
+        val j = call("PUT", "/admin/subscribers/$id", JSONObject().put("action", action).put("days", days))
+        return parseSubscriber(j.getJSONObject("subscriber"))
+    }
+
+    suspend fun deleteSubscriber(id: Long) {
+        call("DELETE", "/admin/subscribers/$id")
+    }
+
+    suspend fun proPosts(): List<AdminProPost> {
+        val arr = call("GET", "/admin/pro/posts").optJSONArray("posts") ?: JSONArray()
+        return (0 until arr.length()).map { i ->
+            val o = arr.getJSONObject(i)
+            AdminProPost(o.optLong("id"), o.optString("title"), o.optString("body"), o.optString("tag"), o.optLong("created_at"))
+        }
+    }
+
+    suspend fun createProPost(title: String, body: String, tag: String) {
+        call("POST", "/admin/pro/posts", JSONObject().put("title", title).put("body", body).put("tag", tag))
+    }
+
+    suspend fun deleteProPost(id: Long) {
+        call("DELETE", "/admin/pro/posts/$id")
+    }
+
+    private fun parseSubscriber(o: JSONObject) = Subscriber(
+        id = o.optLong("id"),
+        email = o.optString("email"),
+        accessCode = o.optString("access_code"),
+        status = o.optString("status"),
+        effectiveStatus = o.optString("effective_status", o.optString("status")),
+        expiresAt = o.optLong("expires_at"),
+        deviceLabel = o.optString("device_label"),
+    )
+
+    suspend fun checkUpdate(): AdminUpdateInfo? = withContext(Dispatchers.IO) {
+        val base = AdminPrefs.workerUrl.trimEnd('/')
+        if (!base.startsWith("http")) return@withContext null
+        val conn = URL("$base/api/update?target=admin").openConnection() as HttpURLConnection
+        try {
+            conn.connectTimeout = 10_000
+            conn.readTimeout = 15_000
+            if (conn.responseCode !in 200..299) return@withContext null
+            val j = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+            val code = j.optInt("version_code", 0)
+            val url = j.optString("download_url")
+            if (code <= 0 || url.isBlank()) null
+            else AdminUpdateInfo(code, j.optString("version_name"), j.optString("notes"), url)
+        } finally {
+            conn.disconnect()
         }
     }
 }

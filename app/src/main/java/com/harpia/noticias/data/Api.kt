@@ -22,6 +22,10 @@ data class Article(
     val color: String,
 )
 
+data class HourlyForecast(val time: String, val temp: Int, val rain: Int, val icon: String)
+
+data class DailyForecast(val date: String, val max: Int, val min: Int, val rain: Int, val description: String, val icon: String)
+
 data class Weather(
     val temp: Int,
     val feels: Int,
@@ -30,6 +34,38 @@ data class Weather(
     val isDay: Boolean,
     val max: Int,
     val min: Int,
+    val hourly: List<HourlyForecast> = emptyList(),
+    val daily: List<DailyForecast> = emptyList(),
+)
+
+data class FinanceSearchItem(val symbol: String, val name: String, val exchange: String, val type: String)
+
+data class CurrencyHistory(
+    val symbol: String,
+    val name: String,
+    val range: String,
+    val value: Double,
+    val display: String,
+    val change: Double,
+    val min: Double,
+    val max: Double,
+    val points: List<Double>,
+)
+
+data class TeamSearchResult(val name: String, val league: String, val badge: String)
+
+data class SportMatch(
+    val id: String,
+    val league: String,
+    val home: String,
+    val homeLogo: String,
+    val homeScore: String,
+    val away: String,
+    val awayLogo: String,
+    val awayScore: String,
+    val state: String,
+    val statusText: String,
+    val dateIso: String,
 )
 
 data class TickerItem(val label: String, val value: String, val change: Double)
@@ -62,18 +98,69 @@ data class PushMsg(val id: Long, val title: String, val body: String, val topic:
 
 data class PushResult(val latestId: Long, val items: List<PushMsg>)
 
+data class ProPost(
+    val id: Long,
+    val title: String,
+    val tag: String,
+    val preview: String,
+    val body: String,
+    val locked: Boolean,
+    val createdAt: Long,
+)
+
+data class ProPostsResponse(
+    val isPro: Boolean,
+    val reason: String,
+    val posts: List<ProPost>,
+)
+
+data class ProActivateResult(
+    val ok: Boolean,
+    val token: String,
+    val email: String,
+    val expiresAt: Long,
+    val replacedPrevious: Boolean,
+    val error: String = "",
+)
+
+data class ProStatusResult(
+    val active: Boolean,
+    val email: String,
+    val expiresAt: Long,
+    val reason: String,
+)
+
+data class ArticleBody(
+    val title: String,
+    val image: String,
+    val author: String,
+    val paragraphs: List<String>,
+    val paywall: Boolean,
+    val error: String = "",
+)
+
+data class CityOption(val name: String, val state: String, val country: String, val lat: Double, val lon: Double)
+
+data class UpdateInfo(
+    val versionCode: Int,
+    val versionName: String,
+    val notes: String,
+    val downloadUrl: String,
+)
+
 class ApiException(message: String) : Exception(message)
 
 object Api {
 
     private fun base(): String = Store.workerUrl().trimEnd('/')
 
-    private suspend fun get(path: String): JSONObject = withContext(Dispatchers.IO) {
+    private suspend fun get(path: String, proToken: String = ""): JSONObject = withContext(Dispatchers.IO) {
         val conn = URL(base() + path).openConnection() as HttpURLConnection
         try {
             conn.connectTimeout = 12_000
             conn.readTimeout = 20_000
             conn.setRequestProperty("Accept", "application/json")
+            if (proToken.isNotBlank()) conn.setRequestProperty("X-Pro-Token", proToken)
             val code = conn.responseCode
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
             val text = stream?.bufferedReader()?.use { it.readText() } ?: ""
@@ -81,6 +168,25 @@ object Api {
                 val msg = runCatching { JSONObject(text).optString("error") }.getOrNull()
                 throw ApiException(msg?.takeIf { it.isNotBlank() } ?: "Erro HTTP $code")
             }
+            JSONObject(text)
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private suspend fun postJson(path: String, body: JSONObject): JSONObject = withContext(Dispatchers.IO) {
+        val conn = URL(base() + path).openConnection() as HttpURLConnection
+        try {
+            conn.requestMethod = "POST"
+            conn.connectTimeout = 12_000
+            conn.readTimeout = 20_000
+            conn.doOutput = true
+            conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            conn.setRequestProperty("Accept", "application/json")
+            conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val text = stream?.bufferedReader()?.use { it.readText() } ?: "{}"
             JSONObject(text)
         } finally {
             conn.disconnect()
@@ -109,8 +215,71 @@ object Api {
         return parseArticles(get("/api/news?" + params.joinToString("&")).optJSONArray("items"))
     }
 
+    suspend fun currencyHistory(symbol: String, range: String): CurrencyHistory {
+        val j = get("/api/currency/history?symbol=${enc(symbol)}&range=${enc(range)}")
+        val pa = j.optJSONArray("points") ?: JSONArray()
+        return CurrencyHistory(
+            symbol = j.optString("symbol"),
+            name = j.optString("name"),
+            range = j.optString("range"),
+            value = j.optDouble("value"),
+            display = j.optString("display"),
+            change = j.optDouble("change"),
+            min = j.optDouble("min"),
+            max = j.optDouble("max"),
+            points = (0 until pa.length()).map { i -> pa.optDouble(i) },
+        )
+    }
+
+    suspend fun sportsMatches(): List<SportMatch> {
+        val arr = get("/api/sports/matches").optJSONArray("items") ?: JSONArray()
+        return (0 until arr.length()).mapNotNull { i ->
+            val o = arr.optJSONObject(i) ?: return@mapNotNull null
+            SportMatch(
+                id = o.optString("id"),
+                league = o.optString("league"),
+                home = o.optString("home"),
+                homeLogo = o.optString("home_logo"),
+                homeScore = o.optString("home_score"),
+                away = o.optString("away"),
+                awayLogo = o.optString("away_logo"),
+                awayScore = o.optString("away_score"),
+                state = o.optString("state", "pre"),
+                statusText = o.optString("status_text"),
+                dateIso = o.optString("date_iso"),
+            )
+        }
+    }
+
+    suspend fun teamBadges(): Map<String, String> {
+        val j = get("/api/sports/badges").optJSONObject("badges") ?: return emptyMap()
+        val out = mutableMapOf<String, String>()
+        j.keys().forEach { k -> out[k] = j.optString(k) }
+        return out
+    }
+
+    suspend fun searchTeams(query: String): List<TeamSearchResult> {
+        if (query.trim().length < 2) return emptyList()
+        val arr = get("/api/sports/teams?q=${enc(query.trim())}").optJSONArray("results") ?: JSONArray()
+        return (0 until arr.length()).mapNotNull { i ->
+            val o = arr.optJSONObject(i) ?: return@mapNotNull null
+            TeamSearchResult(o.optString("name"), o.optString("league"), o.optString("badge"))
+        }
+    }
+
+    suspend fun searchFinance(query: String): List<FinanceSearchItem> {
+        if (query.trim().length < 2) return emptyList()
+        val arr = get("/api/finance/search?q=${enc(query.trim())}").optJSONArray("results") ?: JSONArray()
+        return (0 until arr.length()).mapNotNull { i ->
+            val o = arr.optJSONObject(i) ?: return@mapNotNull null
+            FinanceSearchItem(o.optString("symbol"), o.optString("name"), o.optString("exchange"), o.optString("type"))
+        }
+    }
+
     suspend fun finance(): FinanceData {
-        val j = get("/api/finance")
+        val extra = Store.customQuoteSymbols.value
+        val q = if (extra.isNotEmpty()) "?extra=${enc(extra.joinToString(","))}" else ""
+        val j = get("/api/finance$q")
         Store.cacheFinance(j.toString())
         return parseFinance(j)
     }
@@ -127,11 +296,106 @@ object Api {
         return PushResult(j.optLong("latest_id"), items)
     }
 
+    suspend fun searchCities(query: String): List<CityOption> {
+        if (query.trim().length < 2) return emptyList()
+        val arr = get("/api/geocode?q=${enc(query.trim())}").optJSONArray("results") ?: JSONArray()
+        return (0 until arr.length()).mapNotNull { i ->
+            val o = arr.optJSONObject(i) ?: return@mapNotNull null
+            CityOption(o.optString("name"), o.optString("state"), o.optString("country"), o.optDouble("lat"), o.optDouble("lon"))
+        }
+    }
+
+    suspend fun readArticle(articleUrl: String): ArticleBody {
+        val j = get("/api/article?url=${enc(articleUrl)}")
+        val pa = j.optJSONArray("paragraphs") ?: JSONArray()
+        return ArticleBody(
+            title = j.optString("title"),
+            image = j.optString("image"),
+            author = j.optString("author"),
+            paragraphs = (0 until pa.length()).mapNotNull { i -> pa.optString(i).takeIf { it.isNotBlank() } },
+            paywall = j.optBoolean("paywall", false),
+            error = j.optString("error"),
+        )
+    }
+
+    suspend fun checkUpdate(target: String = "app"): UpdateInfo? {
+        val j = get("/api/update?target=${enc(target)}")
+        val code = j.optInt("version_code", 0)
+        val url = j.optString("download_url")
+        if (code <= 0 || url.isBlank()) return null
+        return UpdateInfo(
+            versionCode = code,
+            versionName = j.optString("version_name"),
+            notes = j.optString("notes"),
+            downloadUrl = url,
+        )
+    }
+
+    suspend fun activatePro(identifier: String, deviceId: String, deviceLabel: String): ProActivateResult {
+        val j = postJson(
+            "/api/pro/activate",
+            JSONObject()
+                .put("identifier", identifier.trim())
+                .put("device_id", deviceId)
+                .put("device_label", deviceLabel)
+        )
+        return ProActivateResult(
+            ok = j.optBoolean("ok", false),
+            token = j.optString("token"),
+            email = j.optString("email"),
+            expiresAt = j.optLong("expires_at", 0L),
+            replacedPrevious = j.optBoolean("replaced_previous_device", false),
+            error = j.optString("error"),
+        )
+    }
+
+    suspend fun proStatus(token: String, deviceId: String): ProStatusResult {
+        val j = get("/api/pro/status?token=${enc(token)}&device_id=${enc(deviceId)}", proToken = token)
+        return ProStatusResult(
+            active = j.optBoolean("active", false),
+            email = j.optString("email"),
+            expiresAt = j.optLong("expires_at", 0L),
+            reason = j.optString("reason"),
+        )
+    }
+
+    suspend fun proPosts(token: String): ProPostsResponse {
+        val j = get("/api/pro/posts", proToken = token)
+        val arr = j.optJSONArray("posts") ?: JSONArray()
+        val list = (0 until arr.length()).mapNotNull { i ->
+            val o = arr.optJSONObject(i) ?: return@mapNotNull null
+            ProPost(
+                id = o.optLong("id"),
+                title = o.optString("title"),
+                tag = o.optString("tag", "Radar Pro"),
+                preview = o.optString("preview"),
+                body = o.optString("body"),
+                locked = o.optBoolean("locked", true),
+                createdAt = o.optLong("created_at"),
+            )
+        }
+        return ProPostsResponse(
+            isPro = j.optBoolean("is_pro", false),
+            reason = j.optString("reason"),
+            posts = list,
+        )
+    }
+
     // ---------------------------------------------------------------- parsing
 
     private fun parseHome(j: JSONObject): HomeData {
         val w = j.optJSONObject("weather")
         val weather = w?.let {
+            val ha = it.optJSONArray("hourly") ?: JSONArray()
+            val hourly = (0 until ha.length()).mapNotNull { i ->
+                val o = ha.optJSONObject(i) ?: return@mapNotNull null
+                HourlyForecast(o.optString("time"), o.optInt("temp"), o.optInt("rain"), o.optString("icon", "cloud"))
+            }
+            val da = it.optJSONArray("daily") ?: JSONArray()
+            val daily = (0 until da.length()).mapNotNull { i ->
+                val o = da.optJSONObject(i) ?: return@mapNotNull null
+                DailyForecast(o.optString("date"), o.optInt("max"), o.optInt("min"), o.optInt("rain"), o.optString("description"), o.optString("icon", "cloud"))
+            }
             Weather(
                 temp = it.optInt("temp"),
                 feels = it.optInt("feels"),
@@ -140,6 +404,8 @@ object Api {
                 isDay = it.optBoolean("is_day", true),
                 max = it.optInt("max"),
                 min = it.optInt("min"),
+                hourly = hourly,
+                daily = daily,
             )
         }
         val t = j.optJSONArray("ticker") ?: JSONArray()

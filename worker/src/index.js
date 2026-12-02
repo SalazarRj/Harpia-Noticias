@@ -4,7 +4,7 @@
 
 import { parseFeed } from "./rss.js";
 
-const VERSION = "0.2";
+const VERSION = "0.6";
 const CATEGORIES = ["Brasil", "Economia", "Mercados", "Futebol", "F1", "Esportes", "Mundo", "Tecnologia", "Geral"];
 const SPORT_CATEGORIES = ["Futebol", "F1", "Esportes"];
 const FINANCE_CATEGORIES = ["Economia", "Mercados"];
@@ -31,7 +31,7 @@ const MAX_ARTICLES = 3000;
 const CORS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET,POST,PUT,DELETE,OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type,X-Admin-Key",
+  "Access-Control-Allow-Headers": "Content-Type,X-Admin-Key,X-Pro-Token",
 };
 
 function json(data, status = 200, extra = {}) {
@@ -225,18 +225,73 @@ function fmtPts(v) {
   return Math.round(Number(v)).toLocaleString("pt-BR") + " pts";
 }
 
-async function fetchIbovespa(env) {
-  const token = env.BRAPI_TOKEN ? `?token=${env.BRAPI_TOKEN}` : "";
-  try {
-    const d = await getJson(`https://brapi.dev/api/quote/%5EBVSP${token}`, 10000);
-    const q = d.results?.[0];
-    if (q && q.regularMarketPrice) return { value: q.regularMarketPrice, change: q.regularMarketChangePercent ?? 0 };
-  } catch (_) {}
-  const d = await getJson("https://query1.finance.yahoo.com/v8/finance/chart/%5EBVSP?range=1d&interval=15m", 10000);
+const GLOBAL_INDICES = [
+  { ticker: "^BVSP", symbol: "IBOV", name: "Ibovespa" },
+  { ticker: "^GSPC", symbol: "SP500", name: "S&P 500" },
+  { ticker: "^IXIC", symbol: "NASDAQ", name: "Nasdaq" },
+  { ticker: "^DJI", symbol: "DOW", name: "Dow Jones" },
+  { ticker: "^STOXX50E", symbol: "EUR50", name: "Euro Stoxx 50" },
+];
+
+async function fetchYahooIndex(ticker) {
+  const d = await getJson(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(ticker)}?range=1d&interval=15m`, 10000);
   const m = d.chart?.result?.[0]?.meta;
-  if (!m?.regularMarketPrice) throw new Error("Ibovespa indisponível");
+  if (!m?.regularMarketPrice) throw new Error(`${ticker} indisponível`);
   const prev = m.chartPreviousClose || m.previousClose || m.regularMarketPrice;
   return { value: m.regularMarketPrice, change: ((m.regularMarketPrice - prev) / prev) * 100 };
+}
+
+async function fetchIndices(env) {
+  const out = [];
+  const res = await Promise.allSettled(GLOBAL_INDICES.map((item) => fetchYahooIndex(item.ticker)));
+  res.forEach((r, i) => {
+    const item = GLOBAL_INDICES[i];
+    if (r.status === "fulfilled") {
+      out.push({ symbol: item.symbol, name: item.name, value: r.value.value, display: fmtPts(r.value.value), change: r.value.change });
+    }
+  });
+  if (!out.some((q) => q.symbol === "IBOV")) {
+    try {
+      const token = env.BRAPI_TOKEN ? `?token=${env.BRAPI_TOKEN}` : "";
+      const d = await getJson(`https://brapi.dev/api/quote/%5EBVSP${token}`, 10000);
+      const q = d.results?.[0];
+      if (q?.regularMarketPrice) {
+        out.unshift({ symbol: "IBOV", name: "Ibovespa", value: q.regularMarketPrice, display: fmtPts(q.regularMarketPrice), change: q.regularMarketChangePercent ?? 0 });
+      }
+    } catch (_) {}
+  }
+  return out;
+}
+
+async function backfillCurrencyHistory(env, pair, symbol, yahooTicker) {
+  try {
+    const cnt = await env.DB.prepare("SELECT COUNT(*) AS n FROM finance_history WHERE symbol=?").bind(symbol).first();
+    if ((cnt?.n || 0) >= 5) return;
+    let stmts = [];
+    try {
+      const arr = await getJson(`https://economia.awesomeapi.com.br/json/daily/${pair}/20`, 8000);
+      if (Array.isArray(arr) && arr.length) {
+        stmts = arr.reverse().map((it) => {
+          const val = parseFloat(it.bid);
+          const ts = Number(it.timestamp) * 1000;
+          if (!Number.isFinite(val) || !Number.isFinite(ts)) return null;
+          return env.DB.prepare("INSERT INTO finance_history (symbol,value,ts) VALUES (?,?,?)").bind(symbol, val, ts);
+        }).filter(Boolean);
+      }
+    } catch (_) {}
+    if (!stmts.length && yahooTicker) {
+      const y = await getJson(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(yahooTicker)}?range=1mo&interval=1d`, 8000);
+      const res = y.chart?.result?.[0];
+      const tsArr = res?.timestamp || [];
+      const closes = res?.indicators?.quote?.[0]?.close || [];
+      stmts = tsArr.map((sec, i) => {
+        const val = closes[i];
+        if (!Number.isFinite(val)) return null;
+        return env.DB.prepare("INSERT INTO finance_history (symbol,value,ts) VALUES (?,?,?)").bind(symbol, val, sec * 1000);
+      }).filter(Boolean);
+    }
+    if (stmts.length) await env.DB.batch(stmts);
+  } catch (_) {}
 }
 
 async function fetchStocks(env) {
@@ -264,27 +319,37 @@ async function fetchStocks(env) {
 async function runFinance(env) {
   const quotes = [];
   const problems = [];
+  const fxDefs = [
+    ["USDBRL", "USDBRL=X", "USD", "Dólar", 2],
+    ["EURBRL", "EURBRL=X", "EUR", "Euro", 2],
+    ["BTCBRL", "BTC-BRL", "BTC", "Bitcoin", 0],
+  ];
   try {
-    const d = await getJson("https://economia.awesomeapi.com.br/json/last/USD-BRL,EUR-BRL,BTC-BRL", 10000);
-    const map = [
-      ["USDBRL", "USD", "Dólar", 2],
-      ["EURBRL", "EUR", "Euro", 2],
-      ["BTCBRL", "BTC", "Bitcoin", 0],
-    ];
-    for (const [k, sym, name, dg] of map) {
+    const d = await getJson("https://economia.awesomeapi.com.br/json/last/USD-BRL,EUR-BRL,BTC-BRL", 8000);
+    for (const [k, _, sym, name, dg] of fxDefs) {
       const q = d[k];
       if (!q) continue;
       const v = parseFloat(q.bid);
       quotes.push({ symbol: sym, name, value: v, display: fmtBRL(v, dg), change: parseFloat(q.pctChange) || 0 });
     }
   } catch (e) {
-    problems.push("Câmbio: " + e.message);
+    problems.push("AwesomeAPI: " + e.message);
+  }
+  const missingFx = fxDefs.filter(([, , sym]) => !quotes.some((q) => q.symbol === sym));
+  if (missingFx.length) {
+    const res = await Promise.allSettled(missingFx.map(([, ySym]) => fetchYahooIndex(ySym)));
+    res.forEach((r, i) => {
+      const [, , sym, name, dg] = missingFx[i];
+      if (r.status === "fulfilled") {
+        quotes.push({ symbol: sym, name, value: r.value.value, display: fmtBRL(r.value.value, dg), change: r.value.change });
+      }
+    });
   }
   try {
-    const ib = await fetchIbovespa(env);
-    quotes.unshift({ symbol: "IBOV", name: "Ibovespa", value: ib.value, display: fmtPts(ib.value), change: ib.change });
+    const idxs = await fetchIndices(env);
+    quotes.unshift(...idxs);
   } catch (e) {
-    problems.push("Ibovespa: " + e.message);
+    problems.push("Índices: " + e.message);
   }
   let stocks = [];
   try {
@@ -296,8 +361,7 @@ async function runFinance(env) {
     await setJob(env, "finance", false, problems.join(" | ") || "Sem dados");
     return;
   }
-  // ordem fixa: IBOV, USD, BTC, EUR
-  const order = { IBOV: 0, USD: 1, BTC: 2, EUR: 3 };
+  const order = { IBOV: 0, USD: 1, SP500: 2, NASDAQ: 3, DOW: 4, EUR50: 5, BTC: 6, EUR: 7 };
   quotes.sort((a, b) => (order[a.symbol] ?? 9) - (order[b.symbol] ?? 9));
   const prev = (await kvGet(env, "finance"))?.value || {};
   const keepOld = (list, old) => {
@@ -310,9 +374,14 @@ async function runFinance(env) {
     updated_at: now(),
   });
   const t = now();
+  await Promise.all([
+    backfillCurrencyHistory(env, "USD-BRL", "USD", "USDBRL=X"),
+    backfillCurrencyHistory(env, "EUR-BRL", "EUR", "EURBRL=X"),
+    backfillCurrencyHistory(env, "BTC-BRL", "BTC", "BTC-BRL"),
+  ]);
   await env.DB.batch([
     ...quotes.map((q) => env.DB.prepare("INSERT INTO finance_history (symbol,value,ts) VALUES (?,?,?)").bind(q.symbol, q.value, t)),
-    env.DB.prepare("DELETE FROM finance_history WHERE ts < ?").bind(t - 3 * 86400e3),
+    env.DB.prepare("DELETE FROM finance_history WHERE ts < ?").bind(t - 25 * 86400e3),
   ]);
   await setJob(env, "finance", true, problems.length ? "Parcial: " + problems.join(" | ") : "OK");
 }
@@ -330,17 +399,43 @@ const WEATHER = {
 };
 
 async function getWeather(env, lat, lon, force = false) {
-  const la = Math.round(lat * 10) / 10;
-  const lo = Math.round(lon * 10) / 10;
-  const key = `weather:${la},${lo}`;
+  const la = Math.round(lat * 100) / 100;
+  const lo = Math.round(lon * 100) / 100;
+  const key = `weather:v3:${la},${lo}`;
   const cached = await kvGet(env, key);
   if (!force && cached && now() - cached.updated_at < 20 * 60e3) return cached.value;
   const d = await getJson(
-    `https://api.open-meteo.com/v1/forecast?latitude=${la}&longitude=${lo}&current=temperature_2m,weather_code,is_day,relative_humidity_2m,apparent_temperature&daily=temperature_2m_max,temperature_2m_min&forecast_days=1&timezone=auto`,
+    `https://api.open-meteo.com/v1/forecast?latitude=${la}&longitude=${lo}&current=temperature_2m,weather_code,is_day,relative_humidity_2m,apparent_temperature&hourly=temperature_2m,weather_code,precipitation_probability&daily=temperature_2m_max,temperature_2m_min,weather_code,precipitation_probability_max&forecast_days=7&timezone=auto`,
     10000
   );
   const c = d.current;
   const [desc, icon] = WEATHER[c.weather_code] || ["—", "cloud"];
+  const curHourPrefix = String(c.time || "").slice(0, 13);
+  const hTimes = d.hourly?.time || [];
+  let startIdx = hTimes.findIndex((t) => t.slice(0, 13) >= curHourPrefix);
+  if (startIdx < 0) startIdx = 0;
+  const hourly = [];
+  for (let i = startIdx; i < Math.min(startIdx + 12, hTimes.length); i++) {
+    const [, hIcon] = WEATHER[d.hourly?.weather_code?.[i]] || ["", "cloud"];
+    hourly.push({
+      time: String(hTimes[i]).slice(11, 16),
+      temp: Math.round(d.hourly?.temperature_2m?.[i] ?? c.temperature_2m),
+      rain: Math.round(d.hourly?.precipitation_probability?.[i] ?? 0),
+      icon: hIcon,
+    });
+  }
+  const dTimes = d.daily?.time || [];
+  const daily = dTimes.map((dt, i) => {
+    const [dDesc, dIcon] = WEATHER[d.daily?.weather_code?.[i]] || ["", "cloud"];
+    return {
+      date: dt,
+      max: Math.round(d.daily?.temperature_2m_max?.[i] ?? c.temperature_2m),
+      min: Math.round(d.daily?.temperature_2m_min?.[i] ?? c.temperature_2m),
+      rain: Math.round(d.daily?.precipitation_probability_max?.[i] ?? 0),
+      description: dDesc,
+      icon: dIcon,
+    };
+  });
   const w = {
     temp: Math.round(c.temperature_2m),
     feels: Math.round(c.apparent_temperature),
@@ -350,6 +445,8 @@ async function getWeather(env, lat, lon, force = false) {
     is_day: c.is_day === 1,
     max: Math.round(d.daily?.temperature_2m_max?.[0] ?? c.temperature_2m),
     min: Math.round(d.daily?.temperature_2m_min?.[0] ?? c.temperature_2m),
+    hourly,
+    daily,
     updated_at: now(),
   };
   await kvSet(env, key, w);
@@ -424,7 +521,7 @@ async function queryArticles(env, { categories, q, limit = 30, before, withImage
 
 async function financeData(env) {
   const f = (await kvGet(env, "finance"))?.value || { quotes: [], stocks: [] };
-  const since = now() - 30 * 3600e3;
+  const since = now() - 25 * 86400e3;
   const { results } = await env.DB.prepare("SELECT symbol, value FROM finance_history WHERE ts > ? ORDER BY ts ASC").bind(since).all();
   const hist = {};
   for (const r of results) (hist[r.symbol] ||= []).push(r.value);
@@ -452,11 +549,564 @@ async function weatherFor(env, url) {
   const la = parseFloat(url.searchParams.get("lat"));
   const lo = parseFloat(url.searchParams.get("lon"));
   const [dla, dlo] = defaultLatLon(env);
+  const targetLat = Number.isFinite(la) ? la : dla;
+  const targetLon = Number.isFinite(lo) ? lo : dlo;
   try {
-    return await getWeather(env, Number.isFinite(la) ? la : dla, Number.isFinite(lo) ? lo : dlo);
+    return await getWeather(env, targetLat, targetLon);
   } catch (e) {
-    return null;
+    try {
+      return await getWeather(env, dla, dlo);
+    } catch (_) {
+      return null;
+    }
   }
+}
+
+
+// ---------------------------------------------------------------- leitor interno
+
+function decodeEntities(str) {
+  return String(str || "")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&aacute;/gi, "á").replace(/&Aacute;/gi, "Á")
+    .replace(/&eacute;/gi, "é").replace(/&Eacute;/gi, "É")
+    .replace(/&iacute;/gi, "í").replace(/&Iacute;/gi, "Í")
+    .replace(/&oacute;/gi, "ó").replace(/&Oacute;/gi, "Ó")
+    .replace(/&uacute;/gi, "ú").replace(/&Uacute;/gi, "Ú")
+    .replace(/&atilde;/gi, "ã").replace(/&Atilde;/gi, "Ã")
+    .replace(/&otilde;/gi, "õ").replace(/&Otilde;/gi, "Õ")
+    .replace(/&acirc;/gi, "â").replace(/&ecirc;/gi, "ê").replace(/&ocirc;/gi, "ô")
+    .replace(/&ccedil;/gi, "ç").replace(/&Ccedil;/gi, "Ç")
+    .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)))
+    .replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCharCode(parseInt(h, 16)))
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function metaContent(html, keys) {
+  for (const k of keys) {
+    const re1 = new RegExp(`<meta[^>]+(?:property|name)=["']${k}["'][^>]+content=["']([^"']+)["']`, "i");
+    const m1 = html.match(re1);
+    if (m1) return decodeEntities(m1[1]);
+    const re2 = new RegExp(`<meta[^>]+content=["']([^"']+)["'][^>]+(?:property|name)=["']${k}["']`, "i");
+    const m2 = html.match(re2);
+    if (m2) return decodeEntities(m2[1]);
+  }
+  return "";
+}
+
+function hashStr(s) {
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0).toString(36);
+}
+
+async function readArticle(env, targetUrl) {
+  const key = `reader:${hashStr(targetUrl)}`;
+  const cached = await kvGet(env, key);
+  if (cached && now() - cached.updated_at < 12 * 3600e3) return cached.value;
+
+  const r = await fetchWithTimeout(targetUrl, {
+    headers: { Accept: "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8" },
+  }, 12000);
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  const html = await r.text();
+
+  const title = metaContent(html, ["og:title", "twitter:title"]) ||
+    decodeEntities((html.match(/<title[^>]*>([\s\S]*?)<\/title>/i) || [])[1] || "");
+  const image = metaContent(html, ["og:image", "twitter:image"]);
+  const author = metaContent(html, ["author", "article:author", "parsely-author"]);
+
+  const scope = (html.match(/<article\b[^>]*>([\s\S]*?)<\/article>/i) || [])[1]
+    || (html.match(/<main\b[^>]*>([\s\S]*?)<\/main>/i) || [])[1]
+    || html;
+
+  const cleaned = scope
+    .replace(/<(script|style|noscript|svg|nav|header|footer|aside|form)[^>]*>[\s\S]*?<\/\1>/gi, " ");
+
+  const rawPs = [...cleaned.matchAll(/<p\b[^>]*>([\s\S]*?)<\/p>/gi)]
+    .map((m) => decodeEntities(m[1].replace(/<[^>]+>/g, " ")))
+    .filter((t) => t.length >= 35 && !/^(leia também|veja também|publicidade|compartilhar|assine|cookies|todos os direitos)/i.test(t));
+
+  const paragraphs = rawPs.slice(0, 60);
+  const lower = html.toLowerCase();
+  const paywall = paragraphs.length < 2 ||
+    /exclusivo para assinantes|conteúdo exclusivo|faça login para continuar|assine o globo|assine agora/.test(lower);
+
+  const result = { url: targetUrl, title, image, author, paragraphs, paywall, updated_at: now() };
+  await kvSet(env, key, result);
+  return result;
+}
+
+
+const CURRENCY_MAP = {
+  USD: { ticker: "USDBRL=X", name: "Dólar", dg: 2 },
+  EUR: { ticker: "EURBRL=X", name: "Euro", dg: 2 },
+  BTC: { ticker: "BTC-BRL", name: "Bitcoin", dg: 0 },
+  GBP: { ticker: "GBPBRL=X", name: "Libra", dg: 2 },
+  ARS: { ticker: "ARSBRL=X", name: "Peso Arg.", dg: 4 },
+  JPY: { ticker: "JPYBRL=X", name: "Iene", dg: 4 },
+  CAD: { ticker: "CADBRL=X", name: "Dólar Can.", dg: 2 },
+  CHF: { ticker: "CHFBRL=X", name: "Franco Suíço", dg: 2 },
+};
+
+const RANGE_MAP = {
+  today: { range: "1d", interval: "15m" },
+  "7d": { range: "5d", interval: "1h" },
+  "30d": { range: "1mo", interval: "1d" },
+  "90d": { range: "3mo", interval: "1d" },
+  "1y": { range: "1y", interval: "1wk" },
+};
+
+async function getCurrencyHistory(env, symbol, rangeKey) {
+  const sym = String(symbol || "USD").toUpperCase();
+  const rk = RANGE_MAP[rangeKey] ? rangeKey : "today";
+  const cacheKey = `cur_hist:${sym}:${rk}`;
+  const cached = await kvGet(env, cacheKey);
+  if (cached && now() - cached.updated_at < 10 * 60e3) return cached.value;
+
+  const metaDef = CURRENCY_MAP[sym] || { ticker: sym.includes("=") || sym.includes("-") ? sym : `${sym}BRL=X`, name: sym, dg: 2 };
+  const cfg = RANGE_MAP[rk];
+  const y = await getJson(
+    `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(metaDef.ticker)}?range=${cfg.range}&interval=${cfg.interval}`,
+    10000
+  );
+  const res = y.chart?.result?.[0];
+  const m = res?.meta;
+  if (!m?.regularMarketPrice) throw new Error("Moeda indisponível");
+  const pts = (res?.indicators?.quote?.[0]?.close || []).filter((v) => Number.isFinite(v));
+  const value = m.regularMarketPrice;
+  const base = rk === "today" ? (m.chartPreviousClose || m.previousClose || pts[0] || value) : (pts[0] || m.chartPreviousClose || value);
+  const change = base ? ((value - base) / base) * 100 : 0;
+  const allPts = pts.length ? pts : [value];
+  const min = Math.min(...allPts, value);
+  const max = Math.max(...allPts, value);
+  const out = {
+    symbol: sym,
+    name: metaDef.name,
+    range: rk,
+    value,
+    display: fmtBRL(value, metaDef.dg),
+    change,
+    min,
+    max,
+    points: allPts.slice(-60),
+    updated_at: now(),
+  };
+  await kvSet(env, cacheKey, out);
+  return out;
+}
+
+const DEFAULT_TEAM_NAMES = [
+  "Flamengo", "Palmeiras", "Botafogo", "Corinthians", "Sao Paulo", "Atletico Mineiro",
+  "Cruzeiro", "Gremio", "Internacional", "Vasco da Gama", "Fluminense", "Bahia",
+  "Fortaleza", "Santos", "Red Bull Bragantino", "Vitoria", "Athletico Paranaense",
+  "Coritiba", "Goias", "Ceara", "Sport Recife", "Real Madrid", "Barcelona",
+  "Manchester City", "Arsenal", "Liverpool", "Paris Saint-Germain"
+];
+
+async function fetchBadgeForTeam(name) {
+  try {
+    const d = await getJson(`https://www.thesportsdb.com/api/v1/json/3/searchteams.php?t=${encodeURIComponent(name)}`, 6000);
+    const t = (d.teams || []).find((x) => /soccer/i.test(x.strSport || "")) || d.teams?.[0];
+    return t?.strBadge || t?.strTeamBadge || "";
+  } catch (_) {
+    return "";
+  }
+}
+
+async function getTeamBadges(env) {
+  const cached = await kvGet(env, "sports:badges:v1");
+  if (cached && now() - cached.updated_at < 14 * 86400e3 && Object.keys(cached.value || {}).length >= 15) {
+    return cached.value;
+  }
+  const map = { ...(cached?.value || {}) };
+  const missing = DEFAULT_TEAM_NAMES.filter((n) => !map[n]).slice(0, 12);
+  if (missing.length) {
+    const res = await Promise.allSettled(missing.map((n) => fetchBadgeForTeam(n)));
+    res.forEach((r, i) => {
+      if (r.status === "fulfilled" && r.value) map[missing[i]] = r.value;
+    });
+    await kvSet(env, "sports:badges:v1", map);
+  }
+  return map;
+}
+
+
+const SOCCER_LEAGUES = [
+  { slug: "bra.1", label: "Brasileirão" },
+  { slug: "uefa.champions", label: "Champions" },
+  { slug: "eng.1", label: "Premier League" },
+  { slug: "esp.1", label: "La Liga" },
+];
+
+async function getSportsMatches(env) {
+  const cached = await kvGet(env, "sports:matches:v1");
+  if (cached && now() - cached.updated_at < 3 * 60e3) return cached.value;
+
+  const res = await Promise.allSettled(
+    SOCCER_LEAGUES.map((lg) =>
+      getJson(`https://site.api.espn.com/apis/site/v2/sports/soccer/${lg.slug}/scoreboard?lang=pt`, 8000)
+    )
+  );
+  const matches = [];
+  res.forEach((r, i) => {
+    if (r.status !== "fulfilled") return;
+    const lg = SOCCER_LEAGUES[i];
+    for (const ev of r.value?.events || []) {
+      const comp = ev.competitions?.[0];
+      const comps = comp?.competitors || [];
+      const home = comps.find((c) => c.homeAway === "home") || comps[0];
+      const away = comps.find((c) => c.homeAway === "away") || comps[1];
+      if (!home || !away) continue;
+      const st = comp?.status?.type || {};
+      matches.push({
+        id: String(ev.id || `${lg.slug}_${matches.length}`),
+        league: lg.label,
+        home: home.team?.shortDisplayName || home.team?.displayName || "",
+        home_logo: home.team?.logo || "",
+        home_score: String(home.score ?? ""),
+        away: away.team?.shortDisplayName || away.team?.displayName || "",
+        away_logo: away.team?.logo || "",
+        away_score: String(away.score ?? ""),
+        state: st.state || "pre",
+        status_text: st.shortDetail || st.detail || "",
+        date_iso: ev.date || "",
+      });
+    }
+  });
+  const rank = { in: 0, pre: 1, post: 2 };
+  matches.sort((a, b) => (rank[a.state] ?? 9) - (rank[b.state] ?? 9));
+  const out = matches.slice(0, 24);
+  await kvSet(env, "sports:matches:v1", out);
+  return out;
+}
+
+
+// ---------------------------------------------------------------- Harpia Pro (v0.6 — revisado)
+
+let proSchemaReady = false;
+
+async function ensureProSchema(env) {
+  if (proSchemaReady) return;
+  const db = env.DB;
+  await db.batch([
+    db.prepare(`CREATE TABLE IF NOT EXISTS subscribers (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      email TEXT NOT NULL UNIQUE,
+      access_code TEXT NOT NULL UNIQUE,
+      plan TEXT NOT NULL DEFAULT 'pro',
+      status TEXT NOT NULL DEFAULT 'active',
+      expires_at INTEGER NOT NULL,
+      active_device_id TEXT DEFAULT '',
+      device_label TEXT DEFAULT '',
+      token_version INTEGER NOT NULL DEFAULT 1,
+      device_switch_count INTEGER NOT NULL DEFAULT 0,
+      last_device_switch_at INTEGER NOT NULL DEFAULT 0,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    )`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS pro_posts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      title TEXT NOT NULL,
+      body TEXT NOT NULL,
+      tag TEXT NOT NULL DEFAULT 'Radar Pro',
+      created_at INTEGER NOT NULL
+    )`),
+  ]);
+  proSchemaReady = true;
+}
+
+function generateAccessCode() {
+  const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  const bytes = new Uint8Array(12);
+  crypto.getRandomValues(bytes);
+  let p1 = "", p2 = "", p3 = "";
+  for (let i = 0; i < 4; i++) p1 += alphabet[bytes[i] % alphabet.length];
+  for (let i = 4; i < 8; i++) p2 += alphabet[bytes[i] % alphabet.length];
+  for (let i = 8; i < 12; i++) p3 += alphabet[bytes[i] % alphabet.length];
+  return `HRPA-${p1}-${p2}-${p3}`;
+}
+
+function toB64Url(bytes) {
+  let s = "";
+  for (let i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
+  return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function fromB64Url(str) {
+  const pad = str.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (str.length % 4)) % 4);
+  const bin = atob(pad);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+async function getProHmacKey(env) {
+  const secret = env.PRO_SECRET || env.ADMIN_KEY || "harpia-pro-default-secret";
+  return crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign", "verify"]
+  );
+}
+
+async function signProToken(env, subId, deviceId, tokenVersion) {
+  const payload = JSON.stringify({ sub: subId, dev: deviceId, tv: tokenVersion, iat: now() });
+  const pB64 = toB64Url(new TextEncoder().encode(payload));
+  const key = await getProHmacKey(env);
+  const sig = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(pB64));
+  return `${pB64}.${toB64Url(new Uint8Array(sig))}`;
+}
+
+async function verifyProToken(env, token, expectedDeviceId = null) {
+  if (!token || typeof token !== "string" || !token.includes(".")) {
+    return { valid: false, reason: "MISSING_TOKEN" };
+  }
+  const [pB64, sB64] = token.split(".");
+  if (!pB64 || !sB64) return { valid: false, reason: "MALFORMED_TOKEN" };
+  try {
+    const key = await getProHmacKey(env);
+    const ok = await crypto.subtle.verify("HMAC", key, fromB64Url(sB64), new TextEncoder().encode(pB64));
+    if (!ok) return { valid: false, reason: "INVALID_SIGNATURE" };
+    const payload = JSON.parse(new TextDecoder().decode(fromB64Url(pB64)));
+    if (!payload.sub || !payload.dev) return { valid: false, reason: "INVALID_PAYLOAD" };
+    if (expectedDeviceId && payload.dev !== expectedDeviceId) return { valid: false, reason: "DEVICE_MISMATCH" };
+
+    const row = await env.DB.prepare("SELECT * FROM subscribers WHERE id = ?").bind(payload.sub).first();
+    if (!row) return { valid: false, reason: "NOT_FOUND" };
+    if (row.status !== "active") return { valid: false, reason: "SUSPENDED", subscriber: row };
+    if (Number(row.expires_at) <= now()) return { valid: false, reason: "EXPIRED", subscriber: row };
+    if (!row.active_device_id || row.active_device_id !== payload.dev || Number(row.token_version) !== Number(payload.tv)) {
+      return { valid: false, reason: "SESSION_REVOKED", subscriber: row };
+    }
+    return { valid: true, subscriber: row };
+  } catch (_) {
+    return { valid: false, reason: "VERIFY_ERROR" };
+  }
+}
+
+function subEffectiveStatus(row) {
+  if (row.status === "suspended") return "suspended";
+  if (Number(row.expires_at) <= now()) return "expired";
+  return "active";
+}
+
+async function checkRateLimit(env, ip) {
+  const key = `rl:pro:${ip || "unknown"}`;
+  const rec = (await kvGet(env, key))?.value;
+  const windowMs = 15 * 60e3;
+  if (rec && now() - rec.start < windowMs) {
+    if (rec.count >= 8) return false;
+    await kvSet(env, key, { start: rec.start, count: rec.count + 1 });
+    return true;
+  }
+  await kvSet(env, key, { start: now(), count: 1 });
+  return true;
+}
+
+async function handleProPublic(env, request, url, path) {
+  const privateHeaders = { "Cache-Control": "private, no-store", Vary: "X-Pro-Token" };
+  await ensureProSchema(env);
+
+  if (path === "/api/pro/activate" && request.method === "POST") {
+    const ip = request.headers.get("CF-Connecting-IP") || "anon";
+    const allowed = await checkRateLimit(env, ip);
+    if (!allowed) return json({ ok: false, error: "Muitas tentativas. Aguarde alguns minutos." }, 429, privateHeaders);
+
+    const b = await readBody(request);
+    const identifier = String(b.identifier || "").trim();
+    const deviceId = String(b.device_id || "").trim();
+    const deviceLabel = String(b.device_label || "Android").trim().slice(0, 80);
+    if (!identifier || !deviceId) return json({ ok: false, error: "Informe o e-mail ou código de acesso." }, 400, privateHeaders);
+
+    const sub = await env.DB.prepare(
+      "SELECT * FROM subscribers WHERE LOWER(email) = LOWER(?) OR UPPER(access_code) = UPPER(?) LIMIT 1"
+    ).bind(identifier, identifier).first();
+
+    if (!sub) return json({ ok: false, error: "E-mail ou código inválido." }, 401, privateHeaders);
+    if (sub.status !== "active") return json({ ok: false, error: "Assinatura suspensa. Fale com o suporte." }, 403, privateHeaders);
+    if (Number(sub.expires_at) <= now()) {
+      return json({ ok: false, error: "Assinatura vencida. Renove para reativar.", expired: true, expires_at: Number(sub.expires_at) }, 403, privateHeaders);
+    }
+
+    const switching = Boolean(sub.active_device_id && sub.active_device_id !== deviceId);
+    let switchCount = Number(sub.device_switch_count || 0);
+    let lastSwitch = Number(sub.last_device_switch_at || 0);
+    if (now() - lastSwitch > 30 * 86400e3) switchCount = 0;
+
+    if (switching && switchCount >= 3) {
+      return json(
+        { ok: false, error: "Limite de trocas de aparelho no mês atingido. Peça liberação no suporte.", reason: "SWITCH_LIMIT_REACHED" },
+        403,
+        privateHeaders
+      );
+    }
+
+    const newTv = switching ? Number(sub.token_version || 1) + 1 : Number(sub.token_version || 1);
+    const newSwitchCount = switching ? switchCount + 1 : switchCount;
+    const newLastSwitch = switching ? now() : lastSwitch;
+
+    await env.DB.prepare(
+      "UPDATE subscribers SET active_device_id=?, device_label=?, token_version=?, device_switch_count=?, last_device_switch_at=?, updated_at=? WHERE id=?"
+    ).bind(deviceId, deviceLabel, newTv, newSwitchCount, newLastSwitch, now(), sub.id).run();
+
+    const token = await signProToken(env, sub.id, deviceId, newTv);
+    return json({
+      ok: true,
+      active: true,
+      token,
+      email: sub.email,
+      plan: sub.plan,
+      expires_at: Number(sub.expires_at),
+      server_now: now(),
+      replaced_previous_device: switching,
+    }, 200, privateHeaders);
+  }
+
+  if (path === "/api/pro/status" && request.method === "GET") {
+    const token = url.searchParams.get("token") || request.headers.get("X-Pro-Token") || "";
+    const deviceId = url.searchParams.get("device_id") || null;
+    const check = await verifyProToken(env, token, deviceId);
+    if (!check.valid) {
+      return json({ active: false, reason: check.reason, server_now: now() }, 200, privateHeaders);
+    }
+    return json({
+      active: true,
+      email: check.subscriber.email,
+      plan: check.subscriber.plan,
+      expires_at: Number(check.subscriber.expires_at),
+      server_now: now(),
+    }, 200, privateHeaders);
+  }
+
+  if (path === "/api/pro/posts" && request.method === "GET") {
+    const token = request.headers.get("X-Pro-Token") || "";
+    const check = token ? await verifyProToken(env, token) : { valid: false, reason: "MISSING_TOKEN" };
+    const isPro = check.valid;
+    const { results } = await env.DB.prepare("SELECT id, title, body, tag, created_at FROM pro_posts ORDER BY created_at DESC LIMIT 40").all();
+    const posts = (results || []).map((p) => ({
+      id: p.id,
+      title: p.title,
+      tag: p.tag,
+      created_at: p.created_at,
+      locked: !isPro,
+      preview: String(p.body || "").slice(0, 140),
+      body: isPro ? p.body : "",
+    }));
+    return json({ is_pro: isPro, reason: isPro ? null : check.reason, posts }, 200, privateHeaders);
+  }
+
+  return null;
+}
+
+async function handleProAdmin(env, request, path) {
+  await ensureProSchema(env);
+  const m = request.method;
+
+  if (path === "/admin/subscribers" && m === "GET") {
+    const { results } = await env.DB.prepare("SELECT * FROM subscribers ORDER BY updated_at DESC LIMIT 200").all();
+    return json({ subscribers: (results || []).map((r) => ({ ...r, effective_status: subEffectiveStatus(r) })) });
+  }
+
+  if (path === "/admin/subscribers" && m === "POST") {
+    const b = await readBody(request);
+    const email = String(b.email || "").trim().toLowerCase();
+    const days = Math.max(1, parseInt(b.days ?? 30, 10) || 30);
+    if (!email || !email.includes("@")) return err("E-mail inválido");
+    const t = now();
+    const existing = await env.DB.prepare("SELECT * FROM subscribers WHERE LOWER(email)=LOWER(?)").bind(email).first();
+    if (existing) {
+      const base = Number(existing.expires_at) > t ? Number(existing.expires_at) : t;
+      const newExp = base + days * 86400e3;
+      await env.DB.prepare("UPDATE subscribers SET status='active', expires_at=?, updated_at=? WHERE id=?").bind(newExp, t, existing.id).run();
+      const upd = await env.DB.prepare("SELECT * FROM subscribers WHERE id=?").bind(existing.id).first();
+      return json({ renewed: true, subscriber: { ...upd, effective_status: subEffectiveStatus(upd) } });
+    }
+    const code = generateAccessCode();
+    const exp = t + days * 86400e3;
+    const ins = await env.DB.prepare(
+      "INSERT INTO subscribers (email, access_code, plan, status, expires_at, created_at, updated_at) VALUES (?, ?, 'pro', 'active', ?, ?, ?) RETURNING id"
+    ).bind(email, code, exp, t, t).first();
+    const created = await env.DB.prepare("SELECT * FROM subscribers WHERE id=?").bind(ins.id).first();
+    return json({ renewed: false, subscriber: { ...created, effective_status: subEffectiveStatus(created) } }, 201);
+  }
+
+  const sm = path.match(/^\/admin\/subscribers\/(\d+)$/);
+  if (sm) {
+    const id = Number(sm[1]);
+    if (m === "DELETE") {
+      await env.DB.prepare("DELETE FROM subscribers WHERE id=?").bind(id).run();
+      return json({ ok: true });
+    }
+    if (m === "PUT") {
+      const cur = await env.DB.prepare("SELECT * FROM subscribers WHERE id=?").bind(id).first();
+      if (!cur) return err("Assinante não encontrado", 404);
+      const b = await readBody(request);
+      const t = now();
+      let status = cur.status;
+      let exp = Number(cur.expires_at);
+      let devId = cur.active_device_id;
+      let devLabel = cur.device_label;
+      let tv = Number(cur.token_version || 1);
+      let sc = Number(cur.device_switch_count || 0);
+
+      if (b.action === "suspend") { status = "suspended"; tv++; }
+      if (b.action === "activate") { status = "active"; }
+      if (b.action === "renew") {
+        const days = Math.max(1, parseInt(b.days ?? 30, 10) || 30);
+        exp = (exp > t ? exp : t) + days * 86400e3;
+        status = "active";
+      }
+      if (b.action === "reset_device") {
+        devId = "";
+        devLabel = "";
+        tv++;
+        sc = 0;
+      }
+
+      await env.DB.prepare(
+        "UPDATE subscribers SET status=?, expires_at=?, active_device_id=?, device_label=?, token_version=?, device_switch_count=?, updated_at=? WHERE id=?"
+      ).bind(status, exp, devId, devLabel, tv, sc, t, id).run();
+      const upd = await env.DB.prepare("SELECT * FROM subscribers WHERE id=?").bind(id).first();
+      return json({ subscriber: { ...upd, effective_status: subEffectiveStatus(upd) } });
+    }
+  }
+
+  if (path === "/admin/pro/posts" && m === "GET") {
+    const { results } = await env.DB.prepare("SELECT * FROM pro_posts ORDER BY created_at DESC LIMIT 60").all();
+    return json({ posts: results || [] });
+  }
+
+  if (path === "/admin/pro/posts" && m === "POST") {
+    const b = await readBody(request);
+    const title = String(b.title || "").trim().slice(0, 160);
+    const body = String(b.body || "").trim().slice(0, 8000);
+    const tag = String(b.tag || "Radar Pro").trim().slice(0, 40);
+    if (!title || !body) return err("Título e conteúdo são obrigatórios");
+    const ins = await env.DB.prepare("INSERT INTO pro_posts (title, body, tag, created_at) VALUES (?, ?, ?, ?) RETURNING id")
+      .bind(title, body, tag, now()).first();
+    const created = await env.DB.prepare("SELECT * FROM pro_posts WHERE id=?").bind(ins.id).first();
+    return json({ post: created }, 201);
+  }
+
+  const pm = path.match(/^\/admin\/pro\/posts\/(\d+)$/);
+  if (pm && m === "DELETE") {
+    await env.DB.prepare("DELETE FROM pro_posts WHERE id=?").bind(Number(pm[1])).run();
+    return json({ ok: true });
+  }
+
+  return null;
 }
 
 // ---------------------------------------------------------------- rotas
@@ -501,13 +1151,170 @@ async function handlePublic(env, url, path) {
     });
     return json({ items }, 200, { "Cache-Control": "public, max-age=60" });
   }
+  if (path === "/api/currency/history") {
+    const sym = (url.searchParams.get("symbol") || "USD").trim().toUpperCase();
+    const range = (url.searchParams.get("range") || "today").trim();
+    try {
+      return json(await getCurrencyHistory(env, sym, range), 200, { "Cache-Control": "public, max-age=60" });
+    } catch (e) {
+      return err(String(e.message || e), 502);
+    }
+  }
+  if (path === "/api/sports/matches") {
+    try {
+      return json({ items: await getSportsMatches(env) }, 200, { "Cache-Control": "public, max-age=60" });
+    } catch (_) {
+      return json({ items: [] });
+    }
+  }
+  if (path === "/api/sports/badges") {
+    const badges = await getTeamBadges(env);
+    return json({ badges }, 200, { "Cache-Control": "public, max-age=3600" });
+  }
+  if (path === "/api/sports/teams") {
+    const q = (url.searchParams.get("q") || "").trim();
+    if (q.length < 2) return json({ results: [] });
+    try {
+      const d = await getJson(`https://www.thesportsdb.com/api/v1/json/3/searchteams.php?t=${encodeURIComponent(q)}`, 8000);
+      const results = (d.teams || [])
+        .filter((t) => /soccer/i.test(t.strSport || ""))
+        .slice(0, 10)
+        .map((t) => ({
+          name: t.strTeam,
+          league: t.strLeague || t.strCountry || "Futebol",
+          badge: t.strBadge || t.strTeamBadge || "",
+        }));
+      return json({ results });
+    } catch (_) {
+      return json({ results: [] });
+    }
+  }
+  if (path === "/api/finance/search") {
+    const q = (url.searchParams.get("q") || "").trim();
+    if (q.length < 2) return json({ results: [] });
+    try {
+      const d = await getJson(`https://query2.finance.yahoo.com/v1/finance/search?q=${encodeURIComponent(q)}&quotesCount=10&newsCount=0`, 8000);
+      const results = (d.quotes || [])
+        .filter((x) => x.symbol && (x.shortname || x.longname))
+        .map((x) => ({
+          symbol: x.symbol,
+          name: x.shortname || x.longname || x.symbol,
+          exchange: x.exchDisp || x.exchange || "",
+          type: x.quoteType || "",
+        }));
+      return json({ results });
+    } catch (_) {
+      return json({ results: [] });
+    }
+  }
   if (path === "/api/finance") {
+    const extraRaw = (url.searchParams.get("extra") || "").trim();
+    const extraSyms = extraRaw ? extraRaw.split(",").map((s) => s.trim()).filter(Boolean).slice(0, 10) : [];
     const [fin, news] = await Promise.all([financeData(env), queryArticles(env, { categories: FINANCE_CATEGORIES, limit: 20 })]);
+    const have = new Set(fin.quotes.map((q) => q.symbol));
+    const toFetch = extraSyms.filter((s) => !have.has(s));
+    if (toFetch.length) {
+      const res = await Promise.allSettled(toFetch.map(async (s) => {
+        const y = await getJson(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(s)}?range=5d&interval=1d`, 8000);
+        const r = y.chart?.result?.[0];
+        const m = r?.meta;
+        if (!m?.regularMarketPrice) return null;
+        const prev = m.chartPreviousClose || m.previousClose || m.regularMarketPrice;
+        const pts = (r?.indicators?.quote?.[0]?.close || []).filter((v) => Number.isFinite(v));
+        const cur = m.currency === "BRL" ? fmtBRL(m.regularMarketPrice, 2) : (m.instrumentType === "INDEX" ? fmtPts(m.regularMarketPrice) : `${m.currency || ""} ${Number(m.regularMarketPrice).toFixed(2)}`.trim());
+        return {
+          symbol: s,
+          name: m.shortName || m.symbol || s,
+          value: m.regularMarketPrice,
+          display: cur,
+          change: ((m.regularMarketPrice - prev) / prev) * 100,
+          points: pts,
+        };
+      }));
+      res.forEach((r) => { if (r.status === "fulfilled" && r.value) fin.quotes.push(r.value); });
+    }
     return json({ ...fin, news }, 200, { "Cache-Control": "public, max-age=60" });
+  }
+  if (path === "/api/geocode") {
+    const q = (url.searchParams.get("q") || "").trim();
+    if (q.length < 2) return json({ results: [] });
+    try {
+      const d = await getJson(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}&count=6&language=pt&format=json`, 8000);
+      const results = (d.results || []).map((r) => ({
+        name: r.name,
+        state: r.admin1 || "",
+        country: r.country_code || "",
+        lat: r.latitude,
+        lon: r.longitude,
+      }));
+      return json({ results });
+    } catch (_) {
+      return json({ results: [] });
+    }
   }
   if (path === "/api/weather") {
     const w = await weatherFor(env, url);
     return w ? json(w) : err("Clima indisponível", 503);
+  }
+  if (path === "/api/article") {
+    const targetUrl = (url.searchParams.get("url") || "").trim();
+    if (!/^https?:\/\//i.test(targetUrl)) return err("URL inválida");
+    try {
+      return json(await readArticle(env, targetUrl));
+    } catch (e) {
+      return json({ url: targetUrl, title: "", image: "", author: "", paragraphs: [], paywall: true, error: String(e.message || e) });
+    }
+  }
+  if (path === "/api/update") {
+    const target = url.searchParams.get("target") === "admin" ? "admin" : "app";
+    const rel = (await kvGet(env, `release:${target}`))?.value || null;
+    if (!rel) return json({ target, version_code: 0, version_name: "", notes: "", download_url: "" });
+    return json({
+      target,
+      version_code: Number(rel.version_code || 0),
+      version_name: rel.version_name || "",
+      notes: rel.notes || "",
+      download_url: `${url.origin}/api/download/${target}`,
+      updated_at: rel.updated_at || 0,
+    });
+  }
+  const dlMatch = path.match(/^\/api\/download\/(app|admin)$/);
+  if (dlMatch) {
+    const target = dlMatch[1];
+    const r2Key = `harpia-noticias-${target}.apk`;
+    if (env.RELEASES_BUCKET) {
+      const obj = await env.RELEASES_BUCKET.get(r2Key);
+      if (obj) {
+        return new Response(obj.body, {
+          headers: {
+            "Content-Type": "application/vnd.android.package-archive",
+            "Content-Disposition": `attachment; filename="${r2Key}"`,
+            ...CORS,
+          },
+        });
+      }
+    }
+    const rel = (await kvGet(env, `release:${target}`))?.value;
+    if (!rel || (!rel.asset_api_url && !rel.download_url)) return err("Release não encontrada", 404);
+    if (env.GITHUB_TOKEN && rel.asset_api_url) {
+      const gh = await fetch(rel.asset_api_url, {
+        headers: {
+          Authorization: `Bearer ${env.GITHUB_TOKEN}`,
+          Accept: "application/octet-stream",
+          "User-Agent": "HarpiaNoticias-Worker",
+        },
+        redirect: "follow",
+      });
+      if (!gh.ok) return err(`Erro ao baixar release (${gh.status})`, 502);
+      return new Response(gh.body, {
+        headers: {
+          "Content-Type": "application/vnd.android.package-archive",
+          "Content-Disposition": `attachment; filename="${r2Key}"`,
+          ...CORS,
+        },
+      });
+    }
+    return Response.redirect(rel.download_url, 302);
   }
   if (path === "/api/push") {
     const since = Number(url.searchParams.get("since") || 0);
@@ -568,6 +1375,11 @@ async function handleAdmin(env, request, url, path) {
   if (!env.ADMIN_KEY) return err("ADMIN_KEY não configurada no Worker", 500);
   if (key !== env.ADMIN_KEY) return err("Chave de admin inválida", 401);
   const m = request.method;
+
+  if (path.startsWith("/admin/subscribers") || path.startsWith("/admin/pro/")) {
+    const proAdm = await handleProAdmin(env, request, path);
+    if (proAdm) return proAdm;
+  }
 
   if (path === "/admin/status" && m === "GET") return json(await adminStatus(env));
 
@@ -698,6 +1510,27 @@ async function handleAdmin(env, request, url, path) {
     return json({ ok: true, id: r.id });
   }
 
+  if (path === "/admin/release" && m === "GET") {
+    const [appRel, admRel] = await Promise.all([kvGet(env, "release:app"), kvGet(env, "release:admin")]);
+    return json({ app: appRel?.value || null, admin: admRel?.value || null });
+  }
+
+  if (path === "/admin/release" && m === "POST") {
+    const b = await readBody(request);
+    const target = b.target === "admin" ? "admin" : "app";
+    const info = {
+      target,
+      version_code: Number(b.version_code || 0),
+      version_name: String(b.version_name || "").trim(),
+      notes: String(b.notes || "").trim(),
+      download_url: String(b.download_url || "").trim(),
+      asset_api_url: String(b.asset_api_url || "").trim(),
+      updated_at: now(),
+    };
+    await kvSet(env, `release:${target}`, info);
+    return json({ ok: true, release: info });
+  }
+
   return err("Rota não encontrada", 404);
 }
 
@@ -709,6 +1542,10 @@ export default {
     try {
       await ensureSchema(env);
       if (path.startsWith("/admin")) return await handleAdmin(env, request, url, path);
+      if (path.startsWith("/api/pro/")) {
+        const proRes = await handleProPublic(env, request, url, path);
+        if (proRes) return proRes;
+      }
       if (request.method === "GET") {
         // primeira execução: popula em segundo plano
         const res = await handlePublic(env, url, path);
