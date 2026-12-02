@@ -92,7 +92,6 @@ fun ProfileScreen(
     val themeMode = Store.themeMode.value
     val fontScale = Store.fontScale.value
     val hideRead = Store.hideRead.value
-    val updateChannel = Store.updateChannel.value
     val activeAlertsCount = Store.priceAlerts.count { it.enabled }
     val favTeamsCount = Store.favoriteTeams.value.size
 
@@ -216,6 +215,38 @@ fun ProfileScreen(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Ocultar notícias já lidas", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
                         Switch(checked = hideRead, onCheckedChange = { Store.setHideRead(it) })
+                    }
+                }
+            }
+        }
+
+        // 3a. Definição de Campeonatos
+        item {
+            val selLeagues = Store.selectedLeagues.value
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = LocalNewsColors.current.card,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp).fillMaxWidth(),
+            ) {
+                Column(Modifier.padding(18.dp)) {
+                    Text("Campeonatos", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.height(4.dp))
+                    Text("Escolha quais ligas aparecem nos cards de jogos", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.height(10.dp))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Store.ALL_LEAGUES.forEach { (slug, label) ->
+                            val sel = slug in selLeagues
+                            FilterChip(
+                                selected = sel,
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    Store.toggleLeague(slug)
+                                },
+                                label = { Text(label) },
+                                leadingIcon = checkIcon(sel),
+                                shape = RoundedCornerShape(50),
+                            )
+                        }
                     }
                 }
             }
@@ -382,36 +413,20 @@ fun ProfileScreen(
                         )
                         if (BuildConfig.ENABLE_SELF_UPDATE) {
                             TextButton(onClick = {
-                                updateMsg = "Verificando ($updateChannel)..."
+                                updateMsg = "Verificando..."
                                 scope.launch {
-                                    val upd = runCatching { Api.checkUpdate("app", updateChannel) }.getOrNull()
+                                    val upd = runCatching { Api.checkUpdate("app") }.getOrNull()
                                     if (upd != null && upd.versionCode > BuildConfig.VERSION_CODE) {
                                         updateMsg = ""
                                         updateInfo = upd
                                     } else {
-                                        updateMsg = "Você já está na última versão ($updateChannel)."
+                                        updateMsg = "Você já está na última versão."
                                     }
                                 }
                             }) { Text("Verificar") }
                         }
                     }
-                    if (BuildConfig.ENABLE_SELF_UPDATE) {
-                        Spacer(Modifier.height(8.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("Canal", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
-                            listOf("stable" to "Lançamento", "beta" to "Beta", "alpha" to "Alpha").forEach { (ch, lbl) ->
-                                FilterChip(
-                                    selected = updateChannel == ch,
-                                    onClick = {
-                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        Store.setUpdateChannel(ch)
-                                    },
-                                    label = { Text(lbl, fontSize = 11.sp) },
-                                    shape = RoundedCornerShape(50),
-                                )
-                            }
-                        }
-                    }
+
                     if (updateMsg.isNotBlank()) {
                         Text(updateMsg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                     }

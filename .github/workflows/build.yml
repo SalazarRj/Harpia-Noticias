@@ -67,6 +67,8 @@ jobs:
           if [ -n "${{ secrets.MP_ACCESS_TOKEN }}" ]; then printf '%s' "${{ secrets.MP_ACCESS_TOKEN }}" | npx wrangler secret put MP_ACCESS_TOKEN; fi
           if [ -n "${{ secrets.MP_WEBHOOK_SECRET }}" ]; then printf '%s' "${{ secrets.MP_WEBHOOK_SECRET }}" | npx wrangler secret put MP_WEBHOOK_SECRET; fi
           if [ -n "${{ secrets.MP_CHECKOUT_URL }}" ]; then printf '%s' "${{ secrets.MP_CHECKOUT_URL }}" | npx wrangler secret put MP_CHECKOUT_URL; fi
+          if [ -n "${{ secrets.AZURE_TTS_KEY }}" ]; then printf '%s' "${{ secrets.AZURE_TTS_KEY }}" | npx wrangler secret put AZURE_TTS_KEY; fi
+          if [ -n "${{ secrets.AZURE_TTS_REGION }}" ]; then printf '%s' "${{ secrets.AZURE_TTS_REGION }}" | npx wrangler secret put AZURE_TTS_REGION; fi
           URL="$(grep -oE 'https://[A-Za-z0-9.-]+\.workers\.dev' deploy.log | head -1)"
           echo "url=$URL" >> "$GITHUB_OUTPUT"
           echo "### Worker publicado: $URL" >> "$GITHUB_STEP_SUMMARY"

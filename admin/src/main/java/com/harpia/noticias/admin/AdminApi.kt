@@ -63,6 +63,7 @@ data class Subscriber(
     val effectiveStatus: String,
     val expiresAt: Long,
     val deviceLabel: String,
+    val channel: String = "stable",
 )
 
 data class AdminProConfig(
@@ -276,8 +277,13 @@ object AdminApi {
         return (0 until arr.length()).map { i -> parseSubscriber(arr.getJSONObject(i)) }
     }
 
-    suspend fun createOrRenewSubscriber(email: String, days: Int, plan: String = "vip"): Subscriber {
-        val j = call("POST", "/admin/subscribers", JSONObject().put("email", email).put("days", days).put("plan", plan))
+    suspend fun createOrRenewSubscriber(email: String, days: Int, plan: String = "vip", channel: String = "stable"): Subscriber {
+        val j = call("POST", "/admin/subscribers", JSONObject().put("email", email).put("days", days).put("plan", plan).put("channel", channel))
+        return parseSubscriber(j.getJSONObject("subscriber"))
+    }
+
+    suspend fun setSubscriberChannel(id: Long, channel: String): Subscriber {
+        val j = call("PUT", "/admin/subscribers/$id", JSONObject().put("action", "set_channel").put("channel", channel))
         return parseSubscriber(j.getJSONObject("subscriber"))
     }
 
@@ -401,6 +407,7 @@ object AdminApi {
         effectiveStatus = o.optString("effective_status", o.optString("status")),
         expiresAt = o.optLong("expires_at"),
         deviceLabel = o.optString("device_label"),
+        channel = o.optString("channel", "stable").ifBlank { "stable" },
     )
 
     suspend fun checkUpdate(): AdminUpdateInfo? = withContext(Dispatchers.IO) {

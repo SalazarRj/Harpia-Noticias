@@ -79,12 +79,13 @@ import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-fun NewsScreen(title: String, state: NewsState, onOpen: (Article) -> Unit) {
+fun NewsScreen(title: String, state: NewsState, onOpen: (Article) -> Unit, onOpenMatch: (SportMatch) -> Unit = {}) {
     LaunchedEffect(state) { if (!state.loadedOnce) state.load() }
     var searching by rememberSaveable { mutableStateOf(state.query.isNotBlank()) }
     var draft by rememberSaveable { mutableStateOf(state.query) }
     var showTeamDialog by remember { mutableStateOf(false) }
     var showStandingsDialog by remember { mutableStateOf(false) }
+    var showLeaguesDialog by remember { mutableStateOf(false) }
     var quickFilter by rememberSaveable { mutableStateOf("all") } // all | today | saved
     val haptic = LocalHapticFeedback.current
     val focus = LocalFocusManager.current
@@ -105,6 +106,33 @@ fun NewsScreen(title: String, state: NewsState, onOpen: (Article) -> Unit) {
             val fetched = runCatching { Api.teamBadges() }.getOrDefault(emptyMap())
             if (fetched.isNotEmpty()) Store.saveTeamBadges(fetched)
         }
+    }
+
+    if (showLeaguesDialog) {
+        val selLeagues = Store.selectedLeagues.value
+        AlertDialog(
+            onDismissRequest = { showLeaguesDialog = false },
+            title = { Text("Campeonatos exibidos") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Escolha quais campeonatos aparecem nos cards de jogos na Home e em Esportes:",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Store.ALL_LEAGUES.forEach { (slug, label) ->
+                        val active = slug in selLeagues
+                        FilterChip(
+                            selected = active,
+                            onClick = { Store.toggleLeague(slug) },
+                            label = { Text(label) },
+                            shape = RoundedCornerShape(50),
+                        )
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showLeaguesDialog = false }) { Text("Pronto") } },
+        )
     }
 
     if (showStandingsDialog) {
@@ -448,10 +476,18 @@ fun NewsScreen(title: String, state: NewsState, onOpen: (Article) -> Unit) {
             ) {
                 if (isSports && matches.isNotEmpty() && state.query.isBlank()) {
                     item(key = "matches_strip") {
+                        val (ordered, focusIdx) = remember(matches, Store.selectedLeagues.value, favTeams) {
+                            orderMatchesWithFocus(matches, Store.selectedLeagues.value, favTeams)
+                        }
+                        val rowState = rememberLazyListState()
+                        LaunchedEffect(ordered.size, focusIdx) {
+                            if (focusIdx in ordered.indices) rowState.scrollToItem(focusIdx)
+                        }
                         Column(Modifier.padding(bottom = 4.dp)) {
                             Row(
                                 Modifier.fillMaxWidth().padding(bottom = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
                                 Text(
                                     "Agenda e placares",
@@ -461,14 +497,20 @@ fun NewsScreen(title: String, state: NewsState, onOpen: (Article) -> Unit) {
                                 )
                                 FilterChip(
                                     selected = false,
+                                    onClick = { showLeaguesDialog = true },
+                                    label = { Text("Ligas", fontSize = 12.sp) },
+                                    shape = RoundedCornerShape(50),
+                                )
+                                FilterChip(
+                                    selected = false,
                                     onClick = { showStandingsDialog = true },
                                     label = { Text("Tabela", fontSize = 12.sp) },
                                     leadingIcon = { Icon(Icons.Outlined.Leaderboard, null, Modifier.size(16.dp)) },
                                     shape = RoundedCornerShape(50),
                                 )
                             }
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                items(matches, key = { it.id }) { m -> MatchCard(m) }
+                            LazyRow(state = rowState, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                items(ordered, key = { it.id }) { m -> MatchCard(m, onOpenMatch) }
                             }
                         }
                     }
@@ -535,11 +577,37 @@ private fun TeamCrest(abbr: String, primaryHex: Long, secondaryHex: Long, badgeU
     }
 }
 
+fun orderMatchesWithFocus(
+    matches: List<SportMatch>,
+    selectedLeagues: Set<String>,
+    favTeams: Set<String>,
+): Pair<List<SportMatch>, Int> {
+    val filtered = matches.filter { it.leagueSlug.isBlank() || it.leagueSlug in selectedLeagues }
+        .ifEmpty { matches }
+    fun priority(m: SportMatch): Int {
+        val isFav = favTeams.any { t -> m.home.contains(t, true) || m.away.contains(t, true) }
+        val isBr = m.leagueSlug.startsWith("bra.") || m.leagueSlug == "conmebol.libertadores"
+        return (if (isFav) 0 else 2) + (if (isBr) 0 else 1)
+    }
+    val finished = filtered.filter { it.state == "post" }.sortedBy { priority(it) }
+    val live = filtered.filter { it.state == "in" }.sortedBy { priority(it) }
+    val upcoming = filtered.filter { it.state != "post" && it.state != "in" }.sortedBy { priority(it) }
+    val ordered = finished + live + upcoming
+    // Foco inicial sempre no 1º jogo AO VIVO (ou 1º próximo se não houver ao vivo); encerrados ficam à esquerda!
+    val focusIdx = when {
+        live.isNotEmpty() -> finished.size
+        upcoming.isNotEmpty() -> finished.size
+        else -> 0
+    }
+    return ordered to focusIdx
+}
+
 @Composable
-fun MatchCard(m: SportMatch) {
+fun MatchCard(m: SportMatch, onClick: (SportMatch) -> Unit = {}) {
     val live = m.state == "in"
     val headerLabel = if (m.stage.isNotBlank()) "${m.league} · ${m.stage}" else m.league
     Surface(
+        onClick = { onClick(m) },
         shape = RoundedCornerShape(18.dp),
         color = LocalNewsColors.current.card,
         modifier = Modifier.width(236.dp).height(118.dp),

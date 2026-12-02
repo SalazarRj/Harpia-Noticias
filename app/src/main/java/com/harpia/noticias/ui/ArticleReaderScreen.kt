@@ -1,7 +1,12 @@
 package com.harpia.noticias.ui
 
 import android.annotation.SuppressLint
+import android.media.MediaPlayer
 import android.speech.tts.TextToSpeech
+import android.speech.tts.Voice
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
+import java.io.File
 import android.speech.tts.UtteranceProgressListener
 import android.webkit.WebChromeClient
 import android.webkit.WebView
@@ -92,15 +97,19 @@ fun ArticleReaderScreen(
     val bodySize = (17 + fontScale * 2).sp
     val bodyLine = (26 + fontScale * 3).sp
 
-    // Text-to-Speech ("Ouvir matéria")
+    // Text-to-Speech Híbrido: tenta voz Neural no Worker (se online e configurada) -> fallback automático para Google TTS Alta Qualidade!
+    val scope = rememberCoroutineScope()
     var ttsReady by remember { mutableStateOf(false) }
     var showAudioBar by remember { mutableStateOf(false) }
     var speaking by remember { mutableStateOf(false) }
+    var usingNeural by remember { mutableStateOf(false) }
     var currentChunk by remember { mutableIntStateOf(0) }
     var speechRate by remember { mutableFloatStateOf(1.0f) }
+    val voiceGender = Store.ttsVoiceGender.value
     val speeds = listOf(1.0f, 1.25f, 1.5f, 2.0f)
 
     var ttsRef by remember { mutableStateOf<TextToSpeech?>(null) }
+    var mediaPlayerRef by remember { mutableStateOf<MediaPlayer?>(null) }
 
     val speechChunks = remember(body, article) {
         val b = body
@@ -109,35 +118,97 @@ fun ArticleReaderScreen(
         listOf(t) + ps
     }
 
-    fun speakFrom(idx: Int, rate: Float = speechRate) {
-        val engine = ttsRef ?: return
-        if (!ttsReady || speechChunks.isEmpty()) return
-        val start = idx.coerceIn(0, speechChunks.lastIndex)
-        engine.stop()
-        engine.setSpeechRate(rate)
-        speaking = true
-        showAudioBar = true
-        currentChunk = start
-        for (i in start until speechChunks.size) {
-            val mode = if (i == start) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
-            engine.speak(speechChunks[i], mode, null, "chunk_$i")
+    fun selectBestGoogleVoice(engine: TextToSpeech, gender: String) {
+        runCatching {
+            val ptVoices = engine.voices.orEmpty().filter {
+                it.locale.language.equals("pt", true) && it.locale.country.equals("BR", true)
+            }
+            if (ptVoices.isEmpty()) return
+            // Prefer neural/network or highest quality voices; distinguish male/female hints in Google TTS names
+            val sorted = ptVoices.sortedByDescending { v ->
+                var score = v.quality
+                val n = v.name.lowercase()
+                if (!v.isNetworkConnectionRequired) score += 20
+                if (gender == "male" && (n.contains("-ptd-") || n.contains("-pte-") || n.contains("male") || n.contains("b-"))) score += 150
+                if (gender == "female" && (n.contains("-pta-") || n.contains("-ptc-") || n.contains("female") || n.contains("a-"))) score += 150
+                score
+            }
+            engine.voice = sorted.first()
         }
     }
 
     fun stopSpeech(hideBar: Boolean = false) {
         ttsRef?.stop()
+        runCatching { mediaPlayerRef?.stop(); mediaPlayerRef?.release() }
+        mediaPlayerRef = null
         speaking = false
+        usingNeural = false
         if (hideBar) {
             showAudioBar = false
             currentChunk = 0
         }
     }
 
+    fun speakLocalFrom(idx: Int, rate: Float, gender: String) {
+        val engine = ttsRef ?: return
+        if (!ttsReady || speechChunks.isEmpty()) return
+        val start = idx.coerceIn(0, speechChunks.lastIndex)
+        engine.stop()
+        selectBestGoogleVoice(engine, gender)
+        engine.setPitch(if (gender == "male") 0.94f else 1.0f)
+        engine.setSpeechRate(rate)
+        usingNeural = false
+        speaking = true
+        showAudioBar = true
+        currentChunk = start
+        for (i in start until speechChunks.size) {
+            val mode = if (i == start) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
+            engine.speak(speechChunks[i], mode, null, "chunk_$i")
+            if (i < speechChunks.lastIndex) {
+                engine.playSilentUtterance(320L, TextToSpeech.QUEUE_ADD, "pause_$i")
+            }
+        }
+    }
+
+    fun speakFrom(idx: Int, rate: Float = speechRate, gender: String = Store.ttsVoiceGender.value) {
+        if (speechChunks.isEmpty()) return
+        val start = idx.coerceIn(0, speechChunks.lastIndex)
+        stopSpeech(false)
+        showAudioBar = true
+        speaking = true
+        currentChunk = start
+        scope.launch {
+            val combined = speechChunks.drop(start).joinToString(". ")
+            val mp3 = Api.neuralTts(combined, gender, rate)
+            if (mp3 != null && mp3.isNotEmpty() && speaking) {
+                val f = File(context.cacheDir, "tts_neural.mp3").apply { writeBytes(mp3) }
+                runCatching {
+                    val mp = MediaPlayer().apply {
+                        setDataSource(f.absolutePath)
+                        setOnCompletionListener {
+                            speaking = false
+                            usingNeural = false
+                        }
+                        prepare()
+                        start()
+                    }
+                    mediaPlayerRef = mp
+                    usingNeural = true
+                }.onFailure {
+                    speakLocalFrom(start, rate, gender)
+                }
+            } else if (speaking) {
+                speakLocalFrom(start, rate, gender)
+            }
+        }
+    }
+
     DisposableEffect(context) {
         var engine: TextToSpeech? = null
-        engine = TextToSpeech(context.applicationContext) { status ->
+        val listener = TextToSpeech.OnInitListener { status ->
             if (status == TextToSpeech.SUCCESS) {
                 engine?.language = Locale("pt", "BR")
+                engine?.let { selectBestGoogleVoice(it, Store.ttsVoiceGender.value) }
                 engine?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(utteranceId: String?) {
                         val idx = utteranceId?.removePrefix("chunk_")?.toIntOrNull()
@@ -157,8 +228,13 @@ fun ArticleReaderScreen(
                 ttsReady = true
             }
         }
+        // Força motor Google TTS (muito mais natural que o motor padrão da Samsung) com fallback automático
+        engine = runCatching { TextToSpeech(context.applicationContext, listener, "com.google.android.tts") }
+            .getOrElse { TextToSpeech(context.applicationContext, listener) }
         ttsRef = engine
         onDispose {
+            runCatching { mediaPlayerRef?.stop(); mediaPlayerRef?.release() }
+            mediaPlayerRef = null
             engine.stop()
             engine.shutdown()
             ttsRef = null
@@ -267,7 +343,7 @@ fun ArticleReaderScreen(
                             }
                             Column(Modifier.weight(1f)) {
                                 Text(
-                                    if (speaking) "Ouvindo matéria" else "Leitura pausada",
+                                    if (speaking) (if (usingNeural) "Voz Neural HD" else "Ouvindo matéria") else "Leitura pausada",
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.SemiBold,
                                 )
@@ -277,6 +353,17 @@ fun ArticleReaderScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
+                            FilterChip(
+                                selected = voiceGender == "male",
+                                onClick = {
+                                    val nextG = if (voiceGender == "male") "female" else "male"
+                                    Store.setTtsVoiceGender(nextG)
+                                    if (speaking) speakFrom(currentChunk, speechRate, nextG)
+                                },
+                                label = { Text(if (voiceGender == "male") "Masc" else "Fem", fontSize = 11.sp, fontWeight = FontWeight.SemiBold) },
+                                shape = RoundedCornerShape(50),
+                            )
+                            Spacer(Modifier.width(4.dp))
                             FilterChip(
                                 selected = speechRate > 1.0f,
                                 onClick = {

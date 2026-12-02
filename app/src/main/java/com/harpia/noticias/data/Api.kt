@@ -97,6 +97,16 @@ data class StandingsData(
     val leagues: List<Pair<String, String>>,
 )
 
+data class MatchEvent(val clock: String, val kind: String, val side: String, val player: String)
+data class MatchStat(val label: String, val home: String, val away: String)
+data class MatchDetail(
+    val id: String,
+    val leagueSlug: String,
+    val venue: String,
+    val events: List<MatchEvent>,
+    val stats: List<MatchStat>,
+)
+
 data class ProConfig(
     val freeMaxAlerts: Int = 2,
     val freeMaxTeams: Int = 1,
@@ -413,8 +423,41 @@ object Api {
         )
     }
 
-    suspend fun checkUpdate(target: String = "app", channel: String = Store.updateChannel.value): UpdateInfo? {
-        val j = get("/api/update?target=${enc(target)}&channel=${enc(channel)}")
+    suspend fun matchDetail(leagueSlug: String, eventId: String): MatchDetail {
+        val j = get("/api/sports/match?league=${enc(leagueSlug.ifBlank { "bra.1" })}&id=${enc(eventId)}")
+        val ea = j.optJSONArray("events") ?: JSONArray()
+        val events = (0 until ea.length()).mapNotNull { i ->
+            val o = ea.optJSONObject(i) ?: return@mapNotNull null
+            MatchEvent(o.optString("clock"), o.optString("kind"), o.optString("side"), o.optString("player"))
+        }
+        val sa = j.optJSONArray("stats") ?: JSONArray()
+        val stats = (0 until sa.length()).mapNotNull { i ->
+            val o = sa.optJSONObject(i) ?: return@mapNotNull null
+            MatchStat(o.optString("label"), o.optString("home"), o.optString("away"))
+        }
+        return MatchDetail(j.optString("id", eventId), j.optString("league_slug", leagueSlug), j.optString("venue"), events, stats)
+    }
+
+    suspend fun neuralTts(text: String, voice: String = "female", rate: Float = 1.0f): ByteArray? = withContext(Dispatchers.IO) {
+        runCatching {
+            val conn = URL(base() + "/api/tts").openConnection() as HttpURLConnection
+            try {
+                conn.requestMethod = "POST"
+                conn.connectTimeout = 5_000
+                conn.readTimeout = 12_000
+                conn.doOutput = true
+                conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                val payload = JSONObject().put("text", text.take(2400)).put("voice", voice).put("rate", rate.toDouble())
+                conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+                if (conn.responseCode in 200..299) conn.inputStream.use { it.readBytes() } else null
+            } finally {
+                conn.disconnect()
+            }
+        }.getOrNull()
+    }
+
+    suspend fun checkUpdate(target: String = "app"): UpdateInfo? {
+        val j = get("/api/update?target=${enc(target)}&device_id=${enc(Store.deviceId())}")
         val code = j.optInt("version_code", 0)
         val url = j.optString("download_url")
         if (code <= 0 || url.isBlank()) return null

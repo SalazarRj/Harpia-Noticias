@@ -1,7 +1,9 @@
 package com.harpia.noticias.ui
 
 import android.annotation.SuppressLint
+import android.graphics.Color as AndroidColor
 import android.webkit.WebChromeClient
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.Canvas
@@ -15,6 +17,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -56,6 +59,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.harpia.noticias.data.HourlyForecast
 import com.harpia.noticias.data.Store
 import com.harpia.noticias.data.Weather
+import java.text.SimpleDateFormat
 import java.util.Locale
 
 @SuppressLint("SetJavaScriptEnabled")
@@ -69,7 +73,7 @@ fun WeatherDetailScreen(
     val city = Store.manualCity.value.ifBlank { "Sua localização" }
     val effLat = lat ?: -22.7592
     val effLon = lon ?: -43.4511
-    var radarLayer by remember { mutableStateOf("radar") } // radar | rain | wind
+    var radarMode by remember { mutableStateOf("radar") } // radar | satellite
 
     val gradientColors = when {
         weather == null -> listOf(Color(0xFF1A2A44), Color(0xFF0E1624))
@@ -83,14 +87,14 @@ fun WeatherDetailScreen(
         Modifier
             .fillMaxSize()
             .background(Brush.verticalGradient(gradientColors))
-            .statusBarsPadding(),
+            .statusBarsPadding()
+            .navigationBarsPadding(),
     ) {
         LazyColumn(
             Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            // Top bar
             item {
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
@@ -105,7 +109,6 @@ fun WeatherDetailScreen(
                 }
             }
 
-            // Hero temp block
             item {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 4.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -135,7 +138,6 @@ fun WeatherDetailScreen(
                 }
             }
 
-            // Severe alert banner if active
             weather?.alert?.let { al ->
                 item {
                     val bg = when (al.level) {
@@ -165,7 +167,6 @@ fun WeatherDetailScreen(
                 }
             }
 
-            // Hourly forecast + smooth temperature curve
             if (weather != null && weather.hourly.isNotEmpty()) {
                 item {
                     Surface(
@@ -200,7 +201,6 @@ fun WeatherDetailScreen(
                     }
                 }
 
-                // Rain probability bars (like Samsung Weather bottom card)
                 item {
                     Surface(
                         shape = RoundedCornerShape(22.dp),
@@ -242,7 +242,7 @@ fun WeatherDetailScreen(
                 }
             }
 
-            // Live Storm / Rain Radar Map (Free Windy Radar Embed centered on user's coordinates)
+            // Live Animated Storm Radar (Leaflet 2D + CartoDB Dark + RainViewer API — nunca fica branco!)
             item {
                 Surface(
                     shape = RoundedCornerShape(22.dp),
@@ -257,23 +257,21 @@ fun WeatherDetailScreen(
                         }
                         Spacer(Modifier.height(8.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            listOf("radar" to "Tempestade", "rain" to "Chuva", "wind" to "Vento").forEach { (key, lbl) ->
+                            listOf("radar" to "Chuva / Tempestade", "satellite" to "Satélite / Nuvens").forEach { (key, lbl) ->
                                 FilterChip(
-                                    selected = radarLayer == key,
-                                    onClick = { radarLayer = key },
+                                    selected = radarMode == key,
+                                    onClick = { radarMode = key },
                                     label = { Text(lbl, fontSize = 12.sp) },
                                     shape = RoundedCornerShape(50),
                                 )
                             }
                         }
                         Spacer(Modifier.height(10.dp))
-                        val latStr = String.format(Locale.US, "%.4f", effLat)
-                        val lonStr = String.format(Locale.US, "%.4f", effLon)
-                        val radarUrl = "https://embed.windy.com/embed2.html?lat=$latStr&lon=$lonStr&detailLat=$latStr&detailLon=$lonStr&width=650&height=420&zoom=9&level=surface&overlay=$radarLayer&product=radar&menu=&message=true&marker=true&calendar=now&pressure=&type=map&location=coordinates&detail=&metricWind=km%2Fh&metricTemp=%C2%B0C&radarRange=-1"
+                        val radarHtml = remember(effLat, effLon, radarMode) { buildRadarHtml(effLat, effLon, radarMode) }
                         Box(
                             Modifier
                                 .fillMaxWidth()
-                                .height(300.dp)
+                                .height(310.dp)
                                 .clip(RoundedCornerShape(16.dp))
                                 .background(Color(0xFF0B1220)),
                         ) {
@@ -281,15 +279,21 @@ fun WeatherDetailScreen(
                                 modifier = Modifier.fillMaxSize(),
                                 factory = { ctx ->
                                     WebView(ctx).apply {
+                                        setBackgroundColor(AndroidColor.parseColor("#0B1220"))
                                         settings.javaScriptEnabled = true
                                         settings.domStorageEnabled = true
+                                        settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
                                         webViewClient = WebViewClient()
                                         webChromeClient = WebChromeClient()
-                                        loadUrl(radarUrl)
+                                        tag = radarMode
+                                        loadDataWithBaseURL("https://tilecache.rainviewer.com/", radarHtml, "text/html", "utf-8", null)
                                     }
                                 },
                                 update = { view ->
-                                    if (view.url != radarUrl) view.loadUrl(radarUrl)
+                                    if (view.tag != radarMode) {
+                                        view.tag = radarMode
+                                        view.loadDataWithBaseURL("https://tilecache.rainviewer.com/", radarHtml, "text/html", "utf-8", null)
+                                    }
                                 },
                             )
                         }
@@ -297,7 +301,6 @@ fun WeatherDetailScreen(
                 }
             }
 
-            // 7-day forecast
             if (weather != null && weather.daily.isNotEmpty()) {
                 item {
                     Surface(
@@ -307,9 +310,9 @@ fun WeatherDetailScreen(
                     ) {
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text("Próximos 7 dias", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-                            weather.daily.forEach { day ->
+                            weather.daily.forEachIndexed { idx, day ->
                                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                    Text(day.date, color = Color.White, fontWeight = FontWeight.Medium, fontSize = 13.sp, modifier = Modifier.width(82.dp))
+                                    Text(formatDayLabel(day.date, idx), color = Color.White, fontWeight = FontWeight.Medium, fontSize = 13.sp, modifier = Modifier.width(86.dp))
                                     Text(weatherEmoji(day.icon), fontSize = 18.sp)
                                     Spacer(Modifier.width(8.dp))
                                     Text("${day.rain}%", color = Color(0xFF93C5FD), fontSize = 12.sp, modifier = Modifier.width(38.dp))
@@ -323,6 +326,97 @@ fun WeatherDetailScreen(
             }
         }
     }
+}
+
+private fun formatDayLabel(isoDate: String, index: Int): String {
+    if (index == 0) return "Hoje"
+    if (index == 1) return "Amanhã"
+    return runCatching {
+        val dt = SimpleDateFormat("yyyy-MM-dd", Locale.US).parse(isoDate)
+        val out = SimpleDateFormat("EEE dd/MM", Locale("pt", "BR")).format(dt!!)
+        out.replaceFirstChar { it.uppercase() }
+    }.getOrDefault(isoDate)
+}
+
+private fun buildRadarHtml(lat: Double, lon: Double, mode: String): String {
+    val latStr = String.format(Locale.US, "%.4f", lat)
+    val lonStr = String.format(Locale.US, "%.4f", lon)
+    return """<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>
+  html, body, #map { margin:0; padding:0; width:100%; height:100%; background:#0B1220; font-family:system-ui,sans-serif; }
+  .hud { position:fixed; bottom:10px; left:10px; right:10px; z-index:999; display:flex; align-items:center; gap:8px;
+         background:rgba(11,18,32,0.86); border:1px solid rgba(255,255,255,0.16); border-radius:999px; padding:6px 12px; color:#fff; }
+  .btn { background:#2563EB; border:none; color:#fff; border-radius:999px; padding:5px 12px; font-size:12px; font-weight:700; }
+  .ts { font-size:12px; color:#cbd5e1; flex:1; text-align:right; }
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div class="hud">
+  <button id="toggle" class="btn">Pausar</button>
+  <span id="status" class="ts">Carregando radar...</span>
+</div>
+<script>
+  const map = L.map('map', { zoomControl: false, attributionControl: false }).setView([$latStr, $lonStr], 8);
+  L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', { maxZoom: 14 }).addTo(map);
+  L.circleMarker([$latStr, $lonStr], { radius: 7, color: '#ffffff', weight: 2, fillColor: '#38BDF8', fillOpacity: 1 }).addTo(map);
+
+  let layers = [];
+  let times = [];
+  let idx = 0;
+  let playing = true;
+  let timer = null;
+  const statusEl = document.getElementById('status');
+  const btn = document.getElementById('toggle');
+
+  function fmtTime(sec) {
+    const d = new Date(sec * 1000);
+    return d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+  }
+
+  function showFrame(n) {
+    if (!layers.length) return;
+    layers.forEach((l, i) => l.setOpacity(i === n ? 0.72 : 0));
+    statusEl.textContent = (n === layers.length - 1 ? 'Agora · ' : '') + fmtTime(times[n]);
+  }
+
+  btn.onclick = () => {
+    playing = !playing;
+    btn.textContent = playing ? 'Pausar' : 'Rodar';
+  };
+
+  fetch('https://api.rainviewer.com/public/weather-maps.json')
+    .then(r => r.json())
+    .then(data => {
+      const host = data.host || 'https://tilecache.rainviewer.com';
+      const frames = '$mode' === 'satellite'
+        ? (data.satellite && data.satellite.infrared ? data.satellite.infrared.slice(-8) : [])
+        : ((data.radar && data.radar.past ? data.radar.past.slice(-6) : []).concat(data.radar && data.radar.nowcast ? data.radar.nowcast.slice(0, 3) : []));
+      if (!frames.length) { statusEl.textContent = 'Sem frames no momento'; return; }
+      frames.forEach(f => {
+        const suffix = '$mode' === 'satellite' ? '/256/{z}/{x}/{y}/0/0_0.png' : '/256/{z}/{x}/{y}/2/1_1.png';
+        const l = L.tileLayer(host + f.path + suffix, { opacity: 0, maxZoom: 12 }).addTo(map);
+        layers.push(l);
+        times.push(f.time);
+      });
+      idx = layers.length - 1;
+      showFrame(idx);
+      timer = setInterval(() => {
+        if (!playing || !layers.length) return;
+        idx = (idx + 1) % layers.length;
+        showFrame(idx);
+      }, 750);
+    })
+    .catch(() => { statusEl.textContent = 'Radar indisponível agora'; });
+</script>
+</body>
+</html>"""
 }
 
 @Composable

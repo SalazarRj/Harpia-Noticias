@@ -55,6 +55,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.harpia.noticias.data.Api
 import com.harpia.noticias.data.Article
+import com.harpia.noticias.data.SportMatch
 import com.harpia.noticias.data.UpdateDialog
 import com.harpia.noticias.data.UpdateInfo
 import com.harpia.noticias.data.Store
@@ -72,6 +73,7 @@ import com.harpia.noticias.ui.NewsTheme
 import com.harpia.noticias.ui.ArticleReaderScreen
 import com.harpia.noticias.ui.ProScreen
 import com.harpia.noticias.ui.ProfileScreen
+import com.harpia.noticias.ui.MatchDetailScreen
 import com.harpia.noticias.ui.WeatherDetailScreen
 import com.harpia.noticias.ui.openLink
 
@@ -126,6 +128,7 @@ private fun NewsRoot(deepIntent: Intent?, onDeepIntentConsumed: () -> Unit) {
     var showPro by rememberSaveable { mutableStateOf(false) }
     var showWeather by rememberSaveable { mutableStateOf(false) }
     var readingArticle by remember { mutableStateOf<Article?>(null) }
+    var selectedMatch by remember { mutableStateOf<SportMatch?>(null) }
     var updateInfo by remember { mutableStateOf<UpdateInfo?>(null) }
     var lastAutoRefresh by remember { mutableStateOf(0L) }
     var expandWeatherSignal by remember { mutableIntStateOf(0) }
@@ -266,9 +269,10 @@ private fun NewsRoot(deepIntent: Intent?, onDeepIntentConsumed: () -> Unit) {
 
     val onOpen: (Article) -> Unit = { Store.markArticleOpened(it); readingArticle = it }
 
-    BackHandler(enabled = readingArticle != null || showWeather || showPro || showProfile || tab != 0) {
+    BackHandler(enabled = readingArticle != null || selectedMatch != null || showWeather || showPro || showProfile || tab != 0) {
         when {
             readingArticle != null -> readingArticle = null
+            selectedMatch != null -> selectedMatch = null
             showWeather -> showWeather = false
             showPro -> showPro = false
             showProfile -> showProfile = false
@@ -282,6 +286,11 @@ private fun NewsRoot(deepIntent: Intent?, onDeepIntentConsumed: () -> Unit) {
 
     readingArticle?.let { art ->
         ArticleReaderScreen(article = art, onBack = { readingArticle = null })
+        return
+    }
+
+    selectedMatch?.let { m ->
+        MatchDetailScreen(match = m, onBack = { selectedMatch = null })
         return
     }
 
@@ -338,11 +347,36 @@ private fun NewsRoot(deepIntent: Intent?, onDeepIntentConsumed: () -> Unit) {
     ) { pad ->
         Box(Modifier.fillMaxSize().padding(pad)) {
             when (tab) {
-                0 -> HomeScreen(home, hasLocation, expandWeatherSignal = expandWeatherSignal, onProfile = { showProfile = true }, onPro = { showPro = true }, onOpen = onOpen, onOpenWeather = { showWeather = true }, onRequestLocation = {
+                0 -> HomeScreen(home, hasLocation, expandWeatherSignal = expandWeatherSignal, onProfile = { showProfile = true }, onPro = { showPro = true }, onOpen = onOpen,
+                    onOpenWeather = { showWeather = true },
+                    onOpenMatch = { selectedMatch = it },
+                    onAlertClick = { al ->
+                        when {
+                            al.expandWeather -> showWeather = true
+                            al.deepTab == "finance" -> tab = 3
+                            al.deepTab == "sports" -> tab = 2
+                            al.link.isNotBlank() -> onOpen(
+                                Article(
+                                    id = System.currentTimeMillis(),
+                                    title = al.title,
+                                    link = al.link,
+                                    summary = al.body,
+                                    image = "",
+                                    category = "Geral",
+                                    published = al.timestamp,
+                                    pinned = false,
+                                    source = "Harpia Notícias",
+                                    brand = "Harpia",
+                                    color = "#2962FF",
+                                )
+                            )
+                        }
+                    },
+                    onRequestLocation = {
                     locationLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
                 })
                 1 -> NewsScreen("Notícias e Esportes", news, onOpen)
-                2 -> NewsScreen("Esportes", sports, onOpen)
+                2 -> NewsScreen("Esportes", sports, onOpen, onOpenMatch = { selectedMatch = it })
                 else -> FinanceScreen(finance, onOpen)
             }
         }

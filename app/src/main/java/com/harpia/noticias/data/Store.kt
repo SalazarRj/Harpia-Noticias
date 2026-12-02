@@ -29,6 +29,18 @@ data class PriceAlert(
     val enabled: Boolean = true,
 )
 
+data class AlertHistoryItem(
+    val id: String,
+    val kind: String, // weather | price | match | news
+    val title: String,
+    val body: String,
+    val link: String = "",
+    val deepTab: String = "home",
+    val expandWeather: Boolean = false,
+    val timestamp: Long = System.currentTimeMillis(),
+    val read: Boolean = false,
+)
+
 /** Preferências locais: servidor, salvos, tópicos, moedas, alertas e times favoritos. */
 object Store {
     private lateinit var prefs: SharedPreferences
@@ -94,6 +106,17 @@ object Store {
     val emailDigestOn = mutableStateOf(true)
     val themeMode = mutableStateOf("system")
     val updateChannel = mutableStateOf("stable")
+    val ALL_LEAGUES = listOf(
+        "bra.1" to "Brasileirão",
+        "bra.copa_do_brasil" to "Copa do Brasil",
+        "conmebol.libertadores" to "Libertadores",
+        "uefa.champions" to "Champions",
+        "eng.1" to "Premier League",
+        "esp.1" to "La Liga",
+    )
+    val selectedLeagues = mutableStateOf<Set<String>>(ALL_LEAGUES.map { it.first }.toSet())
+    val ttsVoiceGender = mutableStateOf("female")
+    val alertHistory = mutableStateListOf<AlertHistoryItem>()
     val fontScale = mutableStateOf(0) // -1=A-, 0=Padrão, 1=A+
     val hideRead = mutableStateOf(false)
     val HOME_SHELF_OPTIONS = listOf("Esportes", "Finanças", "Brasil", "Tecnologia", "Mundo", "Futebol", "F1", "Economia", "Mercados")
@@ -159,6 +182,28 @@ object Store {
         emailDigestOn.value = prefs.getBoolean("email_digest_on", true)
         themeMode.value = prefs.getString("theme_mode", "system").orEmpty().ifBlank { "system" }
         updateChannel.value = prefs.getString("update_channel", "stable").orEmpty().ifBlank { "stable" }
+        selectedLeagues.value = prefs.getStringSet("selected_leagues", null)?.toSet()?.takeIf { it.isNotEmpty() } ?: ALL_LEAGUES.map { it.first }.toSet()
+        ttsVoiceGender.value = prefs.getString("tts_voice_gender", "female").orEmpty().ifBlank { "female" }
+        alertHistory.clear()
+        runCatching {
+            val arr = JSONArray(prefs.getString("alert_history", "[]"))
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                alertHistory.add(
+                    AlertHistoryItem(
+                        id = o.optString("id"),
+                        kind = o.optString("kind", "news"),
+                        title = o.optString("title"),
+                        body = o.optString("body"),
+                        link = o.optString("link"),
+                        deepTab = o.optString("deep_tab", "home"),
+                        expandWeather = o.optBoolean("expand_weather", false),
+                        timestamp = o.optLong("ts", 0L),
+                        read = o.optBoolean("read", false),
+                    )
+                )
+            }
+        }
         fontScale.value = prefs.getInt("font_scale", 0)
         hideRead.value = prefs.getBoolean("hide_read", false)
         val hs = prefs.getString("home_shelves", null)
@@ -239,6 +284,64 @@ object Store {
         updateChannel.value = norm
         prefs.edit().putString("update_channel", norm).apply()
     }
+
+    fun toggleLeague(slug: String) {
+        val cur = selectedLeagues.value.toMutableSet()
+        if (slug in cur && cur.size > 1) cur.remove(slug) else cur.add(slug)
+        selectedLeagues.value = cur
+        prefs.edit().putStringSet("selected_leagues", cur).apply()
+    }
+
+    fun setTtsVoiceGender(gender: String) {
+        val norm = if (gender == "male") "male" else "female"
+        ttsVoiceGender.value = norm
+        prefs.edit().putString("tts_voice_gender", norm).apply()
+    }
+
+    private fun saveAlertHistory() {
+        val arr = JSONArray()
+        alertHistory.take(40).forEach { a ->
+            arr.put(
+                JSONObject()
+                    .put("id", a.id)
+                    .put("kind", a.kind)
+                    .put("title", a.title)
+                    .put("body", a.body)
+                    .put("link", a.link)
+                    .put("deep_tab", a.deepTab)
+                    .put("expand_weather", a.expandWeather)
+                    .put("ts", a.timestamp)
+                    .put("read", a.read)
+            )
+        }
+        prefs.edit().putString("alert_history", arr.toString()).commit()
+    }
+
+    fun addAlertHistory(kind: String, title: String, body: String, link: String = "", deepTab: String = "home", expandWeather: Boolean = false) {
+        val id = "${kind}_${title.hashCode()}_${System.currentTimeMillis() / 60_000}"
+        if (alertHistory.any { it.id == id }) return
+        alertHistory.add(0, AlertHistoryItem(id, kind, title, body, link, deepTab, expandWeather, System.currentTimeMillis(), false))
+        while (alertHistory.size > 40) alertHistory.removeAt(alertHistory.lastIndex)
+        saveAlertHistory()
+    }
+
+    fun markAllAlertsRead() {
+        var changed = false
+        for (i in alertHistory.indices) {
+            if (!alertHistory[i].read) {
+                alertHistory[i] = alertHistory[i].copy(read = true)
+                changed = true
+            }
+        }
+        if (changed) saveAlertHistory()
+    }
+
+    fun clearAlertHistory() {
+        alertHistory.clear()
+        saveAlertHistory()
+    }
+
+    fun unreadAlertsCount(): Int = alertHistory.count { !it.read }
 
     fun setFontScale(scale: Int) {
         val clamped = scale.coerceIn(-1, 1)

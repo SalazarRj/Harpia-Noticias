@@ -45,6 +45,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
@@ -65,6 +66,7 @@ fun ProAdminScreen(snack: (String) -> Unit) {
     var email by remember { mutableStateOf("") }
     var daysText by remember { mutableStateOf("30") }
     var planChoice by remember { mutableStateOf("vip") }
+    var channelChoice by remember { mutableStateOf("stable") }
     var savingSub by remember { mutableStateOf(false) }
 
     var postTitle by remember { mutableStateOf("") }
@@ -116,6 +118,13 @@ fun ProAdminScreen(snack: (String) -> Unit) {
                         FilterChip(selected = planChoice == "vip", onClick = { planChoice = "vip" }, label = { Text("Convite VIP ★") }, shape = RoundedCornerShape(50))
                         FilterChip(selected = planChoice == "pro", onClick = { planChoice = "pro" }, label = { Text("Plano Pro ★") }, shape = RoundedCornerShape(50))
                     }
+                    Spacer(Modifier.height(4.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Canal:", color = AdminColors.muted, fontSize = 12.sp)
+                        listOf("stable" to "Lançamento", "beta" to "Beta", "alpha" to "Alpha").forEach { (ch, lbl) ->
+                            FilterChip(selected = channelChoice == ch, onClick = { channelChoice = ch }, label = { Text(lbl, fontSize = 11.sp) }, shape = RoundedCornerShape(50))
+                        }
+                    }
                     Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         OutlinedTextField(
@@ -131,7 +140,7 @@ fun ProAdminScreen(snack: (String) -> Unit) {
                                 savingSub = true
                                 scope.launch {
                                     runCatching {
-                                        val created = AdminApi.createOrRenewSubscriber(email.trim(), daysText.toIntOrNull() ?: 30, planChoice)
+                                        val created = AdminApi.createOrRenewSubscriber(email.trim(), daysText.toIntOrNull() ?: 30, planChoice, channelChoice)
                                         clipboard.setText(AnnotatedString(created.accessCode))
                                         email = ""
                                         snack("Código copiado: ${created.accessCode}")
@@ -155,13 +164,22 @@ fun ProAdminScreen(snack: (String) -> Unit) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text(s.email, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                                Text(
+                                    s.email,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 14.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false),
+                                )
                                 Surface(shape = RoundedCornerShape(50), color = if (isVip) AdminColors.goldBg else AdminColors.accent.copy(alpha = 0.2f)) {
                                     Text(
                                         s.plan.uppercase(),
                                         color = if (isVip) AdminColors.gold else AdminColors.accent,
                                         fontSize = 10.sp,
                                         fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        softWrap = false,
                                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                                     )
                                 }
@@ -179,6 +197,23 @@ fun ProAdminScreen(snack: (String) -> Unit) {
                         }) { Icon(Icons.Filled.ContentCopy, "Copiar código", Modifier.size(18.dp)) }
                     }
                     Spacer(Modifier.height(6.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Canal:", color = AdminColors.muted, fontSize = 11.sp)
+                        listOf("stable" to "Lançamento", "beta" to "Beta", "alpha" to "Alpha").forEach { (ch, lbl) ->
+                            FilterChip(
+                                selected = s.channel == ch,
+                                onClick = {
+                                    scope.launch {
+                                        runCatching { AdminApi.setSubscriberChannel(s.id, ch); snack("Canal de ${s.email} alterado para $lbl"); reload() }
+                                            .onFailure { snack("Erro: ${it.message}") }
+                                    }
+                                },
+                                label = { Text(lbl, fontSize = 11.sp) },
+                                shape = RoundedCornerShape(50),
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(4.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = {
                             scope.launch {

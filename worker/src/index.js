@@ -4,7 +4,7 @@
 
 import { parseFeed } from "./rss.js";
 
-const VERSION = "0.9";
+const VERSION = "0.10";
 const CATEGORIES = ["Brasil", "Economia", "Mercados", "Futebol", "F1", "Esportes", "Mundo", "Tecnologia", "Geral"];
 const SPORT_CATEGORIES = ["Futebol", "F1", "Esportes"];
 const FINANCE_CATEGORIES = ["Economia", "Mercados"];
@@ -967,11 +967,74 @@ async function getSportsMatches(env) {
   });
   const rank = { in: 0, pre: 1, post: 2 };
   matches.sort((a, b) => (rank[a.state] ?? 9) - (rank[b.state] ?? 9));
-  const out = matches.slice(0, 28);
+  const out = matches.slice(0, 40);
   await kvSet(env, "sports:matches:v4", out);
   return out;
 }
 
+
+
+async function getMatchDetail(env, slug, eventId) {
+  const key = `sports:match:${slug}:${eventId}:v1`;
+  const cached = await kvGet(env, key);
+  if (cached && now() - cached.updated_at < 60e3) return cached.value;
+
+  const data = await getJson(`https://site.api.espn.com/apis/site/v2/sports/soccer/${encodeURIComponent(slug)}/summary?event=${encodeURIComponent(eventId)}&lang=pt`, 9000);
+  const comp = data?.header?.competitions?.[0] || {};
+  const comps = comp?.competitors || [];
+  const home = comps.find((c) => c.homeAway === "home") || comps[0] || {};
+  const away = comps.find((c) => c.homeAway === "away") || comps[1] || {};
+  const homeId = String(home?.id || home?.team?.id || "");
+  const venue = data?.gameInfo?.venue?.fullName || "";
+  const city = data?.gameInfo?.venue?.address?.city || "";
+
+  const events = [];
+  for (const ev of data?.keyEvents || []) {
+    const t = String(ev?.type?.text || "").toLowerCase();
+    const isGoal = ev?.scoringPlay || t.includes("goal") || t.includes("gol");
+    const isYellow = t.includes("yellow") || t.includes("amarelo");
+    const isRed = t.includes("red") || t.includes("vermelho");
+    if (!isGoal && !isYellow && !isRed) continue;
+    const kind = isGoal ? "goal" : isRed ? "red" : "yellow";
+    const teamId = String(ev?.team?.id || "");
+    const side = teamId && teamId === homeId ? "home" : "away";
+    const player = ev?.participants?.[0]?.athlete?.displayName || ev?.shortText || ev?.text || "";
+    events.push({
+      clock: ev?.clock?.displayValue || "",
+      kind,
+      side,
+      player: String(player).slice(0, 60),
+    });
+  }
+
+  const bsTeams = data?.boxscore?.teams || [];
+  const hBs = bsTeams.find((t) => String(t?.team?.id) === homeId) || bsTeams[0];
+  const aBs = bsTeams.find((t) => String(t?.team?.id) !== homeId) || bsTeams[1];
+  const findStat = (teamObj, names) => {
+    for (const n of names) {
+      const s = (teamObj?.statistics || []).find((x) => x.name === n || x.label === n);
+      if (s?.displayValue != null) return String(s.displayValue);
+    }
+    return "0";
+  };
+  const stats = [
+    { label: "Posse de bola", home: findStat(hBs, ["possessionPct"]) + (findStat(hBs, ["possessionPct"]).includes("%") ? "" : "%"), away: findStat(aBs, ["possessionPct"]) + (findStat(aBs, ["possessionPct"]).includes("%") ? "" : "%") },
+    { label: "Finalizações", home: findStat(hBs, ["totalShots"]), away: findStat(aBs, ["totalShots"]) },
+    { label: "No gol", home: findStat(hBs, ["shotsOnTarget"]), away: findStat(aBs, ["shotsOnTarget"]) },
+    { label: "Escanteios", home: findStat(hBs, ["wonCorners"]), away: findStat(aBs, ["wonCorners"]) },
+    { label: "Faltas", home: findStat(hBs, ["foulsCommitted"]), away: findStat(aBs, ["foulsCommitted"]) },
+  ];
+
+  const out = {
+    id: String(eventId),
+    league_slug: slug,
+    venue: [venue, city].filter(Boolean).join(" · "),
+    events: events.slice(0, 24),
+    stats,
+  };
+  await kvSet(env, key, out);
+  return out;
+}
 
 // ---------------------------------------------------------------- Harpia Pro (v0.6 — revisado)
 
@@ -1006,6 +1069,9 @@ async function ensureProSchema(env) {
   ]);
   try {
     await db.prepare("ALTER TABLE subscribers ADD COLUMN email_digest INTEGER NOT NULL DEFAULT 1").run();
+  } catch (_) {}
+  try {
+    await db.prepare("ALTER TABLE subscribers ADD COLUMN channel TEXT NOT NULL DEFAULT 'stable'").run();
   } catch (_) {}
   proSchemaReady = true;
 }
@@ -1328,6 +1394,7 @@ async function handleProAdmin(env, request, path) {
     const email = String(b.email || "").trim().toLowerCase();
     const days = Math.max(1, parseInt(b.days ?? 30, 10) || 30);
     const plan = b.plan === "vip" ? "vip" : "pro";
+    const channel = b.channel === "alpha" || b.channel === "beta" ? b.channel : "stable";
     if (!email || !email.includes("@")) return err("E-mail inválido");
     const t = now();
     const existing = await env.DB.prepare("SELECT * FROM subscribers WHERE LOWER(email)=LOWER(?)").bind(email).first();
@@ -1341,7 +1408,7 @@ async function handleProAdmin(env, request, path) {
     const code = generateAccessCode();
     const exp = t + days * 86400e3;
     const ins = await env.DB.prepare(
-      "INSERT INTO subscribers (email, access_code, plan, status, expires_at, created_at, updated_at) VALUES (?, ?, ?, 'active', ?, ?, ?) RETURNING id"
+      "INSERT INTO subscribers (email, access_code, plan, status, expires_at, channel, created_at, updated_at) VALUES (?, ?, ?, 'active', ?, ?, ?, ?) RETURNING id"
     ).bind(email, code, plan, exp, t, t).first();
     const created = await env.DB.prepare("SELECT * FROM subscribers WHERE id=?").bind(ins.id).first();
     return json({ renewed: false, subscriber: { ...created, effective_status: subEffectiveStatus(created) } }, 201);
@@ -1646,6 +1713,16 @@ async function handlePublic(env, url, path) {
       return json({ items: [] });
     }
   }
+  if (path === "/api/sports/match") {
+    const slug = url.searchParams.get("league") || "bra.1";
+    const id = url.searchParams.get("id") || "";
+    if (!id) return err("ID da partida ausente");
+    try {
+      return json(await getMatchDetail(env, slug, id), 200, { "Cache-Control": "public, max-age=30" });
+    } catch (e) {
+      return json({ id, league_slug: slug, venue: "", events: [], stats: [] });
+    }
+  }
   if (path === "/api/sports/standings") {
     try {
       const slug = url.searchParams.get("league") || "bra.1";
@@ -1755,7 +1832,19 @@ async function handlePublic(env, url, path) {
   }
   if (path === "/api/update") {
     const target = url.searchParams.get("target") === "admin" ? "admin" : "app";
-    const rawCh = (url.searchParams.get("channel") || "stable").toLowerCase();
+    let rawCh = (url.searchParams.get("channel") || "").toLowerCase();
+    const devId = (url.searchParams.get("device_id") || "").trim();
+    if (!rawCh && devId) {
+      try {
+        await ensureProSchema(env);
+        const sub = await env.DB.prepare("SELECT channel FROM subscribers WHERE active_device_id=? LIMIT 1").bind(devId).first();
+        if (sub?.channel) rawCh = String(sub.channel).toLowerCase();
+      } catch (_) {}
+      if (!rawCh) {
+        const kvCh = (await kvGet(env, `device_channel:${devId}`))?.value;
+        if (kvCh) rawCh = String(kvCh).toLowerCase();
+      }
+    }
     const reqChannel = rawCh === "alpha" || rawCh === "beta" ? rawCh : "stable";
     const channelsToCheck = reqChannel === "alpha" ? ["alpha", "beta", "stable"] : reqChannel === "beta" ? ["beta", "stable"] : ["stable"];
     const fetched = await Promise.all(channelsToCheck.map((ch) => kvGet(env, `release:${target}:${ch}`)));
@@ -2086,6 +2175,34 @@ export default {
           : `<p class="muted">Checkout em configuração. Em breve disponível.</p>`;
         const html = `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Assinar Harpia Pro</title><style>body{font-family:system-ui,sans-serif;background:#111318;color:#e3e5ea;margin:0;padding:24px;display:flex;justify-content:center}.card{max-width:460px;width:100%;background:#1e2128;border-radius:24px;padding:28px;border:1px solid #30343c}h1{margin:0 0 8px;font-size:26px}.tag{display:inline-block;background:#a8c7fa;color:#0b2342;font-weight:700;padding:4px 12px;border-radius:99px;font-size:12px;margin-bottom:12px}ul{padding-left:20px;line-height:1.7;color:#c7cdd6}.btn{display:block;text-align:center;background:#a8c7fa;color:#0b2342;text-decoration:none;font-weight:700;padding:15px 18px;border-radius:14px;margin-top:20px}.muted{color:#aeb5c0;font-size:13px;margin-top:14px}</style></head><body><div class="card"><span class="tag">HARPIA PRO ★</span><h1>Notícias limpas, alertas e resumo diário</h1><ul><li>Resumo automático do mercado e boletins exclusivos</li><li>Envio do resumo diário direto no seu e-mail</li><li>Alertas ilimitados de compra e venda (Dólar, Euro, B3)</li><li>Múltiplos times em Esportes e leitura offline ilimitada</li></ul>${btnHtml}<p class="muted">Após o pagamento, seu código de acesso (HRPA-XXXX-XXXX-XXXX) chega automaticamente no e-mail informado.</p></div></body></html>`;
         return new Response(html, { headers: { "Content-Type": "text/html; charset=utf-8" } });
+      }
+      if (path === "/api/tts" && request.method === "POST") {
+        if (!env.AZURE_TTS_KEY) {
+          return json({ ok: false, fallback: true, error: "Neural TTS não configurado" }, 501);
+        }
+        const b = await readBody(request);
+        const text = String(b.text || "").trim().slice(0, 2400);
+        if (!text) return err("Texto vazio");
+        const voice = b.voice === "male" ? "pt-BR-AntonioNeural" : "pt-BR-FranciscaNeural";
+        const rate = Math.max(0.75, Math.min(2.0, Number(b.rate || 1.0)));
+        const ratePct = `${rate >= 1 ? "+" : ""}${Math.round((rate - 1) * 100)}%`;
+        const region = env.AZURE_TTS_REGION || "brazilsouth";
+        const esc = text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+        const ssml = `<speak version='1.0' xml:lang='pt-BR'><voice name='${voice}'><prosody rate='${ratePct}'>${esc}</prosody></voice></speak>`;
+        const r = await fetch(`https://${region}.tts.speech.microsoft.com/cognitiveservices/v1`, {
+          method: "POST",
+          headers: {
+            "Ocp-Apim-Subscription-Key": env.AZURE_TTS_KEY,
+            "Content-Type": "application/ssml+xml",
+            "X-Microsoft-OutputFormat": "audio-16khz-64kbitrate-mono-mp3",
+            "User-Agent": "HarpiaNoticias-Worker",
+          },
+          body: ssml,
+        });
+        if (!r.ok) return json({ ok: false, fallback: true, error: `TTS HTTP ${r.status}` }, 502);
+        return new Response(r.body, {
+          headers: { "Content-Type": "audio/mpeg", "Cache-Control": "public, max-age=3600", ...CORS },
+        });
       }
       if (path === "/privacy") {
         const html = `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Política de Privacidade · Harpia Notícias</title><style>body{font-family:system-ui,sans-serif;max-width:720px;margin:32px auto;padding:0 20px;line-height:1.6;color:#1b1e24;background:#f7f8fa}h1{font-size:24px}h2{font-size:18px;margin-top:24px}</style></head><body><h1>Política de Privacidade — Harpia Notícias</h1><p>Atualizada em dezembro de 2026.</p><h2>1. Dados coletados</h2><p><strong>Localização aproximada:</strong> usada opcionalmente apenas para consultar a previsão do tempo da sua cidade. Você pode escolher uma cidade manualmente sem conceder GPS.</p><p><strong>E-mail (Harpia Pro / VIP):</strong> usado exclusivamente para ativar, restaurar em troca de aparelho e enviar resumos por e-mail quando habilitado.</p><h2>2. Armazenamento e exclusão</h2><p>Preferências de leitura, matérias salvas, times e alertas ficam armazenados localmente no seu aparelho. Assinantes podem excluir seus dados de conta diretamente na tela Perfil &gt; Excluir dados da conta dentro do aplicativo.</p><h2>3. Conteúdo de terceiros</h2><p>Notícias exibidas são agregadas via feeds públicos com crédito e link para o portal de origem.</p></body></html>`;

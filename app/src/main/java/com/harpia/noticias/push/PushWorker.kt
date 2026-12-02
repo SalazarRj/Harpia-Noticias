@@ -150,6 +150,13 @@ class PushWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
         expandWeather: Boolean = false,
         source: String = "Harpia Notícias",
     ) {
+        val kind = when {
+            expandWeather -> "weather"
+            deepTab == "finance" -> "price"
+            deepTab == "sports" -> "match"
+            else -> "news"
+        }
+        runCatching { Store.addAlertHistory(kind, title, body, link, deepTab, expandWeather) }
         val ctx = applicationContext
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED

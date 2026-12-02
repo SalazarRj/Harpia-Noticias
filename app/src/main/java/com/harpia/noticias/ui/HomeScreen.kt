@@ -23,7 +23,10 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.outlined.AccountCircle
+import androidx.compose.material.icons.outlined.Notifications
+import com.harpia.noticias.data.AlertHistoryItem
 import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.MyLocation
 import androidx.compose.animation.AnimatedVisibility
@@ -89,12 +92,15 @@ fun HomeScreen(
     onPro: () -> Unit,
     onOpen: (Article) -> Unit,
     onOpenWeather: () -> Unit = {},
+    onOpenMatch: (SportMatch) -> Unit = {},
+    onAlertClick: (AlertHistoryItem) -> Unit = {},
     onRequestLocation: () -> Unit,
 ) {
     val d = state.data
     var homeMatches by remember { mutableStateOf<List<SportMatch>>(emptyList()) }
     var shelfArticles by remember { mutableStateOf<Map<String, List<Article>>>(emptyMap()) }
     var showCustomizeShelves by remember { mutableStateOf(false) }
+    var showAlertsCenter by remember { mutableStateOf(false) }
     val selectedShelves = Store.homeShelves.value
 
     LaunchedEffect(Unit) {
@@ -114,6 +120,71 @@ fun HomeScreen(
             if (items.isNotEmpty()) map[shelf] = items.take(8)
         }
         shelfArticles = map
+    }
+
+    if (showAlertsCenter) {
+        val alerts = Store.alertHistory.toList()
+        val activeWeatherAlert = d?.weather?.alert
+        AlertDialog(
+            onDismissRequest = { Store.markAllAlertsRead(); showAlertsCenter = false },
+            title = {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Central de Alertas", modifier = Modifier.weight(1f))
+                    if (alerts.isNotEmpty()) {
+                        TextButton(onClick = { Store.clearAlertHistory() }) { Text("Limpar", fontSize = 12.sp) }
+                    }
+                }
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (activeWeatherAlert != null) {
+                        Surface(
+                            onClick = { showAlertsCenter = false; onOpenWeather() },
+                            shape = RoundedCornerShape(14.dp),
+                            color = Color(0x33FBC02D),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(Modifier.padding(12.dp)) {
+                                Text("⛈️ ${activeWeatherAlert.title} (ativo agora)", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = Color(0xFFFFD54F))
+                                Text(activeWeatherAlert.message, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                    if (alerts.isEmpty() && activeWeatherAlert == null) {
+                        Text(
+                            "Nenhum alerta recebido ainda. Alertas de temporal, cotações, jogos dos seus times e pushes ficam salvos aqui mesmo se você limpar a barra do Android.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else {
+                        alerts.take(15).forEach { item ->
+                            Surface(
+                                onClick = {
+                                    Store.markAllAlertsRead()
+                                    showAlertsCenter = false
+                                    onAlertClick(item)
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (!item.read) MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f) else LocalNewsColors.current.card,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Column(Modifier.padding(12.dp)) {
+                                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                        Text(item.title, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                        Text(timeAgo(item.timestamp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    Spacer(Modifier.height(2.dp))
+                                    Text(item.body, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { Store.markAllAlertsRead(); showAlertsCenter = false }) { Text("Fechar") }
+            },
+        )
     }
 
     if (showCustomizeShelves) {
@@ -162,6 +233,20 @@ fun HomeScreen(
                             label = { Text(Store.planBadgeLabel()) },
                             shape = RoundedCornerShape(50),
                         )
+                        val unread = Store.unreadAlertsCount() + (if (d?.weather?.alert != null) 1 else 0)
+                        Box {
+                            RoundIconButton(Icons.Outlined.Notifications, "Central de Alertas") { showAlertsCenter = true }
+                            if (unread > 0) {
+                                Box(
+                                    Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(top = 6.dp, end = 6.dp)
+                                        .size(10.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xFFEF4444)),
+                                )
+                            }
+                        }
                         RoundIconButton(Icons.Outlined.AccountCircle, "Perfil e salvos", onProfile)
                     }
                 }
@@ -182,14 +267,22 @@ fun HomeScreen(
             }
             if (homeMatches.isNotEmpty()) {
                 item(key = "home_matches") {
+                    val (ordered, focusIdx) = remember(homeMatches, Store.selectedLeagues.value, Store.favoriteTeams.value) {
+                        orderMatchesWithFocus(homeMatches, Store.selectedLeagues.value, Store.favoriteTeams.value)
+                    }
+                    val matchRowState = rememberLazyListState()
+                    LaunchedEffect(ordered.size, focusIdx) {
+                        if (focusIdx in ordered.indices) matchRowState.scrollToItem(focusIdx)
+                    }
                     Column(Modifier.padding(top = 4.dp, bottom = 8.dp)) {
                         SectionTitle("Jogos de hoje")
                         LazyRow(
+                            state = matchRowState,
                             contentPadding = PaddingValues(horizontal = 16.dp),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            items(homeMatches.take(8), key = { "hm_" + it.id }) { m ->
-                                MatchCard(m)
+                            items(ordered, key = { "hm_" + it.id }) { m ->
+                                MatchCard(m, onOpenMatch)
                             }
                         }
                     }

@@ -22,7 +22,7 @@
             android:layout_width="28dp"
             android:layout_height="28dp"
             android:contentDescription="Harpia Notícias"
-            android:src="@mipmap/ic_launcher" />
+            android:src="@drawable/ic_widget_logo" />
 
         <LinearLayout
             android:layout_width="0dp"
@@ -169,12 +169,13 @@
     </LinearLayout>
 
     <!-- Divisória sutil -->
-    <View
+    <ImageView
         android:layout_width="match_parent"
         android:layout_height="1dp"
         android:layout_marginTop="10dp"
         android:layout_marginBottom="8dp"
-        android:background="@color/widget_divider" />
+        android:background="@color/widget_divider"
+        android:contentDescription="" />
 
     <!-- Rodapé: DESTAQUE + Manchete -->
     <LinearLayout
