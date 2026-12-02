@@ -4,7 +4,7 @@
 
 import { parseFeed } from "./rss.js";
 
-const VERSION = "0.13";
+const VERSION = "0.14";
 const CATEGORIES = ["Brasil", "Economia", "Mercados", "Futebol", "F1", "Esportes", "Mundo", "Tecnologia", "Geral"];
 const SPORT_CATEGORIES = ["Futebol", "F1", "Esportes"];
 const FINANCE_CATEGORIES = ["Economia", "Mercados"];
@@ -836,10 +836,104 @@ function translateStageText(raw) {
   return s.length <= 28 ? s : "";
 }
 
+// ---------------------------------------------------------------- Tabelas por país (v0.14)
+// rr = pontos corridos (turno e returno). Os slugs são os do ESPN.
+const STANDINGS_CATALOG = [
+  { country: "Brasil", flag: "🇧🇷", leagues: [
+    { slug: "bra.1", label: "Brasileirão Série A", rr: true },
+    { slug: "bra.2", label: "Brasileirão Série B", rr: true },
+  ] },
+  { country: "Inglaterra", flag: "🏴󠁧󠁢󠁥󠁮󠁧󠁿", leagues: [
+    { slug: "eng.1", label: "Premier League", rr: true },
+    { slug: "eng.2", label: "Championship", rr: true },
+  ] },
+  { country: "Espanha", flag: "🇪🇸", leagues: [
+    { slug: "esp.1", label: "La Liga", rr: true },
+    { slug: "esp.2", label: "La Liga 2", rr: true },
+  ] },
+  { country: "Itália", flag: "🇮🇹", leagues: [
+    { slug: "ita.1", label: "Serie A", rr: true },
+    { slug: "ita.2", label: "Serie B", rr: true },
+  ] },
+  { country: "Alemanha", flag: "🇩🇪", leagues: [
+    { slug: "ger.1", label: "Bundesliga", rr: true },
+    { slug: "ger.2", label: "2. Bundesliga", rr: true },
+  ] },
+  { country: "França", flag: "🇫🇷", leagues: [
+    { slug: "fra.1", label: "Ligue 1", rr: true },
+    { slug: "fra.2", label: "Ligue 2", rr: true },
+  ] },
+  { country: "Portugal", flag: "🇵🇹", leagues: [{ slug: "por.1", label: "Liga Portugal", rr: true }] },
+  { country: "Holanda", flag: "🇳🇱", leagues: [{ slug: "ned.1", label: "Eredivisie", rr: true }] },
+  { country: "Argentina", flag: "🇦🇷", leagues: [{ slug: "arg.1", label: "Liga Profesional", rr: false }] },
+  { country: "Estados Unidos", flag: "🇺🇸", leagues: [{ slug: "usa.1", label: "MLS", rr: false }] },
+  { country: "Arábia Saudita", flag: "🇸🇦", leagues: [{ slug: "ksa.1", label: "Saudi Pro League", rr: true }] },
+  { country: "Europa", flag: "🇪🇺", leagues: [
+    { slug: "uefa.champions", label: "Champions League", rr: false },
+    { slug: "uefa.europa", label: "Liga Europa", rr: false },
+    { slug: "uefa.europa.conf", label: "Conference League", rr: false },
+  ] },
+  { country: "América do Sul", flag: "🌎", leagues: [
+    { slug: "conmebol.libertadores", label: "Libertadores", rr: false },
+    { slug: "conmebol.sudamericana", label: "Sul-Americana", rr: false },
+  ] },
+];
+
+function standingsLeagueInfo(slug) {
+  for (const c of STANDINGS_CATALOG) {
+    const lg = c.leagues.find((x) => x.slug === slug);
+    if (lg) return { ...lg, country: c.country, flag: c.flag };
+  }
+  const old = SOCCER_LEAGUES.find((x) => x.slug === slug);
+  return old ? { slug, label: old.label, rr: !old.knockout, country: "", flag: "" } : null;
+}
+
+// Critérios de desempate (os que mudam pouco de temporada para temporada).
+const TB_BRA = ["Pontos", "Número de vitórias", "Saldo de gols", "Gols marcados", "Confronto direto", "Menos cartões vermelhos", "Menos cartões amarelos", "Sorteio"];
+const TB_ENG = ["Pontos", "Saldo de gols", "Gols marcados", "Pontos no confronto direto", "Gols fora de casa no confronto direto"];
+const TB_H2H = ["Pontos", "Pontos no confronto direto", "Saldo de gols no confronto direto", "Saldo de gols geral", "Gols marcados"];
+const TB_GER = ["Pontos", "Saldo de gols", "Gols marcados", "Confronto direto", "Gols fora de casa no confronto direto"];
+const TB_UEFA = ["Pontos", "Saldo de gols", "Gols marcados", "Gols marcados fora de casa", "Vitórias", "Vitórias fora de casa", "Pontos somados pelos adversários"];
+const TB_CONMEBOL = ["Pontos", "Saldo de gols", "Gols marcados", "Gols marcados fora de casa", "Menos cartões (fair play)", "Sorteio"];
+const TB_DEFAULT = ["Pontos", "Saldo de gols", "Gols marcados", "Confronto direto"];
+const LEAGUE_TIEBREAK = {
+  "bra.1": TB_BRA, "bra.2": TB_BRA,
+  "eng.1": TB_ENG, "eng.2": TB_ENG,
+  "esp.1": TB_H2H, "esp.2": TB_H2H, "ita.1": TB_H2H, "ita.2": TB_H2H,
+  "ger.1": TB_GER, "ger.2": TB_GER,
+  "uefa.champions": TB_UEFA, "uefa.europa": TB_UEFA, "uefa.europa.conf": TB_UEFA,
+  "conmebol.libertadores": TB_CONMEBOL, "conmebol.sudamericana": TB_CONMEBOL,
+};
+
+// Traduz a legenda das zonas que o ESPN manda (note.description).
+function zoneLabelPt(raw) {
+  const s = String(raw || "").trim();
+  const l = s.toLowerCase();
+  if (!l) return "";
+  const qual = l.includes("qualif") || l.includes("pré") || l.includes("pre-") || l.includes("prelim");
+  if (l.includes("champions")) return qual ? "Pré-Champions" : l.includes("play") ? "Playoff da Champions" : "Champions League";
+  if (l.includes("europa")) return qual ? "Pré-Liga Europa" : l.includes("play") ? "Playoff da Liga Europa" : "Liga Europa";
+  if (l.includes("conference")) return qual ? "Pré-Conference League" : l.includes("play") ? "Playoff da Conference" : "Conference League";
+  if (l.includes("libertadores")) return qual ? "Pré-Libertadores" : "Libertadores";
+  if (l.includes("sudamericana") || l.includes("sul-americana")) return "Sul-Americana";
+  if (l.includes("relegation") || l.includes("rebaix") || l.includes("descenso")) return l.includes("play") ? "Playoff contra o rebaixamento" : "Rebaixamento";
+  if (l.includes("promotion") || l.includes("acesso") || l.includes("ascenso")) return l.includes("play") ? "Playoff de acesso" : "Acesso";
+  if (l.includes("round of 16") || l.includes("oitavas")) return "Oitavas de final";
+  if (l.includes("knockout") || l.includes("play-off") || l.includes("playoff")) return "Playoffs do mata-mata";
+  if (l.includes("eliminat") || l.includes("out")) return "Eliminado";
+  if (l.includes("champion") || l.includes("campe")) return "Campeão";
+  return s.length <= 40 ? s : s.slice(0, 40);
+}
+
+function normColor(c) {
+  const v = String(c || "").trim().replace(/^#+/, "");
+  return /^[0-9a-f]{6}$/i.test(v) ? "#" + v.toUpperCase() : "";
+}
+
 async function getLeagueStandings(env, slug) {
-  const valid = SOCCER_LEAGUES.find((x) => x.slug === slug);
-  if (!valid) return { league: slug, label: slug, rows: [] };
-  const key = `sports:standings:${slug}:v1`;
+  const info = standingsLeagueInfo(slug);
+  if (!info) return { league: slug, label: slug, rows: [], zones: [], rules: null };
+  const key = `sports:standings:${slug}:v2`;
   const cached = await kvGet(env, key);
   if (cached && now() - cached.updated_at < 30 * 60e3) return cached.value;
 
@@ -847,10 +941,11 @@ async function getLeagueStandings(env, slug) {
     const data = await getJson(`https://site.api.espn.com/apis/v2/sports/soccer/${slug}/standings?lang=pt`, 8000);
     const groups = data?.children || [];
     const rows = [];
+    const zoneMap = new Map(); // label -> { label, color, first_rank }
     const statVal = (stats, names) => {
       for (const n of names) {
-        const f = (stats || []).find((x) => x.name === n || x.abbreviation === n);
-        if (f != null) return Number(f.value ?? f.displayValue ?? 0);
+        const f = (stats || []).find((x) => x.name === n || x.abbreviation === n || x.type === n);
+        if (f != null) return Number(f.value ?? f.displayValue ?? 0) || 0;
       }
       return 0;
     };
@@ -859,46 +954,75 @@ async function getLeagueStandings(env, slug) {
         const t = e.team || {};
         const stats = e.stats || [];
         const rk = statVal(stats, ["rank"]) || rows.length + 1;
-        const pts = statVal(stats, ["points", "P"]);
-        const gp = statVal(stats, ["gamesPlayed", "J"]);
-        const w = statVal(stats, ["wins", "V"]);
-        const d = statVal(stats, ["ties", "draws", "E"]);
-        const l = statVal(stats, ["losses", "D"]);
-        const gd = statVal(stats, ["pointDifferential", "SG"]);
-        const noteDesc = String(e.note?.description || "").toLowerCase();
+        const noteDesc = String(e.note?.description || "");
+        const zoneLabel = zoneLabelPt(noteDesc);
+        const zoneColor = normColor(e.note?.color);
+        if (zoneLabel && !zoneMap.has(zoneLabel)) zoneMap.set(zoneLabel, { label: zoneLabel, color: zoneColor || "#64748B", first_rank: rk });
+        const nl = noteDesc.toLowerCase();
         let zone = "";
-        if (noteDesc.includes("relegat") || noteDesc.includes("rebaix")) zone = "z4";
-        else if (noteDesc.includes("libertadores") || noteDesc.includes("champions") || noteDesc.includes("qualif")) zone = "g4";
+        if (nl.includes("relegat") || nl.includes("rebaix")) zone = "z4";
+        else if (nl.includes("libertadores") || nl.includes("champions") || nl.includes("qualif")) zone = "g4";
         rows.push({
           rank: rk,
           team_id: String(t.id || ""),
           team: t.shortDisplayName || t.displayName || t.name || "",
           logo: t.logos?.[0]?.href || "",
-          points: pts,
-          played: gp,
-          wins: w,
-          draws: d,
-          losses: l,
-          gd,
+          points: statVal(stats, ["points", "P"]),
+          played: statVal(stats, ["gamesPlayed", "J"]),
+          wins: statVal(stats, ["wins", "V"]),
+          draws: statVal(stats, ["ties", "draws", "E"]),
+          losses: statVal(stats, ["losses", "D"]),
+          goals_for: statVal(stats, ["pointsFor", "GP", "F"]),
+          goals_against: statVal(stats, ["pointsAgainst", "GC", "A"]),
+          gd: statVal(stats, ["pointDifferential", "SG", "GD"]),
           zone,
+          zone_label: zoneLabel,
+          zone_color: zoneLabel ? (zoneColor || "#64748B") : "",
           group: groupName || "",
         });
       }
     };
     if (groups.length > 0) {
-      for (const g of groups) {
-        pushEntries(g?.standings?.entries || [], groups.length > 1 ? (g.name || "") : "");
-      }
+      for (const g of groups) pushEntries(g?.standings?.entries || [], groups.length > 1 ? (g.name || g.abbreviation || "") : "");
     } else if (data?.standings?.entries) {
       pushEntries(data.standings.entries, "");
     }
-    if (groups.length <= 1) rows.sort((a, b) => a.rank - b.rank);
-    const out = { league: slug, label: valid.label, rows };
-    await kvSet(env, key, out);
+    const multiGroup = groups.length > 1;
+    if (!multiGroup) rows.sort((a, b) => a.rank - b.rank);
+    else rows.sort((a, b) => (a.group === b.group ? a.rank - b.rank : 0));
+
+    const zones = [...zoneMap.values()].sort((a, b) => a.first_rank - b.first_rank).map(({ label, color }) => ({ label, color }));
+    const n = multiGroup ? 0 : rows.length;
+    let format = "";
+    if (info.rr && n >= 6) format = `${n} clubes em pontos corridos, turno e returno (${2 * (n - 1)} rodadas).`;
+    else if (slug.startsWith("uefa.") && n >= 24) format = `Fase de liga com ${n} clubes: cada um faz 8 jogos contra adversários diferentes, numa tabela única.`;
+    else if (multiGroup) format = `${groups.length} grupos; a classificação é dentro de cada grupo.`;
+    const rules = {
+      format,
+      points: "Vitória vale 3 pontos, empate 1 e derrota 0.",
+      tiebreak: LEAGUE_TIEBREAK[slug] || TB_DEFAULT,
+      note: LEAGUE_TIEBREAK[slug] ? "" : "Critérios gerais; o regulamento oficial da competição pode ter variações.",
+    };
+    const out = {
+      league: slug,
+      label: info.label,
+      country: info.country,
+      flag: info.flag,
+      season: String(data?.seasons?.[0]?.displayName || data?.children?.[0]?.standings?.seasonDisplayName || ""),
+      rows,
+      zones,
+      rules,
+    };
+    if (rows.length) await kvSet(env, key, out);
     return out;
   } catch (_) {
-    return { league: slug, label: valid.label, rows: [] };
+    if (cached) return cached.value;
+    return { league: slug, label: info.label, country: info.country, flag: info.flag, rows: [], zones: [], rules: null };
   }
+}
+
+function standingsCatalogPublic() {
+  return STANDINGS_CATALOG.map((c) => ({ country: c.country, flag: c.flag, leagues: c.leagues.map((l) => ({ slug: l.slug, label: l.label })) }));
 }
 
 // ---------------------------------------------------------------- Placar ao vivo turbo (v0.12)
@@ -1910,13 +2034,17 @@ async function handlePublic(env, url, path) {
     }
   }
   if (path === "/api/sports/standings") {
+    const slug = url.searchParams.get("league") || "bra.1";
+    const legacy = SOCCER_LEAGUES.map((x) => ({ slug: x.slug, label: x.label }));
     try {
-      const slug = url.searchParams.get("league") || "bra.1";
       const data = await getLeagueStandings(env, slug);
-      return json({ ...data, leagues: SOCCER_LEAGUES.map((x) => ({ slug: x.slug, label: x.label })) }, 200, { "Cache-Control": "public, max-age=300" });
+      return json({ ...data, leagues: legacy, catalog: standingsCatalogPublic() }, 200, { "Cache-Control": "public, max-age=300" });
     } catch (_) {
-      return json({ league: "bra.1", label: "Brasileirão", rows: [], leagues: SOCCER_LEAGUES.map((x) => ({ slug: x.slug, label: x.label })) });
+      return json({ league: slug, label: "", rows: [], zones: [], leagues: legacy, catalog: standingsCatalogPublic() });
     }
+  }
+  if (path === "/api/sports/catalog") {
+    return json({ catalog: standingsCatalogPublic() }, 200, { "Cache-Control": "public, max-age=3600" });
   }
   if (path === "/api/sports/badges") {
     const badges = await getTeamBadges(env);

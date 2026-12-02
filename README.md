@@ -50,3 +50,12 @@ O admin grava o push no Worker; o app cliente consulta a cada ~15 min (WorkManag
 
 - O app **Admin** agora sempre recebe a versão mais nova publicada, seja Alpha, Beta ou Lançamento. A regra está no Worker (`/api/update?target=admin`), então até um Admin antigo, preso no canal Lançamento, passa a enxergar o build novo assim que o Worker for publicado.
 - O app **cliente** continua respeitando o canal de cada aparelho/assinante (Lançamento → só estável; Beta → beta+estável; Alpha → todos).
+
+## Tabelas do futebol (v0.14)
+
+- **Esportes → "Tabelas do futebol":** escolha o **país** (Brasil, Inglaterra, Espanha, Itália, Alemanha, França, Portugal, Holanda, Argentina, EUA, Arábia Saudita, Europa, América do Sul) e aparecem os **campeonatos** dele (ex.: Brasil → Série A e Série B; Europa → Champions, Liga Europa, Conference).
+- **Tabela completa:** posição, clube, P, J, V, E, D e SG, com a faixa colorida de cada zona; seus times favoritos ficam destacados.
+- **Zonas de classificação:** legenda com as cores e posições que o ESPN informa (Champions, Liga Europa, Libertadores, Sul-Americana, acesso, rebaixamento...), traduzidas para português.
+- **Regras da competição:** formato (ex.: 20 clubes, turno e returno, 38 rodadas), pontuação e critérios de desempate em ordem.
+- **Tela do jogo:** no fim aparece a classificação do campeonato com os dois times da partida destacados, e um botão para abrir as tabelas de outros países.
+- Worker: `/api/sports/standings?league=<slug>` aceita todos os campeonatos do catálogo e devolve `zones`, `rules` e `catalog`; nova rota `/api/sports/catalog`.

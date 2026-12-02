@@ -59,6 +59,9 @@ import java.util.Locale
 import com.harpia.noticias.data.Api
 import com.harpia.noticias.data.MatchDetail
 import com.harpia.noticias.data.SportMatch
+import com.harpia.noticias.data.StandingsData
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material.icons.outlined.Leaderboard
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -93,6 +96,26 @@ fun MatchDetailScreen(
                 }
                 delay(waitS * 1000L)
             }
+        }
+    }
+
+    // v0.14 — classificação do campeonato no fim da tela
+    var table by remember { mutableStateOf<StandingsData?>(null) }
+    var showAllTables by remember { mutableStateOf(false) }
+    LaunchedEffect(match.leagueSlug) {
+        val slug = match.leagueSlug.ifBlank { "bra.1" }
+        table = runCatching { Api.standings(slug) }.getOrNull()?.takeIf { it.rows.isNotEmpty() }
+    }
+    if (showAllTables) {
+        androidx.compose.ui.window.Dialog(
+            onDismissRequest = { showAllTables = false },
+            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
+        ) {
+            StandingsScreen(
+                initialLeague = match.leagueSlug.ifBlank { "bra.1" },
+                highlight = setOf(match.home, match.away),
+                onBack = { showAllTables = false },
+            )
         }
     }
 
@@ -256,6 +279,18 @@ fun MatchDetailScreen(
                             )
                         }
                     }
+                }
+            }
+            table?.let { t ->
+                item(key = "standings") {
+                    StandingsCard(t, highlight = setOf(match.home, match.away), title = "Classificação")
+                }
+            }
+            item(key = "all_tables") {
+                OutlinedButton(onClick = { showAllTables = true }, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Outlined.Leaderboard, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Ver tabelas de outros países e campeonatos")
                 }
             }
         }

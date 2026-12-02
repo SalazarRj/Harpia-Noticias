@@ -130,94 +130,12 @@ fun NewsScreen(title: String, state: NewsState, onOpen: (Article) -> Unit, onOpe
     }
 
     if (showStandingsDialog) {
-        val scope = rememberCoroutineScope()
-        var leagueSlug by remember { mutableStateOf("bra.1") }
-        var standings by remember { mutableStateOf<StandingsData?>(null) }
-        var loadingTable by remember { mutableStateOf(true) }
-
-        LaunchedEffect(leagueSlug) {
-            loadingTable = true
-            standings = runCatching { Api.standings(leagueSlug) }.getOrNull()
-            loadingTable = false
-        }
-
-        val leagues = standings?.leagues?.takeIf { it.isNotEmpty() } ?: listOf(
-            "bra.1" to "Brasileirão",
-            "uefa.champions" to "Champions",
-            "eng.1" to "Premier League",
-            "esp.1" to "La Liga",
-            "conmebol.libertadores" to "Libertadores",
-        )
-
-        AlertDialog(
+        androidx.compose.ui.window.Dialog(
             onDismissRequest = { showStandingsDialog = false },
-            title = { Text("Classificação") },
-            text = {
-                Column {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(leagues, key = { it.first }) { (slug, label) ->
-                            FilterChip(
-                                selected = leagueSlug == slug,
-                                onClick = { leagueSlug = slug },
-                                label = { Text(label, fontSize = 12.sp) },
-                                shape = RoundedCornerShape(50),
-                            )
-                        }
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    if (loadingTable) {
-                        Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator(Modifier.size(26.dp))
-                        }
-                    } else if (standings == null || standings!!.rows.isEmpty()) {
-                        Text(
-                            "Classificação indisponível no momento para esta competição.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    } else {
-                        Column(Modifier.height(340.dp).verticalScroll(rememberScrollState())) {
-                            Row(Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
-                                Text("#", Modifier.width(24.dp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text("Time", Modifier.weight(1f), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text("P", Modifier.width(28.dp), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
-                                Text("J", Modifier.width(24.dp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text("V", Modifier.width(24.dp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text("SG", Modifier.width(28.dp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            standings!!.rows.forEach { row ->
-                                val zoneColor = when (row.zone) {
-                                    "g4" -> Color(0xFF22C55E)
-                                    "z4" -> Color(0xFFEF4444)
-                                    else -> Color.Transparent
-                                }
-                                Row(
-                                    Modifier.fillMaxWidth().padding(vertical = 5.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Box(Modifier.width(3.dp).height(18.dp).background(zoneColor, RoundedCornerShape(2.dp)))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("${row.rank}", Modifier.width(22.dp), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
-                                    if (row.logo.isNotBlank()) {
-                                        AsyncImage(model = row.logo, contentDescription = null, modifier = Modifier.size(18.dp), contentScale = ContentScale.Fit)
-                                        Spacer(Modifier.width(6.dp))
-                                    }
-                                    Text(row.team, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, maxLines = 1)
-                                    Text("${row.points}", Modifier.width(28.dp), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
-                                    Text("${row.played}", Modifier.width(24.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    Text("${row.wins}", Modifier.width(24.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    val gdStr = if (row.gd > 0) "+${row.gd}" else "${row.gd}"
-                                    Text(gdStr, Modifier.width(28.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showStandingsDialog = false }) { Text("Fechar") }
-            },
-        )
+            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
+        ) {
+            StandingsScreen(onBack = { showStandingsDialog = false })
+        }
     }
 
     if (showTeamDialog) {
@@ -505,6 +423,30 @@ fun NewsScreen(title: String, state: NewsState, onOpen: (Article) -> Unit, onOpe
                             }
                             LazyRow(state = rowState, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 items(ordered, key = { it.id }) { m -> MatchCard(m, onOpenMatch) }
+                            }
+                        }
+                    }
+                }
+                if (isSports && state.query.isBlank()) {
+                    item(key = "tables_entry") {
+                        Surface(
+                            onClick = { showStandingsDialog = true },
+                            shape = RoundedCornerShape(18.dp),
+                            color = LocalNewsColors.current.card,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Outlined.Leaderboard, null, tint = MaterialTheme.colorScheme.primary)
+                                Spacer(Modifier.width(12.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text("Tabelas do futebol", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                    Text(
+                                        "Escolha o país e o campeonato: classificação, zonas e regras",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Text("›", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
                     }

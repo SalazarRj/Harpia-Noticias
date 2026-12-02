@@ -91,13 +91,30 @@ data class StandingRow(
     val gd: Int,
     val zone: String = "",
     val group: String = "",
+    // v0.14
+    val teamId: String = "",
+    val goalsFor: Int = 0,
+    val goalsAgainst: Int = 0,
+    val zoneLabel: String = "",
+    val zoneColor: String = "",
 )
+
+data class StandingZone(val label: String, val color: String)
+data class StandingsRules(val format: String, val points: String, val tiebreak: List<String>, val note: String)
+data class StandingsCountry(val country: String, val flag: String, val leagues: List<Pair<String, String>>)
 
 data class StandingsData(
     val league: String,
     val label: String,
     val rows: List<StandingRow>,
     val leagues: List<Pair<String, String>>,
+    // v0.14
+    val country: String = "",
+    val flag: String = "",
+    val season: String = "",
+    val zones: List<StandingZone> = emptyList(),
+    val rules: StandingsRules? = null,
+    val catalog: List<StandingsCountry> = emptyList(),
 )
 
 data class MatchEvent(val clock: String, val kind: String, val side: String, val player: String)
@@ -369,6 +386,11 @@ object Api {
                 gd = o.optInt("gd", 0),
                 zone = o.optString("zone"),
                 group = o.optString("group"),
+                teamId = o.optString("team_id"),
+                goalsFor = o.optInt("goals_for", 0),
+                goalsAgainst = o.optInt("goals_against", 0),
+                zoneLabel = o.optString("zone_label"),
+                zoneColor = o.optString("zone_color"),
             )
         }
         val la = j.optJSONArray("leagues") ?: JSONArray()
@@ -376,12 +398,51 @@ object Api {
             val o = la.optJSONObject(i) ?: return@mapNotNull null
             o.optString("slug") to o.optString("label")
         }
+        val za = j.optJSONArray("zones") ?: JSONArray()
+        val zones = (0 until za.length()).mapNotNull { i ->
+            val o = za.optJSONObject(i) ?: return@mapNotNull null
+            StandingZone(o.optString("label"), o.optString("color"))
+        }
+        val rules = j.optJSONObject("rules")?.let { r ->
+            val tb = r.optJSONArray("tiebreak") ?: JSONArray()
+            StandingsRules(
+                format = r.optString("format"),
+                points = r.optString("points"),
+                tiebreak = (0 until tb.length()).map { tb.optString(it) }.filter { it.isNotBlank() },
+                note = r.optString("note"),
+            )
+        }
         return StandingsData(
             league = j.optString("league", leagueSlug),
             label = j.optString("label", "Brasileirão"),
             rows = rows,
             leagues = leagues,
+            country = j.optString("country"),
+            flag = j.optString("flag"),
+            season = j.optString("season"),
+            zones = zones,
+            rules = rules,
+            catalog = parseCatalog(j.optJSONArray("catalog")),
         )
+    }
+
+    suspend fun standingsCatalog(): List<StandingsCountry> =
+        parseCatalog(get("/api/sports/catalog").optJSONArray("catalog"))
+
+    private fun parseCatalog(arr: JSONArray?): List<StandingsCountry> {
+        if (arr == null) return emptyList()
+        return (0 until arr.length()).mapNotNull { i ->
+            val o = arr.optJSONObject(i) ?: return@mapNotNull null
+            val la = o.optJSONArray("leagues") ?: JSONArray()
+            StandingsCountry(
+                country = o.optString("country"),
+                flag = o.optString("flag"),
+                leagues = (0 until la.length()).mapNotNull { k ->
+                    val l = la.optJSONObject(k) ?: return@mapNotNull null
+                    l.optString("slug") to l.optString("label")
+                },
+            )
+        }
     }
 
     suspend fun teamBadges(): Map<String, String> {
