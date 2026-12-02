@@ -62,6 +62,24 @@ data class PushMsg(val id: Long, val title: String, val body: String, val topic:
 
 data class PushResult(val latestId: Long, val items: List<PushMsg>)
 
+data class ArticleBody(
+    val title: String,
+    val image: String,
+    val author: String,
+    val paragraphs: List<String>,
+    val paywall: Boolean,
+    val error: String = "",
+)
+
+data class CityOption(val name: String, val state: String, val country: String, val lat: Double, val lon: Double)
+
+data class UpdateInfo(
+    val versionCode: Int,
+    val versionName: String,
+    val notes: String,
+    val downloadUrl: String,
+)
+
 class ApiException(message: String) : Exception(message)
 
 object Api {
@@ -125,6 +143,41 @@ object Api {
             PushMsg(o.optLong("id"), o.optString("title"), o.optString("body"), o.optString("topic", "Geral"), o.optString("link"))
         }
         return PushResult(j.optLong("latest_id"), items)
+    }
+
+    suspend fun searchCities(query: String): List<CityOption> {
+        if (query.trim().length < 2) return emptyList()
+        val arr = get("/api/geocode?q=${enc(query.trim())}").optJSONArray("results") ?: JSONArray()
+        return (0 until arr.length()).mapNotNull { i ->
+            val o = arr.optJSONObject(i) ?: return@mapNotNull null
+            CityOption(o.optString("name"), o.optString("state"), o.optString("country"), o.optDouble("lat"), o.optDouble("lon"))
+        }
+    }
+
+    suspend fun readArticle(articleUrl: String): ArticleBody {
+        val j = get("/api/article?url=${enc(articleUrl)}")
+        val pa = j.optJSONArray("paragraphs") ?: JSONArray()
+        return ArticleBody(
+            title = j.optString("title"),
+            image = j.optString("image"),
+            author = j.optString("author"),
+            paragraphs = (0 until pa.length()).mapNotNull { i -> pa.optString(i).takeIf { it.isNotBlank() } },
+            paywall = j.optBoolean("paywall", false),
+            error = j.optString("error"),
+        )
+    }
+
+    suspend fun checkUpdate(target: String = "app"): UpdateInfo? {
+        val j = get("/api/update?target=${enc(target)}")
+        val code = j.optInt("version_code", 0)
+        val url = j.optString("download_url")
+        if (code <= 0 || url.isBlank()) return null
+        return UpdateInfo(
+            versionCode = code,
+            versionName = j.optString("version_name"),
+            notes = j.optString("notes"),
+            downloadUrl = url,
+        )
     }
 
     // ---------------------------------------------------------------- parsing

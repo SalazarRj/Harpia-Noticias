@@ -4,6 +4,8 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -18,26 +20,33 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
-import androidx.compose.material.icons.filled.MonetizationOn
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.EuroSymbol
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.MonetizationOn
 import androidx.compose.material.icons.filled.ShowChart
 import androidx.compose.material.icons.outlined.AttachMoney
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -49,27 +58,80 @@ import androidx.compose.ui.unit.sp
 import com.harpia.noticias.data.Article
 import com.harpia.noticias.data.Mover
 import com.harpia.noticias.data.Quote
+import com.harpia.noticias.data.Store
 import java.util.Locale
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun FinanceScreen(state: FinanceState, onOpen: (Article) -> Unit) {
     LaunchedEffect(state) { if (!state.loadedOnce) state.load() }
     val d = state.data
     var moversOpen by rememberSaveable { mutableStateOf(true) }
+    var showIndicesDialog by remember { mutableStateOf(false) }
+    val selectedQuotes = Store.selectedQuotes.value
+
+    if (showIndicesDialog && d != null) {
+        AlertDialog(
+            onDismissRequest = { showIndicesDialog = false },
+            title = { Text("Bolsas e cotações") },
+            text = {
+                Column {
+                    Text(
+                        "Escolha quais índices e moedas deseja acompanhar na tela:",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        d.quotes.forEach { q ->
+                            val sel = q.symbol in selectedQuotes
+                            FilterChip(
+                                selected = sel,
+                                onClick = { Store.toggleQuoteSymbol(q.symbol) },
+                                label = { Text("${q.name} (${q.symbol})") },
+                                leadingIcon = if (sel) { { Icon(Icons.Filled.Check, null) } } else null,
+                                shape = RoundedCornerShape(50),
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showIndicesDialog = false }) { Text("Pronto") }
+            },
+        )
+    }
 
     PullToRefreshBox(isRefreshing = state.loading && d != null, onRefresh = { state.load() }, modifier = Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
-            item(key = "h") { ScreenHeader("Finanças") }
+            item(key = "h") {
+                ScreenHeader("Finanças") {
+                    if (d != null && d.quotes.isNotEmpty()) {
+                        FilterChip(
+                            selected = false,
+                            onClick = { showIndicesDialog = true },
+                            label = { Text("Bolsas (${selectedQuotes.size})") },
+                            leadingIcon = { Icon(Icons.Filled.Add, null, Modifier.size(18.dp)) },
+                            shape = RoundedCornerShape(50),
+                        )
+                    }
+                }
+            }
             if (!d?.quotes.isNullOrEmpty()) {
+                val visibleQuotes = d!!.quotes.filter { it.symbol in selectedQuotes }.ifEmpty { d.quotes.take(1) }
                 item(key = "quotes") {
-                    val qs = d!!.quotes
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier.padding(top = 8.dp, bottom = 8.dp),
                     ) {
-                        items(qs, key = { it.symbol }) { q -> QuoteCard(q, highlight = q.symbol == qs.first().symbol) }
+                        items(visibleQuotes, key = { it.symbol }) { q -> QuoteCard(q, highlight = q.symbol == visibleQuotes.first().symbol) }
+                    }
+                }
+                val usd = d.quotes.firstOrNull { it.symbol == "USD" }
+                if (usd != null) {
+                    item(key = "usd_hist") {
+                        DollarHistoryCard(usd, Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
                     }
                 }
             }
@@ -119,7 +181,7 @@ private fun QuoteCard(q: Quote, highlight: Boolean) {
                 }
             }
             Spacer(Modifier.height(14.dp))
-            Text(q.name, style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Medium))
+            Text(q.name, style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Medium), maxLines = 1)
             Text(
                 q.display.ifBlank { String.format(Locale("pt", "BR"), "%,.2f", q.value) },
                 style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
@@ -133,38 +195,111 @@ private fun QuoteCard(q: Quote, highlight: Boolean) {
 }
 
 @Composable
+private fun DollarHistoryCard(usd: Quote, modifier: Modifier = Modifier) {
+    val colors = LocalNewsColors.current
+    val up = usd.change >= 0
+    val trendColor = if (up) colors.up else colors.down
+    val statusText = when {
+        usd.change > 0.05 -> "Subindo hoje"
+        usd.change < -0.05 -> "Caindo hoje"
+        else -> "Estável hoje"
+    }
+    val pts = usd.points
+    val minVal = pts.minOrNull() ?: usd.value
+    val maxVal = pts.maxOrNull() ?: usd.value
+
+    Surface(shape = RoundedCornerShape(24.dp), color = colors.card, modifier = modifier.fillMaxWidth()) {
+        Column(Modifier.padding(18.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.weight(1f)) {
+                    Text("Termômetro do Dólar", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(usd.display, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                        Icon(if (up) Icons.Filled.ArrowUpward else Icons.Filled.ArrowDownward, null, Modifier.size(16.dp), tint = trendColor)
+                        Text("$statusText (${pct(usd.change)})", color = trendColor, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                    }
+                }
+            }
+            if (pts.size >= 2) {
+                Spacer(Modifier.height(10.dp))
+                Sparkline(pts, height = 48.dp)
+                Spacer(Modifier.height(6.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(
+                        "Mín. período: R$ " + String.format(Locale("pt", "BR"), "%.2f", minVal),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        "Máx. período: R$ " + String.format(Locale("pt", "BR"), "%.2f", maxVal),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun MoversCard(movers: List<Mover>, open: Boolean, onToggle: () -> Unit, modifier: Modifier = Modifier) {
     val colors = LocalNewsColors.current
+    var filterTab by rememberSaveable { mutableIntStateOf(0) } // 0=Tudo, 1=Altas, 2=Baixas
+    val filtered = when (filterTab) {
+        1 -> movers.filter { it.change > 0 }
+        2 -> movers.filter { it.change < 0 }.sortedBy { it.change }
+        else -> movers
+    }
+
     Surface(shape = RoundedCornerShape(26.dp), color = colors.card, modifier = modifier.fillMaxWidth()) {
         Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
             Surface(onClick = onToggle, color = colors.card) {
                 Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Maiores Altas", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Medium), modifier = Modifier.weight(1f))
+                    Text("Destaques da B3", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Medium), modifier = Modifier.weight(1f))
                     Icon(if (open) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown, if (open) "Recolher" else "Expandir")
                 }
             }
             AnimatedVisibility(open) {
                 Column {
-                    movers.take(8).forEachIndexed { i, m ->
-                        if (i > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                        Row(Modifier.fillMaxWidth().padding(vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text(m.symbol, style = MaterialTheme.typography.titleMedium)
-                                Text(
-                                    "R$ " + String.format(Locale("pt", "BR"), "%,.2f", m.value),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 8.dp)) {
+                        listOf("Tudo", "Altas", "Baixas").forEachIndexed { i, label ->
+                            FilterChip(
+                                selected = filterTab == i,
+                                onClick = { filterTab = i },
+                                label = { Text(label) },
+                                shape = RoundedCornerShape(50),
+                            )
+                        }
+                    }
+                    if (filtered.isEmpty()) {
+                        Text(
+                            if (filterTab == 1) "Nenhuma ação monitorada em alta no momento." else "Nenhuma ação monitorada em baixa no momento.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(vertical = 14.dp),
+                        )
+                    } else {
+                        filtered.take(8).forEachIndexed { i, m ->
+                            if (i > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            Row(Modifier.fillMaxWidth().padding(vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(m.symbol, style = MaterialTheme.typography.titleMedium)
+                                    Text(
+                                        "R$ " + String.format(Locale("pt", "BR"), "%,.2f", m.value),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                val up = m.change >= 0
+                                Text(pct(m.change), color = if (up) colors.up else colors.down, style = MaterialTheme.typography.titleMedium)
+                                Spacer(Modifier.width(6.dp))
+                                Icon(
+                                    if (up) Icons.Filled.ArrowUpward else Icons.Filled.ArrowDownward,
+                                    null,
+                                    Modifier.size(18.dp),
+                                    tint = if (up) colors.up else colors.down,
                                 )
                             }
-                            val up = m.change >= 0
-                            Text(pct(m.change), color = if (up) colors.up else colors.down, style = MaterialTheme.typography.titleMedium)
-                            Spacer(Modifier.width(6.dp))
-                            Icon(
-                                if (up) Icons.Filled.ArrowUpward else Icons.Filled.ArrowDownward,
-                                null,
-                                Modifier.size(18.dp),
-                                tint = if (up) colors.up else colors.down,
-                            )
                         }
                     }
                     Spacer(Modifier.height(8.dp))

@@ -4,7 +4,7 @@
 
 import { parseFeed } from "./rss.js";
 
-const VERSION = "0.2";
+const VERSION = "0.3";
 const CATEGORIES = ["Brasil", "Economia", "Mercados", "Futebol", "F1", "Esportes", "Mundo", "Tecnologia", "Geral"];
 const SPORT_CATEGORIES = ["Futebol", "F1", "Esportes"];
 const FINANCE_CATEGORIES = ["Economia", "Mercados"];
@@ -225,18 +225,58 @@ function fmtPts(v) {
   return Math.round(Number(v)).toLocaleString("pt-BR") + " pts";
 }
 
-async function fetchIbovespa(env) {
-  const token = env.BRAPI_TOKEN ? `?token=${env.BRAPI_TOKEN}` : "";
-  try {
-    const d = await getJson(`https://brapi.dev/api/quote/%5EBVSP${token}`, 10000);
-    const q = d.results?.[0];
-    if (q && q.regularMarketPrice) return { value: q.regularMarketPrice, change: q.regularMarketChangePercent ?? 0 };
-  } catch (_) {}
-  const d = await getJson("https://query1.finance.yahoo.com/v8/finance/chart/%5EBVSP?range=1d&interval=15m", 10000);
+const GLOBAL_INDICES = [
+  { ticker: "^BVSP", symbol: "IBOV", name: "Ibovespa" },
+  { ticker: "^GSPC", symbol: "SP500", name: "S&P 500" },
+  { ticker: "^IXIC", symbol: "NASDAQ", name: "Nasdaq" },
+  { ticker: "^DJI", symbol: "DOW", name: "Dow Jones" },
+  { ticker: "^STOXX50E", symbol: "EUR50", name: "Euro Stoxx 50" },
+];
+
+async function fetchYahooIndex(ticker) {
+  const d = await getJson(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(ticker)}?range=1d&interval=15m`, 10000);
   const m = d.chart?.result?.[0]?.meta;
-  if (!m?.regularMarketPrice) throw new Error("Ibovespa indisponível");
+  if (!m?.regularMarketPrice) throw new Error(`${ticker} indisponível`);
   const prev = m.chartPreviousClose || m.previousClose || m.regularMarketPrice;
   return { value: m.regularMarketPrice, change: ((m.regularMarketPrice - prev) / prev) * 100 };
+}
+
+async function fetchIndices(env) {
+  const out = [];
+  const res = await Promise.allSettled(GLOBAL_INDICES.map((item) => fetchYahooIndex(item.ticker)));
+  res.forEach((r, i) => {
+    const item = GLOBAL_INDICES[i];
+    if (r.status === "fulfilled") {
+      out.push({ symbol: item.symbol, name: item.name, value: r.value.value, display: fmtPts(r.value.value), change: r.value.change });
+    }
+  });
+  if (!out.some((q) => q.symbol === "IBOV")) {
+    try {
+      const token = env.BRAPI_TOKEN ? `?token=${env.BRAPI_TOKEN}` : "";
+      const d = await getJson(`https://brapi.dev/api/quote/%5EBVSP${token}`, 10000);
+      const q = d.results?.[0];
+      if (q?.regularMarketPrice) {
+        out.unshift({ symbol: "IBOV", name: "Ibovespa", value: q.regularMarketPrice, display: fmtPts(q.regularMarketPrice), change: q.regularMarketChangePercent ?? 0 });
+      }
+    } catch (_) {}
+  }
+  return out;
+}
+
+async function backfillCurrencyHistory(env, pair, symbol) {
+  try {
+    const cnt = await env.DB.prepare("SELECT COUNT(*) AS n FROM finance_history WHERE symbol=?").bind(symbol).first();
+    if ((cnt?.n || 0) >= 5) return;
+    const arr = await getJson(`https://economia.awesomeapi.com.br/json/daily/${pair}/20`, 10000);
+    if (!Array.isArray(arr) || !arr.length) return;
+    const stmts = arr.reverse().map((it) => {
+      const val = parseFloat(it.bid);
+      const ts = Number(it.timestamp) * 1000;
+      if (!Number.isFinite(val) || !Number.isFinite(ts)) return null;
+      return env.DB.prepare("INSERT INTO finance_history (symbol,value,ts) VALUES (?,?,?)").bind(symbol, val, ts);
+    }).filter(Boolean);
+    if (stmts.length) await env.DB.batch(stmts);
+  } catch (_) {}
 }
 
 async function fetchStocks(env) {
@@ -281,10 +321,10 @@ async function runFinance(env) {
     problems.push("Câmbio: " + e.message);
   }
   try {
-    const ib = await fetchIbovespa(env);
-    quotes.unshift({ symbol: "IBOV", name: "Ibovespa", value: ib.value, display: fmtPts(ib.value), change: ib.change });
+    const idxs = await fetchIndices(env);
+    quotes.unshift(...idxs);
   } catch (e) {
-    problems.push("Ibovespa: " + e.message);
+    problems.push("Índices: " + e.message);
   }
   let stocks = [];
   try {
@@ -296,8 +336,7 @@ async function runFinance(env) {
     await setJob(env, "finance", false, problems.join(" | ") || "Sem dados");
     return;
   }
-  // ordem fixa: IBOV, USD, BTC, EUR
-  const order = { IBOV: 0, USD: 1, BTC: 2, EUR: 3 };
+  const order = { IBOV: 0, USD: 1, SP500: 2, NASDAQ: 3, DOW: 4, EUR50: 5, BTC: 6, EUR: 7 };
   quotes.sort((a, b) => (order[a.symbol] ?? 9) - (order[b.symbol] ?? 9));
   const prev = (await kvGet(env, "finance"))?.value || {};
   const keepOld = (list, old) => {
@@ -310,9 +349,14 @@ async function runFinance(env) {
     updated_at: now(),
   });
   const t = now();
+  await Promise.all([
+    backfillCurrencyHistory(env, "USD-BRL", "USD"),
+    backfillCurrencyHistory(env, "EUR-BRL", "EUR"),
+    backfillCurrencyHistory(env, "BTC-BRL", "BTC"),
+  ]);
   await env.DB.batch([
     ...quotes.map((q) => env.DB.prepare("INSERT INTO finance_history (symbol,value,ts) VALUES (?,?,?)").bind(q.symbol, q.value, t)),
-    env.DB.prepare("DELETE FROM finance_history WHERE ts < ?").bind(t - 3 * 86400e3),
+    env.DB.prepare("DELETE FROM finance_history WHERE ts < ?").bind(t - 25 * 86400e3),
   ]);
   await setJob(env, "finance", true, problems.length ? "Parcial: " + problems.join(" | ") : "OK");
 }
@@ -424,7 +468,7 @@ async function queryArticles(env, { categories, q, limit = 30, before, withImage
 
 async function financeData(env) {
   const f = (await kvGet(env, "finance"))?.value || { quotes: [], stocks: [] };
-  const since = now() - 30 * 3600e3;
+  const since = now() - 25 * 86400e3;
   const { results } = await env.DB.prepare("SELECT symbol, value FROM finance_history WHERE ts > ? ORDER BY ts ASC").bind(since).all();
   const hist = {};
   for (const r of results) (hist[r.symbol] ||= []).push(r.value);
@@ -452,11 +496,101 @@ async function weatherFor(env, url) {
   const la = parseFloat(url.searchParams.get("lat"));
   const lo = parseFloat(url.searchParams.get("lon"));
   const [dla, dlo] = defaultLatLon(env);
+  const targetLat = Number.isFinite(la) ? la : dla;
+  const targetLon = Number.isFinite(lo) ? lo : dlo;
   try {
-    return await getWeather(env, Number.isFinite(la) ? la : dla, Number.isFinite(lo) ? lo : dlo);
+    return await getWeather(env, targetLat, targetLon);
   } catch (e) {
-    return null;
+    try {
+      return await getWeather(env, dla, dlo);
+    } catch (_) {
+      return null;
+    }
   }
+}
+
+
+// ---------------------------------------------------------------- leitor interno
+
+function decodeEntities(str) {
+  return String(str || "")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&aacute;/gi, "á").replace(/&Aacute;/gi, "Á")
+    .replace(/&eacute;/gi, "é").replace(/&Eacute;/gi, "É")
+    .replace(/&iacute;/gi, "í").replace(/&Iacute;/gi, "Í")
+    .replace(/&oacute;/gi, "ó").replace(/&Oacute;/gi, "Ó")
+    .replace(/&uacute;/gi, "ú").replace(/&Uacute;/gi, "Ú")
+    .replace(/&atilde;/gi, "ã").replace(/&Atilde;/gi, "Ã")
+    .replace(/&otilde;/gi, "õ").replace(/&Otilde;/gi, "Õ")
+    .replace(/&acirc;/gi, "â").replace(/&ecirc;/gi, "ê").replace(/&ocirc;/gi, "ô")
+    .replace(/&ccedil;/gi, "ç").replace(/&Ccedil;/gi, "Ç")
+    .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)))
+    .replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCharCode(parseInt(h, 16)))
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function metaContent(html, keys) {
+  for (const k of keys) {
+    const re1 = new RegExp(`<meta[^>]+(?:property|name)=["']${k}["'][^>]+content=["']([^"']+)["']`, "i");
+    const m1 = html.match(re1);
+    if (m1) return decodeEntities(m1[1]);
+    const re2 = new RegExp(`<meta[^>]+content=["']([^"']+)["'][^>]+(?:property|name)=["']${k}["']`, "i");
+    const m2 = html.match(re2);
+    if (m2) return decodeEntities(m2[1]);
+  }
+  return "";
+}
+
+function hashStr(s) {
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0).toString(36);
+}
+
+async function readArticle(env, targetUrl) {
+  const key = `reader:${hashStr(targetUrl)}`;
+  const cached = await kvGet(env, key);
+  if (cached && now() - cached.updated_at < 12 * 3600e3) return cached.value;
+
+  const r = await fetchWithTimeout(targetUrl, {
+    headers: { Accept: "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8" },
+  }, 12000);
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  const html = await r.text();
+
+  const title = metaContent(html, ["og:title", "twitter:title"]) ||
+    decodeEntities((html.match(/<title[^>]*>([\s\S]*?)<\/title>/i) || [])[1] || "");
+  const image = metaContent(html, ["og:image", "twitter:image"]);
+  const author = metaContent(html, ["author", "article:author", "parsely-author"]);
+
+  const scope = (html.match(/<article\b[^>]*>([\s\S]*?)<\/article>/i) || [])[1]
+    || (html.match(/<main\b[^>]*>([\s\S]*?)<\/main>/i) || [])[1]
+    || html;
+
+  const cleaned = scope
+    .replace(/<(script|style|noscript|svg|nav|header|footer|aside|form)[^>]*>[\s\S]*?<\/\1>/gi, " ");
+
+  const rawPs = [...cleaned.matchAll(/<p\b[^>]*>([\s\S]*?)<\/p>/gi)]
+    .map((m) => decodeEntities(m[1].replace(/<[^>]+>/g, " ")))
+    .filter((t) => t.length >= 35 && !/^(leia também|veja também|publicidade|compartilhar|assine|cookies|todos os direitos)/i.test(t));
+
+  const paragraphs = rawPs.slice(0, 60);
+  const lower = html.toLowerCase();
+  const paywall = paragraphs.length < 2 ||
+    /exclusivo para assinantes|conteúdo exclusivo|faça login para continuar|assine o globo|assine agora/.test(lower);
+
+  const result = { url: targetUrl, title, image, author, paragraphs, paywall, updated_at: now() };
+  await kvSet(env, key, result);
+  return result;
 }
 
 // ---------------------------------------------------------------- rotas
@@ -505,9 +639,86 @@ async function handlePublic(env, url, path) {
     const [fin, news] = await Promise.all([financeData(env), queryArticles(env, { categories: FINANCE_CATEGORIES, limit: 20 })]);
     return json({ ...fin, news }, 200, { "Cache-Control": "public, max-age=60" });
   }
+  if (path === "/api/geocode") {
+    const q = (url.searchParams.get("q") || "").trim();
+    if (q.length < 2) return json({ results: [] });
+    try {
+      const d = await getJson(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}&count=6&language=pt&format=json`, 8000);
+      const results = (d.results || []).map((r) => ({
+        name: r.name,
+        state: r.admin1 || "",
+        country: r.country_code || "",
+        lat: r.latitude,
+        lon: r.longitude,
+      }));
+      return json({ results });
+    } catch (_) {
+      return json({ results: [] });
+    }
+  }
   if (path === "/api/weather") {
     const w = await weatherFor(env, url);
     return w ? json(w) : err("Clima indisponível", 503);
+  }
+  if (path === "/api/article") {
+    const targetUrl = (url.searchParams.get("url") || "").trim();
+    if (!/^https?:\/\//i.test(targetUrl)) return err("URL inválida");
+    try {
+      return json(await readArticle(env, targetUrl));
+    } catch (e) {
+      return json({ url: targetUrl, title: "", image: "", author: "", paragraphs: [], paywall: true, error: String(e.message || e) });
+    }
+  }
+  if (path === "/api/update") {
+    const target = url.searchParams.get("target") === "admin" ? "admin" : "app";
+    const rel = (await kvGet(env, `release:${target}`))?.value || null;
+    if (!rel) return json({ target, version_code: 0, version_name: "", notes: "", download_url: "" });
+    return json({
+      target,
+      version_code: Number(rel.version_code || 0),
+      version_name: rel.version_name || "",
+      notes: rel.notes || "",
+      download_url: `${url.origin}/api/download/${target}`,
+      updated_at: rel.updated_at || 0,
+    });
+  }
+  const dlMatch = path.match(/^\/api\/download\/(app|admin)$/);
+  if (dlMatch) {
+    const target = dlMatch[1];
+    const r2Key = `harpia-noticias-${target}.apk`;
+    if (env.RELEASES_BUCKET) {
+      const obj = await env.RELEASES_BUCKET.get(r2Key);
+      if (obj) {
+        return new Response(obj.body, {
+          headers: {
+            "Content-Type": "application/vnd.android.package-archive",
+            "Content-Disposition": `attachment; filename="${r2Key}"`,
+            ...CORS,
+          },
+        });
+      }
+    }
+    const rel = (await kvGet(env, `release:${target}`))?.value;
+    if (!rel || (!rel.asset_api_url && !rel.download_url)) return err("Release não encontrada", 404);
+    if (env.GITHUB_TOKEN && rel.asset_api_url) {
+      const gh = await fetch(rel.asset_api_url, {
+        headers: {
+          Authorization: `Bearer ${env.GITHUB_TOKEN}`,
+          Accept: "application/octet-stream",
+          "User-Agent": "HarpiaNoticias-Worker",
+        },
+        redirect: "follow",
+      });
+      if (!gh.ok) return err(`Erro ao baixar release (${gh.status})`, 502);
+      return new Response(gh.body, {
+        headers: {
+          "Content-Type": "application/vnd.android.package-archive",
+          "Content-Disposition": `attachment; filename="${r2Key}"`,
+          ...CORS,
+        },
+      });
+    }
+    return Response.redirect(rel.download_url, 302);
   }
   if (path === "/api/push") {
     const since = Number(url.searchParams.get("since") || 0);
@@ -696,6 +907,27 @@ async function handleAdmin(env, request, url, path) {
       .bind(title, body, topic, link, now())
       .first();
     return json({ ok: true, id: r.id });
+  }
+
+  if (path === "/admin/release" && m === "GET") {
+    const [appRel, admRel] = await Promise.all([kvGet(env, "release:app"), kvGet(env, "release:admin")]);
+    return json({ app: appRel?.value || null, admin: admRel?.value || null });
+  }
+
+  if (path === "/admin/release" && m === "POST") {
+    const b = await readBody(request);
+    const target = b.target === "admin" ? "admin" : "app";
+    const info = {
+      target,
+      version_code: Number(b.version_code || 0),
+      version_name: String(b.version_name || "").trim(),
+      notes: String(b.notes || "").trim(),
+      download_url: String(b.download_url || "").trim(),
+      asset_api_url: String(b.asset_api_url || "").trim(),
+      updated_at: now(),
+    };
+    await kvSet(env, `release:${target}`, info);
+    return json({ ok: true, release: info });
   }
 
   return err("Rota não encontrada", 404);
