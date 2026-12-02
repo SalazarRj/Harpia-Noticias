@@ -52,6 +52,7 @@ jobs:
             echo "::warning::Secret ADMIN_KEY não configurado — o app admin não vai conseguir entrar."
           fi
           if [ -n "$BRAPI_TOKEN" ]; then printf '%s' "$BRAPI_TOKEN" | npx wrangler secret put BRAPI_TOKEN; fi
+          if [ -n "${{ secrets.GH_RELEASE_TOKEN }}" ]; then printf '%s' "${{ secrets.GH_RELEASE_TOKEN }}" | npx wrangler secret put GITHUB_TOKEN; fi
           URL="$(grep -oE 'https://[A-Za-z0-9.-]+\.workers\.dev' deploy.log | head -1)"
           echo "url=$URL" >> "$GITHUB_OUTPUT"
           echo "### Worker publicado: $URL" >> "$GITHUB_STEP_SUMMARY"
@@ -81,7 +82,9 @@ jobs:
         id: v
         run: |
           echo "app=$(grep '^APP_VERSION_NAME=' gradle.properties | cut -d= -f2 | tr -d '\r')" >> "$GITHUB_OUTPUT"
+          echo "app_code=$(grep '^APP_VERSION_CODE=' gradle.properties | cut -d= -f2 | tr -d '\r')" >> "$GITHUB_OUTPUT"
           echo "adm=$(grep '^ADMIN_VERSION_NAME=' gradle.properties | cut -d= -f2 | tr -d '\r')" >> "$GITHUB_OUTPUT"
+          echo "adm_code=$(grep '^ADMIN_VERSION_CODE=' gradle.properties | cut -d= -f2 | tr -d '\r')" >> "$GITHUB_OUTPUT"
 
       - name: Build release (cliente + admin)
         env:
@@ -110,6 +113,13 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           grep -nE "^e: |What went wrong" -A6 build.log | head -80 || true
 
+      - name: Upload build.log em caso de erro
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-error-log
+          path: build.log
+
       - uses: actions/upload-artifact@v4
         with:
           name: apks-v${{ steps.v.outputs.app }}
@@ -125,3 +135,43 @@ jobs:
           body: |
             App: harpia-noticias-v${{ steps.v.outputs.app }}.apk
             Admin: harpia-noticias-admin-v${{ steps.v.outputs.adm }}.apk
+
+      - name: Registrar release no Worker (Auto-Update)
+        if: success() && env.ADMIN_KEY != ''
+        env:
+          WORKER_URL: ${{ vars.WORKER_URL || needs.worker.outputs.url }}
+          ADMIN_KEY: ${{ secrets.ADMIN_KEY }}
+          GH_TOKEN: ${{ github.token }}
+          R2_BUCKET: ${{ vars.R2_BUCKET }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -z "$WORKER_URL" ]; then
+            echo "::warning::WORKER_URL vazio — pulando registro da release."
+            exit 0
+          fi
+          TAG="v${{ steps.v.outputs.app }}"
+          APP_APK="harpia-noticias-v${{ steps.v.outputs.app }}.apk"
+          ADM_APK="harpia-noticias-admin-v${{ steps.v.outputs.adm }}.apk"
+
+          if [ -n "$R2_BUCKET" ] && [ -n "$CLOUDFLARE_API_TOKEN" ]; then
+            echo "Enviando APKs para R2 ($R2_BUCKET)..."
+            npx --yes wrangler r2 object put "$R2_BUCKET/harpia-noticias-app.apk" --file="out/$APP_APK" --content-type="application/vnd.android.package-archive" --remote || true
+            npx --yes wrangler r2 object put "$R2_BUCKET/harpia-noticias-admin.apk" --file="out/$ADM_APK" --content-type="application/vnd.android.package-archive" --remote || true
+          fi
+
+          REL_JSON=$(curl -s -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/${{ github.repository }}/releases/tags/$TAG")
+          APP_DL=$(echo "$REL_JSON" | jq -r --arg n "$APP_APK" '.assets[] | select(.name==$n) | .browser_download_url' | head -1)
+          APP_API=$(echo "$REL_JSON" | jq -r --arg n "$APP_APK" '.assets[] | select(.name==$n) | .url' | head -1)
+          ADM_DL=$(echo "$REL_JSON" | jq -r --arg n "$ADM_APK" '.assets[] | select(.name==$n) | .browser_download_url' | head -1)
+          ADM_API=$(echo "$REL_JSON" | jq -r --arg n "$ADM_APK" '.assets[] | select(.name==$n) | .url' | head -1)
+
+          curl -sS -X POST "$WORKER_URL/admin/release" \
+            -H "Content-Type: application/json" \
+            -H "X-Admin-Key: $ADMIN_KEY" \
+            -d "$(jq -n --arg vc "${{ steps.v.outputs.app_code }}" --arg vn "${{ steps.v.outputs.app }}" --arg dl "$APP_DL" --arg api "$APP_API" '{target:"app",version_code:($vc|tonumber),version_name:$vn,notes:"Nova versão disponível com leitor interno e melhorias.",download_url:$dl,asset_api_url:$api}')"
+
+          curl -sS -X POST "$WORKER_URL/admin/release" \
+            -H "Content-Type: application/json" \
+            -H "X-Admin-Key: $ADMIN_KEY" \
+            -d "$(jq -n --arg vc "${{ steps.v.outputs.adm_code }}" --arg vn "${{ steps.v.outputs.adm }}" --arg dl "$ADM_DL" --arg api "$ADM_API" '{target:"admin",version_code:($vc|tonumber),version_name:$vn,notes:"Nova versão do painel Admin disponível.",download_url:$dl,asset_api_url:$api}')"
