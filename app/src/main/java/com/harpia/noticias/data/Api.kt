@@ -22,6 +22,10 @@ data class Article(
     val color: String,
 )
 
+data class HourlyForecast(val time: String, val temp: Int, val rain: Int, val icon: String)
+
+data class DailyForecast(val date: String, val max: Int, val min: Int, val rain: Int, val description: String, val icon: String)
+
 data class Weather(
     val temp: Int,
     val feels: Int,
@@ -30,7 +34,11 @@ data class Weather(
     val isDay: Boolean,
     val max: Int,
     val min: Int,
+    val hourly: List<HourlyForecast> = emptyList(),
+    val daily: List<DailyForecast> = emptyList(),
 )
+
+data class FinanceSearchItem(val symbol: String, val name: String, val exchange: String, val type: String)
 
 data class TickerItem(val label: String, val value: String, val change: Double)
 
@@ -61,6 +69,24 @@ data class FinanceData(
 data class PushMsg(val id: Long, val title: String, val body: String, val topic: String, val link: String)
 
 data class PushResult(val latestId: Long, val items: List<PushMsg>)
+
+data class ArticleBody(
+    val title: String,
+    val image: String,
+    val author: String,
+    val paragraphs: List<String>,
+    val paywall: Boolean,
+    val error: String = "",
+)
+
+data class CityOption(val name: String, val state: String, val country: String, val lat: Double, val lon: Double)
+
+data class UpdateInfo(
+    val versionCode: Int,
+    val versionName: String,
+    val notes: String,
+    val downloadUrl: String,
+)
 
 class ApiException(message: String) : Exception(message)
 
@@ -109,8 +135,19 @@ object Api {
         return parseArticles(get("/api/news?" + params.joinToString("&")).optJSONArray("items"))
     }
 
+    suspend fun searchFinance(query: String): List<FinanceSearchItem> {
+        if (query.trim().length < 2) return emptyList()
+        val arr = get("/api/finance/search?q=${enc(query.trim())}").optJSONArray("results") ?: JSONArray()
+        return (0 until arr.length()).mapNotNull { i ->
+            val o = arr.optJSONObject(i) ?: return@mapNotNull null
+            FinanceSearchItem(o.optString("symbol"), o.optString("name"), o.optString("exchange"), o.optString("type"))
+        }
+    }
+
     suspend fun finance(): FinanceData {
-        val j = get("/api/finance")
+        val extra = Store.customQuoteSymbols.value
+        val q = if (extra.isNotEmpty()) "?extra=${enc(extra.joinToString(","))}" else ""
+        val j = get("/api/finance$q")
         Store.cacheFinance(j.toString())
         return parseFinance(j)
     }
@@ -127,11 +164,56 @@ object Api {
         return PushResult(j.optLong("latest_id"), items)
     }
 
+    suspend fun searchCities(query: String): List<CityOption> {
+        if (query.trim().length < 2) return emptyList()
+        val arr = get("/api/geocode?q=${enc(query.trim())}").optJSONArray("results") ?: JSONArray()
+        return (0 until arr.length()).mapNotNull { i ->
+            val o = arr.optJSONObject(i) ?: return@mapNotNull null
+            CityOption(o.optString("name"), o.optString("state"), o.optString("country"), o.optDouble("lat"), o.optDouble("lon"))
+        }
+    }
+
+    suspend fun readArticle(articleUrl: String): ArticleBody {
+        val j = get("/api/article?url=${enc(articleUrl)}")
+        val pa = j.optJSONArray("paragraphs") ?: JSONArray()
+        return ArticleBody(
+            title = j.optString("title"),
+            image = j.optString("image"),
+            author = j.optString("author"),
+            paragraphs = (0 until pa.length()).mapNotNull { i -> pa.optString(i).takeIf { it.isNotBlank() } },
+            paywall = j.optBoolean("paywall", false),
+            error = j.optString("error"),
+        )
+    }
+
+    suspend fun checkUpdate(target: String = "app"): UpdateInfo? {
+        val j = get("/api/update?target=${enc(target)}")
+        val code = j.optInt("version_code", 0)
+        val url = j.optString("download_url")
+        if (code <= 0 || url.isBlank()) return null
+        return UpdateInfo(
+            versionCode = code,
+            versionName = j.optString("version_name"),
+            notes = j.optString("notes"),
+            downloadUrl = url,
+        )
+    }
+
     // ---------------------------------------------------------------- parsing
 
     private fun parseHome(j: JSONObject): HomeData {
         val w = j.optJSONObject("weather")
         val weather = w?.let {
+            val ha = it.optJSONArray("hourly") ?: JSONArray()
+            val hourly = (0 until ha.length()).mapNotNull { i ->
+                val o = ha.optJSONObject(i) ?: return@mapNotNull null
+                HourlyForecast(o.optString("time"), o.optInt("temp"), o.optInt("rain"), o.optString("icon", "cloud"))
+            }
+            val da = it.optJSONArray("daily") ?: JSONArray()
+            val daily = (0 until da.length()).mapNotNull { i ->
+                val o = da.optJSONObject(i) ?: return@mapNotNull null
+                DailyForecast(o.optString("date"), o.optInt("max"), o.optInt("min"), o.optInt("rain"), o.optString("description"), o.optString("icon", "cloud"))
+            }
             Weather(
                 temp = it.optInt("temp"),
                 feels = it.optInt("feels"),
@@ -140,6 +222,8 @@ object Api {
                 isDay = it.optBoolean("is_day", true),
                 max = it.optInt("max"),
                 min = it.optInt("min"),
+                hourly = hourly,
+                daily = daily,
             )
         }
         val t = j.optJSONArray("ticker") ?: JSONArray()
