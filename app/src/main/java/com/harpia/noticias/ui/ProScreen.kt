@@ -30,7 +30,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -129,7 +131,7 @@ fun ProScreen(onBack: () -> Unit) {
                             val res = runCatching { Api.activatePro(identifier, Store.deviceId(), label) }.getOrNull()
                             activating = false
                             if (res != null && res.ok) {
-                                Store.saveProSession(res.token, res.email, res.expiresAt)
+                                Store.saveProSession(res.token, res.email, res.expiresAt, res.plan)
                                 statusNotice = if (res.replacedPrevious) {
                                     "Assinatura transferida com sucesso para este aparelho!"
                                 } else {
@@ -180,7 +182,7 @@ fun ProScreen(onBack: () -> Unit) {
                             )
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                if (isPro) "Assinatura Pro Ativa" else "Área Exclusiva para Assinantes",
+                                if (isPro) "Plano ${Store.planBadgeLabel()} Ativo" else "Área Exclusiva para Assinantes",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                             )
@@ -203,6 +205,46 @@ fun ProScreen(onBack: () -> Unit) {
                         if (statusNotice.isNotBlank()) {
                             Spacer(Modifier.height(8.dp))
                             Text(statusNotice, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                        }
+                    }
+                }
+            }
+
+            item {
+                val cfg = Store.proConfig.value
+                val benefits = listOf(
+                    "Resumo automático diário e boletins exclusivos",
+                    "Envio de resumo diário por e-mail",
+                    "Alertas ilimitados de compra e venda (grátis: ${cfg.freeMaxAlerts})",
+                    "Múltiplos times favoritos em Esportes (grátis: ${cfg.freeMaxTeams})",
+                    "Leitura offline ilimitada nos Salvos (grátis: ${cfg.freeMaxOffline})",
+                )
+                Surface(shape = RoundedCornerShape(22.dp), color = LocalNewsColors.current.card, modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("O que o Harpia Pro libera", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        benefits.forEach { b ->
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Icon(
+                                    if (isPro) Icons.Filled.CheckCircle else Icons.Filled.Lock,
+                                    null,
+                                    Modifier.size(17.dp),
+                                    tint = if (isPro) LocalNewsColors.current.up else MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Text(b, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                        if (isPro) {
+                            Spacer(Modifier.height(4.dp))
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Text("Receber resumo diário por e-mail", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                                Switch(
+                                    checked = Store.emailDigestOn.value,
+                                    onCheckedChange = { on ->
+                                        Store.setEmailDigestOn(on)
+                                        scope.launch { runCatching { Api.setEmailDigest(Store.proToken(), on) } }
+                                    },
+                                )
+                            }
                         }
                     }
                 }

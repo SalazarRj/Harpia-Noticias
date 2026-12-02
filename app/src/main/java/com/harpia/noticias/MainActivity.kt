@@ -58,6 +58,7 @@ import com.harpia.noticias.data.UpdateDialog
 import com.harpia.noticias.data.UpdateInfo
 import com.harpia.noticias.data.Store
 import com.harpia.noticias.push.PushWorker
+import com.harpia.noticias.widget.HarpiaWidgetProvider
 import com.harpia.noticias.ui.Chip
 import com.harpia.noticias.ui.FinanceScreen
 import com.harpia.noticias.ui.FinanceState
@@ -142,6 +143,7 @@ private fun NewsRoot() {
             lastLocation(context)?.let { home.lat = it.latitude; home.lon = it.longitude }
         }
         home.load()
+        HarpiaWidgetProvider.refresh(context)
     }
 
     val locationLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -195,13 +197,16 @@ private fun NewsRoot() {
             }
             if (perms.isNotEmpty()) startupPermsLauncher.launch(perms.toTypedArray())
         }
-        val upd = runCatching { Api.checkUpdate("app") }.getOrNull()
-        if (upd != null && upd.versionCode > BuildConfig.VERSION_CODE) updateInfo = upd
+        if (BuildConfig.ENABLE_SELF_UPDATE) {
+            val upd = runCatching { Api.checkUpdate("app") }.getOrNull()
+            if (upd != null && upd.versionCode > BuildConfig.VERSION_CODE) updateInfo = upd
+        }
+        runCatching { Store.proConfig.value = Api.proConfig() }
         val tok = Store.proToken()
         if (tok.isNotBlank()) {
             val st = runCatching { Api.proStatus(tok, Store.deviceId()) }.getOrNull()
             if (st != null) {
-                if (st.active) Store.saveProSession(tok, st.email, st.expiresAt)
+                if (st.active) Store.saveProSession(tok, st.email, st.expiresAt, st.plan)
                 else if (st.reason in listOf("SESSION_REVOKED", "EXPIRED", "SUSPENDED", "NOT_FOUND")) Store.clearProSession()
             }
         }
@@ -245,6 +250,7 @@ private fun NewsRoot() {
                         news.load(); sports.load(); finance.load()
                         PushWorker.schedule(context)
                     },
+                    onJumpTab = { targetTab -> tab = targetTab },
                 )
             }
         }

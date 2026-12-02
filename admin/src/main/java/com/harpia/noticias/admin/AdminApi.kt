@@ -58,10 +58,20 @@ data class Subscriber(
     val id: Long,
     val email: String,
     val accessCode: String,
+    val plan: String,
     val status: String,
     val effectiveStatus: String,
     val expiresAt: Long,
     val deviceLabel: String,
+)
+
+data class AdminProConfig(
+    val freeMaxAlerts: Int,
+    val freeMaxTeams: Int,
+    val freeMaxOffline: Int,
+    val proLongPeriods: Boolean,
+    val proExtraIndices: Boolean,
+    val autoBriefingEnabled: Boolean,
 )
 
 data class AdminProPost(
@@ -237,8 +247,8 @@ object AdminApi {
         return (0 until arr.length()).map { i -> parseSubscriber(arr.getJSONObject(i)) }
     }
 
-    suspend fun createOrRenewSubscriber(email: String, days: Int): Subscriber {
-        val j = call("POST", "/admin/subscribers", JSONObject().put("email", email).put("days", days))
+    suspend fun createOrRenewSubscriber(email: String, days: Int, plan: String = "vip"): Subscriber {
+        val j = call("POST", "/admin/subscribers", JSONObject().put("email", email).put("days", days).put("plan", plan))
         return parseSubscriber(j.getJSONObject("subscriber"))
     }
 
@@ -267,10 +277,48 @@ object AdminApi {
         call("DELETE", "/admin/pro/posts/$id")
     }
 
+    suspend fun proConfig(): AdminProConfig {
+        val j = call("GET", "/admin/pro/config")
+        return AdminProConfig(
+            freeMaxAlerts = j.optInt("free_max_alerts", 2),
+            freeMaxTeams = j.optInt("free_max_teams", 1),
+            freeMaxOffline = j.optInt("free_max_offline", 5),
+            proLongPeriods = j.optBoolean("pro_long_periods", false),
+            proExtraIndices = j.optBoolean("pro_extra_indices", false),
+            autoBriefingEnabled = j.optBoolean("auto_briefing_enabled", true),
+        )
+    }
+
+    suspend fun saveProConfig(c: AdminProConfig) {
+        call(
+            "POST",
+            "/admin/pro/config",
+            JSONObject()
+                .put("free_max_alerts", c.freeMaxAlerts)
+                .put("free_max_teams", c.freeMaxTeams)
+                .put("free_max_offline", c.freeMaxOffline)
+                .put("pro_long_periods", c.proLongPeriods)
+                .put("pro_extra_indices", c.proExtraIndices)
+                .put("auto_briefing_enabled", c.autoBriefingEnabled)
+        )
+    }
+
+    suspend fun generateAutoBriefing() {
+        call("POST", "/admin/pro/briefing", JSONObject())
+    }
+
+    suspend fun sendDigestEmail(): String {
+        val j = call("POST", "/admin/pro/send-digest", JSONObject())
+        val err = j.optString("error")
+        if (err.isNotBlank()) return err
+        return "Enviado para ${j.optInt("sent")} assinante(s)"
+    }
+
     private fun parseSubscriber(o: JSONObject) = Subscriber(
         id = o.optLong("id"),
         email = o.optString("email"),
         accessCode = o.optString("access_code"),
+        plan = o.optString("plan", "pro"),
         status = o.optString("status"),
         effectiveStatus = o.optString("effective_status", o.optString("status")),
         expiresAt = o.optLong("expires_at"),

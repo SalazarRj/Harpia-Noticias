@@ -35,6 +35,18 @@ android {
         signingConfigs.getByName("debug")
     }
 
+    flavorDimensions += "dist"
+    productFlavors {
+        create("directApk") {
+            dimension = "dist"
+            buildConfigField("boolean", "ENABLE_SELF_UPDATE", "true")
+        }
+        create("playStore") {
+            dimension = "dist"
+            buildConfigField("boolean", "ENABLE_SELF_UPDATE", "false")
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true

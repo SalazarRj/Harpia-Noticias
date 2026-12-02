@@ -64,7 +64,10 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.harpia.noticias.data.Article
+import com.harpia.noticias.data.SportMatch
 import com.harpia.noticias.data.TickerItem
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.graphics.Color
 import com.harpia.noticias.data.Weather
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -78,6 +81,10 @@ fun HomeScreen(
     onRequestLocation: () -> Unit,
 ) {
     val d = state.data
+    var homeMatches by remember { mutableStateOf<List<SportMatch>>(emptyList()) }
+    LaunchedEffect(Unit) {
+        homeMatches = runCatching { Api.sportsMatches() }.getOrDefault(emptyList())
+    }
     PullToRefreshBox(
         isRefreshing = state.loading && d != null,
         onRefresh = { state.load() },
@@ -90,7 +97,7 @@ fun HomeScreen(
                         FilterChip(
                             selected = Store.isPro.value,
                             onClick = onPro,
-                            label = { Text(if (Store.isPro.value) "PRO ★" else "Harpia Pro") },
+                            label = { Text(Store.planBadgeLabel()) },
                             shape = RoundedCornerShape(50),
                         )
                         RoundIconButton(Icons.Outlined.AccountCircle, "Perfil e salvos", onProfile)
@@ -108,6 +115,21 @@ fun HomeScreen(
             }
             if (!d?.ticker.isNullOrEmpty()) {
                 item(key = "ticker") { TickerStrip(d!!.ticker, Modifier.padding(start = 16.dp, top = 8.dp, bottom = 12.dp)) }
+            }
+            if (homeMatches.isNotEmpty()) {
+                item(key = "home_matches") {
+                    Column(Modifier.padding(top = 4.dp, bottom = 8.dp)) {
+                        SectionTitle("Jogos de hoje")
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            items(homeMatches.take(8), key = { "hm_" + it.id }) { m ->
+                                MatchCard(m)
+                            }
+                        }
+                    }
+                }
             }
             val recent = Store.continueReading.toList()
             if (recent.isNotEmpty()) {

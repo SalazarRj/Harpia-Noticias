@@ -4,7 +4,7 @@
 
 import { parseFeed } from "./rss.js";
 
-const VERSION = "0.6";
+const VERSION = "0.7";
 const CATEGORIES = ["Brasil", "Economia", "Mercados", "Futebol", "F1", "Esportes", "Mundo", "Tecnologia", "Geral"];
 const SPORT_CATEGORIES = ["Futebol", "F1", "Esportes"];
 const FINANCE_CATEGORIES = ["Economia", "Mercados"];
@@ -468,7 +468,7 @@ async function runWeather(env) {
 }
 
 async function runAll(env) {
-  const results = await Promise.allSettled([runRss(env), runFinance(env), runWeather(env)]);
+  const results = await Promise.allSettled([runRss(env), runFinance(env), runWeather(env), generateAutoBriefing(env, false)]);
   if (results[0].status === "rejected") await setJob(env, "rss", false, String(results[0].reason?.message || results[0].reason));
   if (results[1].status === "rejected") await setJob(env, "finance", false, String(results[1].reason?.message || results[1].reason));
 }
@@ -749,7 +749,7 @@ const SOCCER_LEAGUES = [
 ];
 
 async function getSportsMatches(env) {
-  const cached = await kvGet(env, "sports:matches:v1");
+  const cached = await kvGet(env, "sports:matches:v2");
   if (cached && now() - cached.updated_at < 3 * 60e3) return cached.value;
 
   const res = await Promise.allSettled(
@@ -768,6 +768,33 @@ async function getSportsMatches(env) {
       const away = comps.find((c) => c.homeAway === "away") || comps[1];
       if (!home || !away) continue;
       const st = comp?.status?.type || {};
+      const state = st.state || "pre";
+      let statusText = st.shortDetail || st.detail || "";
+      if (state === "pre" && ev.date) {
+        try {
+          const dt = new Date(ev.date);
+          const brt = new Date(dt.getTime() - 3 * 3600e3);
+          const nowBrt = new Date(Date.now() - 3 * 3600e3);
+          const hh = String(brt.getUTCHours()).padStart(2, "0");
+          const mm = String(brt.getUTCMinutes()).padStart(2, "0");
+          const dStr = `${String(brt.getUTCDate()).padStart(2, "0")}/${String(brt.getUTCMonth() + 1).padStart(2, "0")}`;
+          const todayStr = `${String(nowBrt.getUTCDate()).padStart(2, "0")}/${String(nowBrt.getUTCMonth() + 1).padStart(2, "0")}`;
+          const tomBrt = new Date(nowBrt.getTime() + 86400e3);
+          const tomStr = `${String(tomBrt.getUTCDate()).padStart(2, "0")}/${String(tomBrt.getUTCMonth() + 1).padStart(2, "0")}`;
+          const dayLabel = dStr === todayStr ? "Hoje" : dStr === tomStr ? "Amanhã" : dStr;
+          statusText = `${dayLabel} · ${hh}:${mm}`;
+        } catch (_) {}
+      } else if (state === "post") {
+        statusText = "Encerrado";
+      }
+      const bNames = [];
+      for (const b of comp?.broadcasts || []) {
+        for (const n of b?.names || []) if (n && !bNames.includes(n)) bNames.push(n);
+      }
+      for (const gb of comp?.geoBroadcasts || []) {
+        const n = gb?.media?.shortName || gb?.media?.longName;
+        if (n && !bNames.includes(n)) bNames.push(n);
+      }
       matches.push({
         id: String(ev.id || `${lg.slug}_${matches.length}`),
         league: lg.label,
@@ -777,8 +804,9 @@ async function getSportsMatches(env) {
         away: away.team?.shortDisplayName || away.team?.displayName || "",
         away_logo: away.team?.logo || "",
         away_score: String(away.score ?? ""),
-        state: st.state || "pre",
-        status_text: st.shortDetail || st.detail || "",
+        state,
+        status_text: statusText,
+        broadcast: bNames.slice(0, 2).join(", "),
         date_iso: ev.date || "",
       });
     }
@@ -786,7 +814,7 @@ async function getSportsMatches(env) {
   const rank = { in: 0, pre: 1, post: 2 };
   matches.sort((a, b) => (rank[a.state] ?? 9) - (rank[b.state] ?? 9));
   const out = matches.slice(0, 24);
-  await kvSet(env, "sports:matches:v1", out);
+  await kvSet(env, "sports:matches:v2", out);
   return out;
 }
 
@@ -822,7 +850,97 @@ async function ensureProSchema(env) {
       created_at INTEGER NOT NULL
     )`),
   ]);
+  try {
+    await db.prepare("ALTER TABLE subscribers ADD COLUMN email_digest INTEGER NOT NULL DEFAULT 1").run();
+  } catch (_) {}
   proSchemaReady = true;
+}
+
+const DEFAULT_PRO_CONFIG = {
+  free_max_alerts: 2,
+  free_max_teams: 1,
+  free_max_offline: 5,
+  pro_long_periods: false,
+  pro_extra_indices: false,
+  auto_briefing_enabled: true,
+};
+
+async function getProConfig(env) {
+  const saved = (await kvGet(env, "pro:config"))?.value;
+  return { ...DEFAULT_PRO_CONFIG, ...(saved || {}) };
+}
+
+async function generateAutoBriefing(env, force = false) {
+  await ensureProSchema(env);
+  const cfg = await getProConfig(env);
+  if (!force && !cfg.auto_briefing_enabled) return null;
+  const brt = new Date(Date.now() - 3 * 3600e3);
+  const dateTag = `${String(brt.getUTCDate()).padStart(2, "0")}/${String(brt.getUTCMonth() + 1).padStart(2, "0")}`;
+  const lastKey = `pro:auto_briefing:${dateTag}`;
+  if (!force) {
+    const already = await kvGet(env, lastKey);
+    if (already) return null;
+  }
+  const [fin, topNews, matches] = await Promise.all([
+    financeData(env),
+    queryArticles(env, { limit: 3 }),
+    getSportsMatches(env).catch(() => []),
+  ]);
+  const lines = [];
+  const ibov = (fin.quotes || []).find((q) => q.symbol === "IBOV");
+  const usd = (fin.quotes || []).find((q) => q.symbol === "USD");
+  if (ibov || usd) {
+    lines.push("• Mercado hoje: " + [
+      ibov ? `Ibovespa ${ibov.display} (${ibov.change >= 0 ? "+" : ""}${ibov.change.toFixed(1)}%)` : "",
+      usd ? `Dólar ${usd.display} (${usd.change >= 0 ? "+" : ""}${usd.change.toFixed(1)}%)` : "",
+    ].filter(Boolean).join(" | "));
+  }
+  if ((fin.movers || []).length) {
+    const top = fin.movers[0];
+    lines.push(`• Destaque B3: ${top.symbol} a ${fmtBRL(top.value, 2)} (${top.change >= 0 ? "+" : ""}${top.change.toFixed(1)}%)`);
+  }
+  if (topNews.length) {
+    lines.push("• Principais manchetes:");
+    topNews.forEach((a) => lines.push(`  - ${a.title} (${a.brand || a.source})`));
+  }
+  if (matches.length) {
+    const m = matches[0];
+    lines.push(`• Agenda esportiva: ${m.home} x ${m.away} (${m.status_text}${m.broadcast ? " · " + m.broadcast : ""})`);
+  }
+  const title = `Resumo do Dia · ${dateTag}`;
+  const body = lines.join("\n");
+  const ins = await env.DB.prepare("INSERT INTO pro_posts (title, body, tag, created_at) VALUES (?, ?, ?, ?) RETURNING id")
+    .bind(title, body, "Resumo Automático", now()).first();
+  await kvSet(env, lastKey, { id: ins.id, at: now() });
+  return { id: ins.id, title, body };
+}
+
+async function sendDigestEmails(env, title, body) {
+  if (!env.RESEND_API_KEY) return { sent: 0, error: "RESEND_API_KEY não configurada no Worker" };
+  const from = env.RESEND_FROM || "Harpia Notícias <onboarding@resend.dev>";
+  const { results } = await env.DB.prepare(
+    "SELECT email FROM subscribers WHERE status='active' AND expires_at > ? AND email_digest = 1 LIMIT 80"
+  ).bind(now()).all();
+  let sent = 0;
+  for (const row of results || []) {
+    try {
+      const r = await fetchWithTimeout("https://api.resend.com/emails", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${env.RESEND_API_KEY}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          from,
+          to: [row.email],
+          subject: `[Harpia Pro] ${title}`,
+          text: `${title}\n\n${body}\n\n— Enviado pelo Harpia Notícias Pro`,
+        }),
+      }, 8000);
+      if (r.ok) sent++;
+    } catch (_) {}
+  }
+  return { sent, total: (results || []).length };
 }
 
 function generateAccessCode() {
@@ -1007,6 +1125,28 @@ async function handleProPublic(env, request, url, path) {
     return json({ is_pro: isPro, reason: isPro ? null : check.reason, posts }, 200, privateHeaders);
   }
 
+  if (path === "/api/pro/config" && request.method === "GET") {
+    return json(await getProConfig(env), 200, { "Cache-Control": "public, max-age=60" });
+  }
+
+  if (path === "/api/pro/email-pref" && request.method === "POST") {
+    const token = request.headers.get("X-Pro-Token") || "";
+    const check = await verifyProToken(env, token);
+    if (!check.valid) return json({ ok: false, error: "Sessão Pro inválida" }, 401, privateHeaders);
+    const b = await readBody(request);
+    const on = b.enabled !== false ? 1 : 0;
+    await env.DB.prepare("UPDATE subscribers SET email_digest=?, updated_at=? WHERE id=?").bind(on, now(), check.subscriber.id).run();
+    return json({ ok: true, email_digest: !!on }, 200, privateHeaders);
+  }
+
+  if (path === "/api/pro/delete-account" && request.method === "POST") {
+    const token = request.headers.get("X-Pro-Token") || "";
+    const check = await verifyProToken(env, token);
+    if (!check.valid) return json({ ok: false, error: "Sessão Pro inválida" }, 401, privateHeaders);
+    await env.DB.prepare("DELETE FROM subscribers WHERE id=?").bind(check.subscriber.id).run();
+    return json({ ok: true }, 200, privateHeaders);
+  }
+
   return null;
 }
 
@@ -1023,21 +1163,22 @@ async function handleProAdmin(env, request, path) {
     const b = await readBody(request);
     const email = String(b.email || "").trim().toLowerCase();
     const days = Math.max(1, parseInt(b.days ?? 30, 10) || 30);
+    const plan = b.plan === "vip" ? "vip" : "pro";
     if (!email || !email.includes("@")) return err("E-mail inválido");
     const t = now();
     const existing = await env.DB.prepare("SELECT * FROM subscribers WHERE LOWER(email)=LOWER(?)").bind(email).first();
     if (existing) {
       const base = Number(existing.expires_at) > t ? Number(existing.expires_at) : t;
       const newExp = base + days * 86400e3;
-      await env.DB.prepare("UPDATE subscribers SET status='active', expires_at=?, updated_at=? WHERE id=?").bind(newExp, t, existing.id).run();
+      await env.DB.prepare("UPDATE subscribers SET status='active', plan=?, expires_at=?, updated_at=? WHERE id=?").bind(plan, newExp, t, existing.id).run();
       const upd = await env.DB.prepare("SELECT * FROM subscribers WHERE id=?").bind(existing.id).first();
       return json({ renewed: true, subscriber: { ...upd, effective_status: subEffectiveStatus(upd) } });
     }
     const code = generateAccessCode();
     const exp = t + days * 86400e3;
     const ins = await env.DB.prepare(
-      "INSERT INTO subscribers (email, access_code, plan, status, expires_at, created_at, updated_at) VALUES (?, ?, 'pro', 'active', ?, ?, ?) RETURNING id"
-    ).bind(email, code, exp, t, t).first();
+      "INSERT INTO subscribers (email, access_code, plan, status, expires_at, created_at, updated_at) VALUES (?, ?, ?, 'active', ?, ?, ?) RETURNING id"
+    ).bind(email, code, plan, exp, t, t).first();
     const created = await env.DB.prepare("SELECT * FROM subscribers WHERE id=?").bind(ins.id).first();
     return json({ renewed: false, subscriber: { ...created, effective_status: subEffectiveStatus(created) } }, 201);
   }
@@ -1104,6 +1245,37 @@ async function handleProAdmin(env, request, path) {
   if (pm && m === "DELETE") {
     await env.DB.prepare("DELETE FROM pro_posts WHERE id=?").bind(Number(pm[1])).run();
     return json({ ok: true });
+  }
+
+  if (path === "/admin/pro/config" && m === "GET") {
+    return json(await getProConfig(env));
+  }
+
+  if (path === "/admin/pro/config" && m === "POST") {
+    const b = await readBody(request);
+    const cur = await getProConfig(env);
+    const next = {
+      free_max_alerts: Math.max(0, Number(b.free_max_alerts ?? cur.free_max_alerts)),
+      free_max_teams: Math.max(0, Number(b.free_max_teams ?? cur.free_max_teams)),
+      free_max_offline: Math.max(0, Number(b.free_max_offline ?? cur.free_max_offline)),
+      pro_long_periods: Boolean(b.pro_long_periods ?? cur.pro_long_periods),
+      pro_extra_indices: Boolean(b.pro_extra_indices ?? cur.pro_extra_indices),
+      auto_briefing_enabled: Boolean(b.auto_briefing_enabled ?? cur.auto_briefing_enabled),
+    };
+    await kvSet(env, "pro:config", next);
+    return json({ ok: true, config: next });
+  }
+
+  if (path === "/admin/pro/briefing" && m === "POST") {
+    const created = await generateAutoBriefing(env, true);
+    return json({ ok: true, post: created });
+  }
+
+  if (path === "/admin/pro/send-digest" && m === "POST") {
+    const latest = await env.DB.prepare("SELECT title, body FROM pro_posts ORDER BY created_at DESC LIMIT 1").first();
+    if (!latest) return err("Nenhum boletim publicado para enviar");
+    const res = await sendDigestEmails(env, latest.title, latest.body);
+    return json({ ok: !res.error, ...res });
   }
 
   return null;
@@ -1541,6 +1713,10 @@ export default {
     const path = url.pathname.replace(/\/+$/, "") || "/";
     try {
       await ensureSchema(env);
+      if (path === "/privacy") {
+        const html = `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Política de Privacidade · Harpia Notícias</title><style>body{font-family:system-ui,sans-serif;max-width:720px;margin:32px auto;padding:0 20px;line-height:1.6;color:#1b1e24;background:#f7f8fa}h1{font-size:24px}h2{font-size:18px;margin-top:24px}</style></head><body><h1>Política de Privacidade — Harpia Notícias</h1><p>Atualizada em dezembro de 2026.</p><h2>1. Dados coletados</h2><p><strong>Localização aproximada:</strong> usada opcionalmente apenas para consultar a previsão do tempo da sua cidade. Você pode escolher uma cidade manualmente sem conceder GPS.</p><p><strong>E-mail (Harpia Pro / VIP):</strong> usado exclusivamente para ativar, restaurar em troca de aparelho e enviar resumos por e-mail quando habilitado.</p><h2>2. Armazenamento e exclusão</h2><p>Preferências de leitura, matérias salvas, times e alertas ficam armazenados localmente no seu aparelho. Assinantes podem excluir seus dados de conta diretamente na tela Perfil &gt; Excluir dados da conta dentro do aplicativo.</p><h2>3. Conteúdo de terceiros</h2><p>Notícias exibidas são agregadas via feeds públicos com crédito e link para o portal de origem.</p></body></html>`;
+        return new Response(html, { headers: { "Content-Type": "text/html; charset=utf-8" } });
+      }
       if (path.startsWith("/admin")) return await handleAdmin(env, request, url, path);
       if (path.startsWith("/api/pro/")) {
         const proRes = await handleProPublic(env, request, url, path);

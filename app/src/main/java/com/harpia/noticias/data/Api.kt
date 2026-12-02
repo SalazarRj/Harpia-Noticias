@@ -65,7 +65,17 @@ data class SportMatch(
     val awayScore: String,
     val state: String,
     val statusText: String,
-    val dateIso: String,
+    val broadcast: String = "",
+    val dateIso: String = "",
+)
+
+data class ProConfig(
+    val freeMaxAlerts: Int = 2,
+    val freeMaxTeams: Int = 1,
+    val freeMaxOffline: Int = 5,
+    val proLongPeriods: Boolean = false,
+    val proExtraIndices: Boolean = false,
+    val autoBriefingEnabled: Boolean = true,
 )
 
 data class TickerItem(val label: String, val value: String, val change: Double)
@@ -118,6 +128,7 @@ data class ProActivateResult(
     val ok: Boolean,
     val token: String,
     val email: String,
+    val plan: String,
     val expiresAt: Long,
     val replacedPrevious: Boolean,
     val error: String = "",
@@ -126,6 +137,7 @@ data class ProActivateResult(
 data class ProStatusResult(
     val active: Boolean,
     val email: String,
+    val plan: String,
     val expiresAt: Long,
     val reason: String,
 )
@@ -174,7 +186,7 @@ object Api {
         }
     }
 
-    private suspend fun postJson(path: String, body: JSONObject): JSONObject = withContext(Dispatchers.IO) {
+    private suspend fun postJson(path: String, body: JSONObject, proToken: String = ""): JSONObject = withContext(Dispatchers.IO) {
         val conn = URL(base() + path).openConnection() as HttpURLConnection
         try {
             conn.requestMethod = "POST"
@@ -183,6 +195,7 @@ object Api {
             conn.doOutput = true
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
             conn.setRequestProperty("Accept", "application/json")
+            if (proToken.isNotBlank()) conn.setRequestProperty("X-Pro-Token", proToken)
             conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
             val code = conn.responseCode
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
@@ -246,6 +259,7 @@ object Api {
                 awayScore = o.optString("away_score"),
                 state = o.optString("state", "pre"),
                 statusText = o.optString("status_text"),
+                broadcast = o.optString("broadcast"),
                 dateIso = o.optString("date_iso"),
             )
         }
@@ -343,6 +357,7 @@ object Api {
             ok = j.optBoolean("ok", false),
             token = j.optString("token"),
             email = j.optString("email"),
+            plan = j.optString("plan", "pro"),
             expiresAt = j.optLong("expires_at", 0L),
             replacedPrevious = j.optBoolean("replaced_previous_device", false),
             error = j.optString("error"),
@@ -354,6 +369,7 @@ object Api {
         return ProStatusResult(
             active = j.optBoolean("active", false),
             email = j.optString("email"),
+            plan = j.optString("plan", "pro"),
             expiresAt = j.optLong("expires_at", 0L),
             reason = j.optString("reason"),
         )
@@ -379,6 +395,28 @@ object Api {
             reason = j.optString("reason"),
             posts = list,
         )
+    }
+
+    suspend fun proConfig(): ProConfig {
+        val j = get("/api/pro/config")
+        return ProConfig(
+            freeMaxAlerts = j.optInt("free_max_alerts", 2),
+            freeMaxTeams = j.optInt("free_max_teams", 1),
+            freeMaxOffline = j.optInt("free_max_offline", 5),
+            proLongPeriods = j.optBoolean("pro_long_periods", false),
+            proExtraIndices = j.optBoolean("pro_extra_indices", false),
+            autoBriefingEnabled = j.optBoolean("auto_briefing_enabled", true),
+        )
+    }
+
+    suspend fun setEmailDigest(token: String, enabled: Boolean): Boolean {
+        val j = postJson("/api/pro/email-pref", JSONObject().put("enabled", enabled), proToken = token)
+        return j.optBoolean("ok", false)
+    }
+
+    suspend fun deleteProAccount(token: String): Boolean {
+        val j = postJson("/api/pro/delete-account", JSONObject(), proToken = token)
+        return j.optBoolean("ok", false)
     }
 
     // ---------------------------------------------------------------- parsing

@@ -53,6 +53,7 @@ jobs:
           fi
           if [ -n "$BRAPI_TOKEN" ]; then printf '%s' "$BRAPI_TOKEN" | npx wrangler secret put BRAPI_TOKEN; fi
           if [ -n "${{ secrets.GH_RELEASE_TOKEN }}" ]; then printf '%s' "${{ secrets.GH_RELEASE_TOKEN }}" | npx wrangler secret put GITHUB_TOKEN; fi
+          if [ -n "${{ secrets.RESEND_API_KEY }}" ]; then printf '%s' "${{ secrets.RESEND_API_KEY }}" | npx wrangler secret put RESEND_API_KEY; fi
           URL="$(grep -oE 'https://[A-Za-z0-9.-]+\.workers\.dev' deploy.log | head -1)"
           echo "url=$URL" >> "$GITHUB_OUTPUT"
           echo "### Worker publicado: $URL" >> "$GITHUB_STEP_SUMMARY"
@@ -92,9 +93,9 @@ jobs:
         run: |
           chmod +x gradlew
           set -o pipefail
-          ./gradlew --no-daemon --console=plain :app:assembleRelease 2>&1 | tee build-client.log
+          ./gradlew --no-daemon --console=plain :app:assembleDirectApkRelease 2>&1 | tee build-client.log
           mkdir -p out
-          cp app/build/outputs/apk/release/app-release.apk "out/harpia-noticias-v${{ steps.v.outputs.app }}.apk"
+          cp app/build/outputs/apk/directApk/release/app-directApk-release.apk "out/harpia-noticias-v${{ steps.v.outputs.app }}.apk"
       - name: Upload log em caso de erro
         if: failure()
         uses: actions/upload-artifact@v4

@@ -90,6 +90,12 @@ object Store {
     val manualCity = mutableStateOf("")
     val isPro = mutableStateOf(false)
     val proEmail = mutableStateOf("")
+    val proPlan = mutableStateOf("free")
+    val emailDigestOn = mutableStateOf(true)
+    val themeMode = mutableStateOf("system")
+    val fontScale = mutableStateOf(0) // -1=A-, 0=Padrão, 1=A+
+    val hideRead = mutableStateOf(false)
+    val proConfig = mutableStateOf(ProConfig())
     val proExpiresAt = mutableStateOf(0L)
     val readLinks = mutableStateOf<Set<String>>(emptySet())
     val continueReading = mutableStateListOf<Article>()
@@ -145,6 +151,11 @@ object Store {
         manualCity.value = prefs.getString("manual_city", "").orEmpty()
         isPro.value = prefs.getBoolean("pro_active", false) && prefs.getString("pro_token", "").orEmpty().isNotBlank()
         proEmail.value = prefs.getString("pro_email", "").orEmpty()
+        proPlan.value = if (isPro.value) prefs.getString("pro_plan", "pro").orEmpty().ifBlank { "pro" } else "free"
+        emailDigestOn.value = prefs.getBoolean("email_digest_on", true)
+        themeMode.value = prefs.getString("theme_mode", "system").orEmpty().ifBlank { "system" }
+        fontScale.value = prefs.getInt("font_scale", 0)
+        hideRead.value = prefs.getBoolean("hide_read", false)
         proExpiresAt.value = prefs.getLong("pro_expires_at", 0L)
         readLinks.value = prefs.getStringSet("read_links", null)?.toSet() ?: emptySet()
         continueReading.clear()
@@ -177,13 +188,21 @@ object Store {
 
     fun proToken(): String = prefs.getString("pro_token", "").orEmpty()
 
-    fun saveProSession(token: String, email: String, expiresAt: Long) {
+    fun planBadgeLabel(): String = when {
+        !isPro.value -> "Gratuito"
+        proPlan.value.equals("vip", ignoreCase = true) -> "VIP ★"
+        else -> "Pro ★"
+    }
+
+    fun saveProSession(token: String, email: String, expiresAt: Long, plan: String = "pro") {
         isPro.value = true
         proEmail.value = email
+        proPlan.value = plan.ifBlank { "pro" }
         proExpiresAt.value = expiresAt
         prefs.edit()
             .putString("pro_token", token)
             .putString("pro_email", email)
+            .putString("pro_plan", proPlan.value)
             .putLong("pro_expires_at", expiresAt)
             .putBoolean("pro_active", true)
             .apply()
@@ -192,13 +211,36 @@ object Store {
     fun clearProSession() {
         isPro.value = false
         proEmail.value = ""
+        proPlan.value = "free"
         proExpiresAt.value = 0L
         prefs.edit()
             .remove("pro_token")
             .remove("pro_email")
+            .remove("pro_plan")
             .remove("pro_expires_at")
             .putBoolean("pro_active", false)
             .apply()
+    }
+
+    fun setThemeMode(mode: String) {
+        themeMode.value = mode
+        prefs.edit().putString("theme_mode", mode).apply()
+    }
+
+    fun setFontScale(scale: Int) {
+        val clamped = scale.coerceIn(-1, 1)
+        fontScale.value = clamped
+        prefs.edit().putInt("font_scale", clamped).apply()
+    }
+
+    fun setHideRead(hide: Boolean) {
+        hideRead.value = hide
+        prefs.edit().putBoolean("hide_read", hide).apply()
+    }
+
+    fun setEmailDigestOn(on: Boolean) {
+        emailDigestOn.value = on
+        prefs.edit().putBoolean("email_digest_on", on).apply()
     }
 
     fun isRead(link: String): Boolean = link in readLinks.value

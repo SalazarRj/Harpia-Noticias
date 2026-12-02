@@ -292,6 +292,15 @@ fun NewsScreen(title: String, state: NewsState, onOpen: (Article) -> Unit) {
                     )
                 }
             }
+            item(key = "hide_read_chip") {
+                val hide = Store.hideRead.value
+                FilterChip(
+                    selected = hide,
+                    onClick = { Store.setHideRead(!hide) },
+                    label = { Text(if (hide) "Ocultando lidas" else "Ocultar lidas", style = MaterialTheme.typography.titleSmall) },
+                    shape = RoundedCornerShape(50),
+                )
+            }
             items(state.chips, key = { it.label }) { c ->
                 val isSelected = state.selected == c && !(isSports && favTeams.any { it.equals(state.query, ignoreCase = true) })
                 FilterChip(
@@ -345,7 +354,8 @@ fun NewsScreen(title: String, state: NewsState, onOpen: (Article) -> Unit) {
                         )
                     }
                 }
-                items(state.items, key = { it.id }) { a -> ArticleCard(a, onOpen) }
+                val visibleItems = if (Store.hideRead.value) state.items.filterNot { Store.isRead(it.link) } else state.items
+                items(visibleItems, key = { it.id }) { a -> ArticleCard(a, onOpen) }
                 if (state.loadingMore || (state.loading && state.items.isEmpty())) {
                     item(key = "loading") {
                         Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
@@ -390,7 +400,7 @@ private fun TeamCrest(abbr: String, primaryHex: Long, secondaryHex: Long, badgeU
 }
 
 @Composable
-private fun MatchCard(m: SportMatch) {
+fun MatchCard(m: SportMatch) {
     val live = m.state == "in"
     Surface(
         shape = RoundedCornerShape(18.dp),
@@ -414,6 +424,14 @@ private fun MatchCard(m: SportMatch) {
             }
             MatchTeamRow(m.home, m.homeLogo, if (m.state == "pre") "" else m.homeScore)
             MatchTeamRow(m.away, m.awayLogo, if (m.state == "pre") "" else m.awayScore)
+            if (m.broadcast.isNotBlank()) {
+                Text(
+                    "TV: ${m.broadcast}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                )
+            }
         }
     }
 }

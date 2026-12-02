@@ -73,6 +73,9 @@ fun ArticleReaderScreen(
     var body by remember { mutableStateOf<ArticleBody?>(null) }
     var saved by remember(article.link) { mutableStateOf(Store.isSaved(article)) }
     var isOffline by remember(article.link) { mutableStateOf(false) }
+    val fontScale = Store.fontScale.value
+    val bodySize = (17 + fontScale * 2).sp
+    val bodyLine = (26 + fontScale * 3).sp
 
     LaunchedEffect(article.link) {
         loading = true
@@ -108,6 +111,14 @@ fun ArticleReaderScreen(
                     }
                 },
                 actions = {
+                    if (!webMode) {
+                        IconButton(onClick = { Store.setFontScale(fontScale - 1) }) {
+                            Text("A-", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        }
+                        IconButton(onClick = { Store.setFontScale(fontScale + 1) }) {
+                            Text("A+", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
                     FilterChip(
                         selected = webMode,
                         onClick = { webMode = !webMode },
@@ -198,11 +209,11 @@ fun ArticleReaderScreen(
                     }
                     if (paragraphs.isNotEmpty()) {
                         items(paragraphs) { p ->
-                            Text(p, style = MaterialTheme.typography.bodyLarge, lineHeight = 26.sp)
+                            Text(p, style = MaterialTheme.typography.bodyLarge.copy(fontSize = bodySize), lineHeight = bodyLine)
                         }
                     } else if (article.summary.isNotBlank()) {
                         item {
-                            Text(article.summary, style = MaterialTheme.typography.bodyLarge, lineHeight = 26.sp)
+                            Text(article.summary, style = MaterialTheme.typography.bodyLarge.copy(fontSize = bodySize), lineHeight = bodyLine)
                         }
                     }
                     if (b == null || b.paywall || paragraphs.size < 2) {

@@ -12,6 +12,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
+import com.harpia.noticias.data.Store
 
 @Immutable
 data class NewsColors(
@@ -72,7 +73,11 @@ private val AppTypography = Typography().let { t ->
 
 @Composable
 fun NewsTheme(content: @Composable () -> Unit) {
-    val dark = isSystemInDarkTheme()
+    val dark = when (Store.themeMode.value) {
+        "light" -> false
+        "dark" -> true
+        else -> isSystemInDarkTheme()
+    }
     val extra = if (dark) {
         NewsColors(Color(0xFF5FD38A), Color(0xFFFF7A6E), Color(0xFF1D3326), Color(0xFF1E2128), Color(0xFF243246))
     } else {
