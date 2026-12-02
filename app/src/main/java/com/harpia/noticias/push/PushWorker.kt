@@ -25,6 +25,7 @@ import com.harpia.noticias.MainActivity
 import com.harpia.noticias.R
 import com.harpia.noticias.data.Api
 import com.harpia.noticias.data.Store
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 /**
@@ -49,9 +50,34 @@ class PushWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
             }
             val maxId = res.items.maxOfOrNull { it.id } ?: last
             Store.setLastPushId(maxOf(maxId, last))
+            checkPriceAlerts()
             Result.success()
         } catch (e: Exception) {
             Result.retry()
+        }
+    }
+
+    private suspend fun checkPriceAlerts() {
+        val active = Store.priceAlerts.filter { it.enabled }
+        if (active.isEmpty()) return
+        val fin = runCatching { Api.finance() }.getOrNull() ?: return
+        val prices = mutableMapOf<String, Double>()
+        fin.quotes.forEach { prices[it.symbol.uppercase()] = it.value }
+        fin.movers.forEach { prices[it.symbol.uppercase()] = it.value }
+        active.forEach { alert ->
+            val cur = prices[alert.symbol.uppercase()] ?: return@forEach
+            val hit = if (alert.isBuyBelow) cur <= alert.targetPrice else cur >= alert.targetPrice
+            if (hit) {
+                val valStr = "R$ " + String.format(Locale("pt", "BR"), "%,.2f", cur)
+                val kind = if (alert.isBuyBelow) "compra" else "venda"
+                notify(
+                    alert.id.hashCode().toLong(),
+                    "Alerta de preço: ${alert.name}",
+                    "${alert.symbol} atingiu $valStr (sua meta de $kind).",
+                    "",
+                )
+                Store.disablePriceAlert(alert.id)
+            }
         }
     }
 

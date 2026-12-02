@@ -163,38 +163,41 @@ fun ArticleCard(a: Article, onOpen: (Article) -> Unit, modifier: Modifier = Modi
         color = LocalNewsColors.current.card,
         modifier = modifier.fillMaxWidth(),
     ) {
-        Row(Modifier.padding(start = 18.dp, top = 16.dp, bottom = 10.dp, end = 16.dp)) {
-            Column(Modifier.weight(1f)) {
-                if (showBrand) {
-                    BrandLabel(a)
-                    Spacer(Modifier.height(4.dp))
-                }
-                Text(a.title, style = MaterialTheme.typography.titleMedium, maxLines = 4, overflow = TextOverflow.Ellipsis)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        timeAgo(a.published),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f),
-                    )
-                    IconButton(onClick = { Store.toggleSaved(a) }) {
-                        Icon(
-                            if (saved) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
-                            if (saved) "Remover dos salvos" else "Salvar",
-                            tint = if (saved) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+        Column(Modifier.padding(start = 18.dp, top = 16.dp, bottom = 8.dp, end = 16.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                Column(Modifier.weight(1f)) {
+                    if (showBrand) {
+                        BrandLabel(a)
+                        Spacer(Modifier.height(4.dp))
                     }
+                    Text(a.title, style = MaterialTheme.typography.titleMedium, maxLines = 4, overflow = TextOverflow.Ellipsis)
+                }
+                if (a.image.isNotBlank()) {
+                    Spacer(Modifier.width(14.dp))
+                    AsyncImage(
+                        model = a.image,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.padding(top = 2.dp).size(104.dp).clip(RoundedCornerShape(14.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant),
+                    )
                 }
             }
-            if (a.image.isNotBlank()) {
-                Spacer(Modifier.width(14.dp))
-                AsyncImage(
-                    model = a.image,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.padding(top = 4.dp).size(112.dp).clip(RoundedCornerShape(14.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant),
+            Spacer(Modifier.height(6.dp))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    timeAgo(a.published),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
                 )
+                IconButton(onClick = { Store.toggleSaved(a) }, modifier = Modifier.size(36.dp)) {
+                    Icon(
+                        if (saved) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
+                        if (saved) "Remover dos salvos" else "Salvar",
+                        tint = if (saved) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         }
     }
