@@ -444,7 +444,7 @@ object AdminApi {
     suspend fun checkUpdate(): AdminUpdateInfo? = withContext(Dispatchers.IO) {
         val base = AdminPrefs.workerUrl.trimEnd('/')
         if (!base.startsWith("http")) return@withContext null
-        val ch = enc(AdminPrefs.updateChannel)
+        val ch = "alpha" // v0.13: Admin pega a mais nova de qualquer canal (o Worker também força isso)
         val conn = URL("$base/api/update?target=admin&channel=$ch").openConnection() as HttpURLConnection
         try {
             conn.connectTimeout = 10_000

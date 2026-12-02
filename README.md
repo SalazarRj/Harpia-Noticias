@@ -45,3 +45,8 @@ O admin grava o push no Worker; o app cliente consulta a cada ~15 min (WorkManag
 - **Tela do jogo:** `/api/sports/match` devolve placar, status e lances junto com as estatísticas (os lances vêm do scoreboard, que o ESPN atualiza antes do summary). O app busca de novo a cada ~15 s enquanto o jogo está rolando, para sozinho quando acaba ou quando o app vai para segundo plano, e tem botão de atualizar no topo.
 - **Início e Esportes:** os cards de jogos se atualizam sozinhos (~20 s com jogo ao vivo, ~2 min sem).
 - "Limpar cache" no admin também apaga o cache de placares.
+
+## Atualização do Admin em qualquer canal (v0.13)
+
+- O app **Admin** agora sempre recebe a versão mais nova publicada, seja Alpha, Beta ou Lançamento. A regra está no Worker (`/api/update?target=admin`), então até um Admin antigo, preso no canal Lançamento, passa a enxergar o build novo assim que o Worker for publicado.
+- O app **cliente** continua respeitando o canal de cada aparelho/assinante (Lançamento → só estável; Beta → beta+estável; Alpha → todos).

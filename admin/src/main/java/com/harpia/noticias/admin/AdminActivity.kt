@@ -454,23 +454,18 @@ private fun SettingsScreen(snack: (String) -> Unit, onSaved: () -> Unit) {
                         if (upd != null && upd.versionCode > BuildConfig.VERSION_CODE) {
                             foundUpd = upd
                         } else {
-                            snack("Admin já está na última versão ($channel).")
+                            snack("Admin já está na versão mais nova (todos os canais).")
                         }
                     }
                 }) { Text(if (checking) "Buscando..." else "Verificar") }
             }
             Spacer(Modifier.height(8.dp))
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Canal", color = AdminColors.muted, fontSize = 12.sp, modifier = Modifier.weight(1f))
-                listOf("stable" to "Lançamento", "beta" to "Beta", "alpha" to "Alpha").forEach { (ch, lbl) ->
-                    FilterChip(
-                        selected = channel == ch,
-                        onClick = { channel = ch; AdminPrefs.updateChannel = ch },
-                        label = { Text(lbl, fontSize = 11.sp) },
-                        shape = RoundedCornerShape(50),
-                    )
-                }
-            }
+            Text(
+                "O Admin sempre recebe a versão mais nova publicada, de qualquer canal (Alpha, Beta ou Lançamento). " +
+                    "Os canais valem só para o app cliente.",
+                color = AdminColors.muted,
+                fontSize = 12.sp,
+            )
             foundUpd?.let { AdminUpdateDialog(info = it, onDismiss = { foundUpd = null }) }
         }
     }

@@ -4,7 +4,7 @@
 
 import { parseFeed } from "./rss.js";
 
-const VERSION = "0.12";
+const VERSION = "0.13";
 const CATEGORIES = ["Brasil", "Economia", "Mercados", "Futebol", "F1", "Esportes", "Mundo", "Tecnologia", "Geral"];
 const SPORT_CATEGORIES = ["Futebol", "F1", "Esportes"];
 const FINANCE_CATEGORIES = ["Economia", "Mercados"];
@@ -2046,7 +2046,11 @@ async function handlePublic(env, url, path) {
       } catch (_) {}
     }
     const reqChannel = rawCh === "alpha" || rawCh === "beta" ? rawCh : "stable";
-    const channelsToCheck = reqChannel === "alpha" ? ["alpha", "beta", "stable"] : reqChannel === "beta" ? ["beta", "stable"] : ["stable"];
+    // v0.13 — o app Admin puxa SEMPRE a versão mais nova de qualquer canal (alpha/beta/lançamento).
+    // O cliente continua respeitando o canal do aparelho/assinante.
+    const channelsToCheck = target === "admin" || reqChannel === "alpha"
+      ? ["alpha", "beta", "stable"]
+      : reqChannel === "beta" ? ["beta", "stable"] : ["stable"];
     const fetched = await Promise.all(channelsToCheck.map((ch) => kvGet(env, `release:${target}:${ch}`)));
     let best = null;
     let bestCh = "stable";
