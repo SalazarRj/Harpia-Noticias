@@ -72,12 +72,28 @@ fun timeAgo(ms: Long): String {
     if (ms <= 0) return ""
     val diff = (System.currentTimeMillis() - ms).coerceAtLeast(0)
     val min = diff / 60_000
-    return when {
-        min < 1 -> "agora"
-        min < 60 -> "há $min min"
-        min < 60 * 24 -> "há ${min / 60} h"
-        min < 60 * 24 * 2 -> "ontem"
-        else -> "há ${min / (60 * 24)} dias"
+    return when (I18n.activeLang()) {
+        "en" -> when {
+            min < 1 -> "now"
+            min < 60 -> "${min}m ago"
+            min < 60 * 24 -> "${min / 60}h ago"
+            min < 60 * 24 * 2 -> "yesterday"
+            else -> "${min / (60 * 24)}d ago"
+        }
+        "es" -> when {
+            min < 1 -> "ahora"
+            min < 60 -> "hace $min min"
+            min < 60 * 24 -> "hace ${min / 60} h"
+            min < 60 * 24 * 2 -> "ayer"
+            else -> "hace ${min / (60 * 24)} días"
+        }
+        else -> when {
+            min < 1 -> "agora"
+            min < 60 -> "há $min min"
+            min < 60 * 24 -> "há ${min / 60} h"
+            min < 60 * 24 * 2 -> "ontem"
+            else -> "há ${min / (60 * 24)} dias"
+        }
     }
 }
 
@@ -207,7 +223,7 @@ fun ArticleCard(a: Article, onOpen: (Article) -> Unit, modifier: Modifier = Modi
                     if (read) {
                         Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.surfaceVariant) {
                             Text(
-                                "Já lida",
+                                tr("already_read"),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),

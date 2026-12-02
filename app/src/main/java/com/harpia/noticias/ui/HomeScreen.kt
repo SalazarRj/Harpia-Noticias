@@ -129,7 +129,7 @@ fun HomeScreen(
             onDismissRequest = { Store.markAllAlertsRead(); showAlertsCenter = false },
             title = {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Central de Alertas", modifier = Modifier.weight(1f))
+                    Text(tr("alerts_center"), modifier = Modifier.weight(1f))
                     if (alerts.isNotEmpty()) {
                         TextButton(onClick = { Store.clearAlertHistory() }) { Text("Limpar", fontSize = 12.sp) }
                     }
@@ -225,7 +225,7 @@ fun HomeScreen(
     ) {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
             item(key = "header") {
-                ScreenHeader("Início") {
+                ScreenHeader(tr("tab_home")) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         FilterChip(
                             selected = Store.isPro.value,
@@ -275,7 +275,7 @@ fun HomeScreen(
                         if (focusIdx in ordered.indices) matchRowState.scrollToItem(focusIdx)
                     }
                     Column(Modifier.padding(top = 4.dp, bottom = 8.dp)) {
-                        SectionTitle("Jogos de hoje")
+                        SectionTitle(tr("matches_today"))
                         LazyRow(
                             state = matchRowState,
                             contentPadding = PaddingValues(horizontal = 16.dp),
@@ -296,7 +296,7 @@ fun HomeScreen(
                             Modifier.fillMaxWidth().padding(horizontal = 20.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text("Continuar lendo", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                            Text(tr("continue_reading"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                             TextButton(onClick = { Store.clearContinueReading() }) { Text("Limpar") }
                         }
                         LazyRow(
@@ -324,7 +324,7 @@ fun HomeScreen(
             if (!d?.featured.isNullOrEmpty()) {
                 item(key = "featured") {
                     Column(Modifier.padding(top = 8.dp)) {
-                        SectionTitle("Destaques")
+                        SectionTitle(tr("featured"))
                         FeaturedPager(d!!.featured, onOpen)
                     }
                 }
@@ -334,11 +334,11 @@ fun HomeScreen(
                     Modifier.fillMaxWidth().padding(start = 20.dp, end = 16.dp, top = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("Suas seções", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                    Text(tr("your_sections"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                     FilterChip(
                         selected = false,
                         onClick = { showCustomizeShelves = true },
-                        label = { Text("Personalizar") },
+                        label = { Text(tr("customize")) },
                         leadingIcon = { Icon(Icons.Outlined.Tune, null, Modifier.size(16.dp)) },
                         shape = RoundedCornerShape(50),
                     )
@@ -363,7 +363,7 @@ fun HomeScreen(
                 }
             }
             if (!d?.latest.isNullOrEmpty()) {
-                item(key = "latest-title") { SectionTitle("Últimas", Modifier.padding(top = 12.dp)) }
+                item(key = "latest-title") { SectionTitle(tr("latest"), Modifier.padding(top = 12.dp)) }
                 items(d!!.latest, key = { "l" + it.id }) { a ->
                     ArticleCard(a, onOpen, Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
                 }

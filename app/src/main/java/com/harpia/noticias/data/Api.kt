@@ -2,6 +2,7 @@ package com.harpia.noticias.data
 
 import android.os.Build
 import com.harpia.noticias.BuildConfig
+import com.harpia.noticias.ui.I18n
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -268,8 +269,9 @@ object Api {
     }
 
     suspend fun home(lat: Double?, lon: Double?): HomeData {
-        val q = if (lat != null && lon != null) "?lat=$lat&lon=$lon" else ""
-        val j = get("/api/home$q")
+        val params = mutableListOf("lang=${I18n.activeLang()}")
+        if (lat != null && lon != null) { params += "lat=$lat"; params += "lon=$lon" }
+        val j = get("/api/home?" + params.joinToString("&"))
         Store.cacheHome(j.toString())
         return parseHome(j)
     }
@@ -277,7 +279,7 @@ object Api {
     fun cachedHome(): HomeData? = Store.cachedHome()?.let { runCatching { parseHome(JSONObject(it)) }.getOrNull() }
 
     suspend fun news(category: String?, group: String?, query: String?, before: Long?): List<Article> {
-        val params = mutableListOf("limit=30")
+        val params = mutableListOf("limit=30", "lang=${I18n.activeLang()}")
         if (!category.isNullOrBlank()) params += "category=${enc(category)}"
         if (!group.isNullOrBlank()) params += "group=${enc(group)}"
         if (!query.isNullOrBlank()) params += "q=${enc(query)}"
@@ -385,8 +387,9 @@ object Api {
 
     suspend fun finance(): FinanceData {
         val extra = Store.customQuoteSymbols.value
-        val q = if (extra.isNotEmpty()) "?extra=${enc(extra.joinToString(","))}" else ""
-        val j = get("/api/finance$q")
+        val params = mutableListOf("lang=${I18n.activeLang()}")
+        if (extra.isNotEmpty()) params += "extra=${enc(extra.joinToString(","))}"
+        val j = get("/api/finance?" + params.joinToString("&"))
         Store.cacheFinance(j.toString())
         return parseFinance(j)
     }
@@ -449,7 +452,7 @@ object Api {
                 conn.readTimeout = 12_000
                 conn.doOutput = true
                 conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
-                val payload = JSONObject().put("text", text.take(2400)).put("voice", voice).put("rate", rate.toDouble())
+                val payload = JSONObject().put("text", text.take(2400)).put("voice", voice).put("rate", rate.toDouble()).put("lang", I18n.activeLang())
                 conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
                 if (conn.responseCode in 200..299) conn.inputStream.use { it.readBytes() } else null
             } finally {

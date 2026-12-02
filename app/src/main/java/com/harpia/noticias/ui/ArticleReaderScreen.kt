@@ -121,7 +121,7 @@ fun ArticleReaderScreen(
     fun selectBestGoogleVoice(engine: TextToSpeech, gender: String) {
         runCatching {
             val ptVoices = engine.voices.orEmpty().filter {
-                it.locale.language.equals("pt", true) && it.locale.country.equals("BR", true)
+                it.locale.language.equals(I18n.ttsLocale().language, true)
             }
             if (ptVoices.isEmpty()) return
             // Prefer neural/network or highest quality voices; distinguish male/female hints in Google TTS names
@@ -207,7 +207,7 @@ fun ArticleReaderScreen(
         var engine: TextToSpeech? = null
         val listener = TextToSpeech.OnInitListener { status ->
             if (status == TextToSpeech.SUCCESS) {
-                engine?.language = Locale("pt", "BR")
+                engine?.language = I18n.ttsLocale()
                 engine?.let { selectBestGoogleVoice(it, Store.ttsVoiceGender.value) }
                 engine?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(utteranceId: String?) {
@@ -343,7 +343,7 @@ fun ArticleReaderScreen(
                             }
                             Column(Modifier.weight(1f)) {
                                 Text(
-                                    if (speaking) (if (usingNeural) "Voz Neural HD" else "Ouvindo matéria") else "Leitura pausada",
+                                    if (speaking) (if (usingNeural) tr("neural_hd") else tr("listening")) else tr("paused"),
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.SemiBold,
                                 )

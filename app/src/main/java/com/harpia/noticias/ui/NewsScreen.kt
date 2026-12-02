@@ -90,7 +90,7 @@ fun NewsScreen(title: String, state: NewsState, onOpen: (Article) -> Unit, onOpe
     val haptic = LocalHapticFeedback.current
     val focus = LocalFocusManager.current
     val listState = rememberLazyListState()
-    val isSports = title == "Esportes"
+    val isSports = title == tr("tab_sports") || title == "Esportes"
     val favTeams = Store.favoriteTeams.value
     val badges = Store.teamBadges.value
     var matches by remember { mutableStateOf<List<SportMatch>>(emptyList()) }
@@ -357,7 +357,7 @@ fun NewsScreen(title: String, state: NewsState, onOpen: (Article) -> Unit, onOpe
                 value = draft,
                 onValueChange = { draft = it },
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp).focusRequester(fr),
-                placeholder = { Text("Buscar notícias") },
+                placeholder = { Text(tr("search_news")) },
                 leadingIcon = { Icon(Icons.Outlined.Search, null) },
                 trailingIcon = {
                     IconButton(onClick = {
@@ -423,7 +423,7 @@ fun NewsScreen(title: String, state: NewsState, onOpen: (Article) -> Unit, onOpe
                 FilterChip(
                     selected = sel,
                     onClick = { quickFilter = if (sel) "all" else "today" },
-                    label = { Text("Hoje", style = MaterialTheme.typography.titleSmall) },
+                    label = { Text(tr("today"), style = MaterialTheme.typography.titleSmall) },
                     shape = RoundedCornerShape(50),
                 )
             }
@@ -432,7 +432,7 @@ fun NewsScreen(title: String, state: NewsState, onOpen: (Article) -> Unit, onOpe
                 FilterChip(
                     selected = sel,
                     onClick = { quickFilter = if (sel) "all" else "saved" },
-                    label = { Text("Salvas", style = MaterialTheme.typography.titleSmall) },
+                    label = { Text(tr("saved"), style = MaterialTheme.typography.titleSmall) },
                     shape = RoundedCornerShape(50),
                 )
             }
@@ -441,7 +441,7 @@ fun NewsScreen(title: String, state: NewsState, onOpen: (Article) -> Unit, onOpe
                 FilterChip(
                     selected = hide,
                     onClick = { Store.setHideRead(!hide) },
-                    label = { Text(if (hide) "Ocultando lidas" else "Ocultar lidas", style = MaterialTheme.typography.titleSmall) },
+                    label = { Text(if (hide) tr("hiding_read") else tr("hide_read"), style = MaterialTheme.typography.titleSmall) },
                     shape = RoundedCornerShape(50),
                 )
             }
@@ -490,7 +490,7 @@ fun NewsScreen(title: String, state: NewsState, onOpen: (Article) -> Unit, onOpe
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
                                 Text(
-                                    "Agenda e placares",
+                                    tr("schedule_scores"),
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.SemiBold,
                                     modifier = Modifier.weight(1f),
@@ -498,13 +498,13 @@ fun NewsScreen(title: String, state: NewsState, onOpen: (Article) -> Unit, onOpe
                                 FilterChip(
                                     selected = false,
                                     onClick = { showLeaguesDialog = true },
-                                    label = { Text("Ligas", fontSize = 12.sp) },
+                                    label = { Text(tr("leagues"), fontSize = 12.sp) },
                                     shape = RoundedCornerShape(50),
                                 )
                                 FilterChip(
                                     selected = false,
                                     onClick = { showStandingsDialog = true },
-                                    label = { Text("Tabela", fontSize = 12.sp) },
+                                    label = { Text(tr("standings"), fontSize = 12.sp) },
                                     leadingIcon = { Icon(Icons.Outlined.Leaderboard, null, Modifier.size(16.dp)) },
                                     shape = RoundedCornerShape(50),
                                 )

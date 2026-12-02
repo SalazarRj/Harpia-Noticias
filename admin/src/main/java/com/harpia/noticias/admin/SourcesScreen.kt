@@ -27,6 +27,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -61,6 +62,7 @@ fun SourcesScreen(snack: (String) -> Unit) {
     var error by remember { mutableStateOf<String?>(null) }
     var query by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf<String?>(null) }
+    var langFilter by remember { mutableStateOf("all") }
     var filterOpen by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<Source?>(null) }
     var creating by remember { mutableStateOf(false) }
@@ -79,6 +81,7 @@ fun SourcesScreen(snack: (String) -> Unit) {
 
     val shown = sources.filter {
         (filter == null || it.category == filter) &&
+            (langFilter == "all" || it.lang.equals(langFilter, true)) &&
             (query.isBlank() || it.name.contains(query, true) || it.url.contains(query, true))
     }
 
@@ -110,6 +113,19 @@ fun SourcesScreen(snack: (String) -> Unit) {
                             DropdownMenuItem(text = { Text(c) }, onClick = { filter = c; filterOpen = false })
                         }
                     }
+                }
+            }
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                listOf("all" to "Todos", "pt" to "PT", "en" to "EN", "es" to "ES").forEach { (code, lbl) ->
+                    FilterChip(
+                        selected = langFilter == code,
+                        onClick = { langFilter = code },
+                        label = { Text(lbl, fontSize = 12.sp) },
+                        shape = RoundedCornerShape(50),
+                    )
                 }
             }
             if (filter != null) {
@@ -185,7 +201,11 @@ private fun SourceCard(s: Source, onClick: () -> Unit, onToggle: (Boolean) -> Un
                 Spacer(Modifier.height(8.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     CategoryPill(s.category)
-                    Spacer(Modifier.width(10.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Surface(shape = RoundedCornerShape(50), color = AdminColors.goldBg) {
+                        Text(s.lang.uppercase(), color = AdminColors.gold, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp))
+                    }
+                    Spacer(Modifier.width(8.dp))
                     val err = s.lastStatus.startsWith("Erro")
                     Text(
                         when {
@@ -219,6 +239,7 @@ private fun SourceDialog(initial: Source?, onDismiss: () -> Unit, onSaved: (Stri
     var name by remember { mutableStateOf(initial?.name ?: "") }
     var url by remember { mutableStateOf(initial?.url ?: "") }
     var category by remember { mutableStateOf(initial?.category ?: "Geral") }
+    var lang by remember { mutableStateOf(initial?.lang ?: "pt") }
     var busy by remember { mutableStateOf(false) }
     var info by remember { mutableStateOf<String?>(null) }
     var confirmDelete by remember { mutableStateOf(false) }
@@ -231,6 +252,12 @@ private fun SourceDialog(initial: Source?, onDismiss: () -> Unit, onSaved: (Stri
                 OutlinedTextField(name, { name = it }, label = { Text("Nome (ex.: G1 - Economia)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(url, { url = it.trim() }, label = { Text("URL do feed RSS") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 Dropdown("Categoria", category, AdminApi.CATEGORIES) { category = it }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Idioma:", color = AdminColors.muted, fontSize = 12.sp)
+                    listOf("pt" to "PT", "en" to "EN", "es" to "ES").forEach { (code, lbl) ->
+                        FilterChip(selected = lang == code, onClick = { lang = code }, label = { Text(lbl, fontSize = 11.sp) }, shape = RoundedCornerShape(50))
+                    }
+                }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     TextButton(enabled = !busy && url.startsWith("http"), onClick = {
                         scope.launch {
@@ -259,7 +286,7 @@ private fun SourceDialog(initial: Source?, onDismiss: () -> Unit, onSaved: (Stri
                     busy = true
                     try {
                         if (initial == null) {
-                            AdminApi.addSource(name.trim(), url.trim(), category)
+                            AdminApi.addSource(name.trim(), url.trim(), category, lang)
                             onSaved("Fonte adicionada")
                         } else {
                             AdminApi.updateSource(initial.id, name.trim(), url.trim(), category)

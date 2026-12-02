@@ -4,7 +4,7 @@
 
 import { parseFeed } from "./rss.js";
 
-const VERSION = "0.10.1";
+const VERSION = "0.11";
 const CATEGORIES = ["Brasil", "Economia", "Mercados", "Futebol", "F1", "Esportes", "Mundo", "Tecnologia", "Geral"];
 const SPORT_CATEGORIES = ["Futebol", "F1", "Esportes"];
 const FINANCE_CATEGORIES = ["Economia", "Mercados"];
@@ -119,6 +119,29 @@ async function ensureSchema(env) {
       )
     );
   }
+  try { await db.prepare("ALTER TABLE sources ADD COLUMN lang TEXT NOT NULL DEFAULT 'pt'").run(); } catch (_) {}
+  try { await db.prepare("ALTER TABLE articles ADD COLUMN lang TEXT NOT NULL DEFAULT 'pt'").run(); } catch (_) {}
+  try {
+    const intlCount = await db.prepare("SELECT COUNT(*) AS n FROM sources WHERE lang IN ('en','es')").first();
+    if (!intlCount || intlCount.n === 0) {
+      const t = now();
+      const INTL_SOURCES = [
+        ["BBC World", "https://feeds.bbci.co.uk/news/world/rss.xml", "Mundo", 1, "en"],
+        ["BBC Business", "https://feeds.bbci.co.uk/news/business/rss.xml", "Economia", 1, "en"],
+        ["ESPN Soccer", "https://www.espn.com/espn/rss/soccer/news", "Futebol", 1, "en"],
+        ["TechCrunch", "https://techcrunch.com/feed/", "Tecnologia", 1, "en"],
+        ["BBC Mundo", "https://feeds.bbci.co.uk/mundo/rss.xml", "Mundo", 1, "es"],
+        ["El País Economía", "https://feeds.elpais.com/mrss-s/pages/ep/site/elpais.com/section/economia/portada", "Economia", 1, "es"],
+        ["Marca Fútbol", "https://e00-marca.uecdn.es/rss/futbol/primera-division.xml", "Futebol", 1, "es"],
+        ["Xataka", "https://feeds.weblogssl.com/xataka2", "Tecnologia", 1, "es"],
+      ];
+      await db.batch(
+        INTL_SOURCES.map(([name, url, cat, en, lang]) =>
+          db.prepare("INSERT OR IGNORE INTO sources (name,url,category,enabled,lang,created_at) VALUES (?,?,?,?,?,?)").bind(name, url, cat, en, lang, t)
+        )
+      );
+    }
+  } catch (_) {}
   schemaReady = true;
 }
 
@@ -158,15 +181,15 @@ async function fetchSource(env, src) {
   if (!items.length) throw new Error("Feed vazio ou inválido");
   const t = now();
   const stmt = env.DB.prepare(
-    `INSERT INTO articles (source_id,title,link,summary,image,category,published,fetched_at)
-     VALUES (?,?,?,?,?,?,?,?)
+    `INSERT INTO articles (source_id,title,link,summary,image,category,published,fetched_at,lang)
+     VALUES (?,?,?,?,?,?,?,?,?)
      ON CONFLICT(link) DO UPDATE SET title=excluded.title, summary=excluded.summary,
        image=CASE WHEN excluded.image<>'' THEN excluded.image ELSE articles.image END,
-       category=excluded.category, source_id=excluded.source_id`
+       category=excluded.category, source_id=excluded.source_id, lang=excluded.lang`
   );
   await env.DB.batch(
     items.map((it) =>
-      stmt.bind(src.id, it.title, it.link, it.summary, it.image, src.category, it.published && it.published <= t + 3600e3 ? it.published : t, t)
+      stmt.bind(src.id, it.title, it.link, it.summary, it.image, src.category, it.published && it.published <= t + 3600e3 ? it.published : t, t, src.lang || "pt")
     )
   );
   return items.length;
@@ -524,7 +547,7 @@ function shapeArticle(r) {
   };
 }
 
-async function queryArticles(env, { categories, q, limit = 30, before, withImage, includeHidden = false, pinnedOnly = false }) {
+async function queryArticles(env, { categories, q, limit = 30, before, withImage, includeHidden = false, pinnedOnly = false, lang = null }) {
   const where = [];
   const binds = [];
   if (!includeHidden) where.push("a.hidden=0");
@@ -542,6 +565,11 @@ async function queryArticles(env, { categories, q, limit = 30, before, withImage
     binds.push(Number(before));
   }
   if (withImage) where.push("a.image <> ''");
+  const normLang = lang === "en" || lang === "es" || lang === "pt" ? lang : null;
+  if (normLang) {
+    where.push("COALESCE(a.lang, 'pt') = ?");
+    binds.push(normLang);
+  }
   const sql = `SELECT ${ARTICLE_COLS} FROM articles a LEFT JOIN sources s ON s.id=a.source_id
     ${where.length ? "WHERE " + where.join(" AND ") : ""}
     ORDER BY ${pinnedOnly ? "a.pinned_at DESC" : "a.published DESC"} LIMIT ${Math.min(Math.max(1, Number(limit) || 30), 100)}`;
@@ -1684,10 +1712,12 @@ async function handlePublic(env, url, path) {
     return json({ categories: CATEGORIES, sports: SPORT_CATEGORIES, finance: FINANCE_CATEGORIES, topics: PUSH_TOPICS });
   }
   if (path === "/api/home") {
+    const reqLang = (url.searchParams.get("lang") || "pt").toLowerCase();
+    const lang = reqLang === "en" || reqLang === "es" ? reqLang : "pt";
     const [pinned, withImg, latest, fin, weather] = await Promise.all([
-      queryArticles(env, { pinnedOnly: true, limit: 5 }),
-      queryArticles(env, { withImage: true, limit: 10 }),
-      queryArticles(env, { limit: 25 }),
+      queryArticles(env, { pinnedOnly: true, limit: 5, lang }),
+      queryArticles(env, { withImage: true, limit: 10, lang }),
+      queryArticles(env, { limit: 25, lang }),
       financeData(env),
       weatherFor(env, url),
     ]);
@@ -1711,11 +1741,14 @@ async function handlePublic(env, url, path) {
     let categories = cat && cat !== "Tudo" ? cat.split(",") : null;
     if (!categories && group === "sports") categories = SPORT_CATEGORIES;
     if (!categories && group === "finance") categories = FINANCE_CATEGORIES;
+    const reqLang = (url.searchParams.get("lang") || "pt").toLowerCase();
+    const lang = reqLang === "en" || reqLang === "es" ? reqLang : "pt";
     const items = await queryArticles(env, {
       categories,
       q: (url.searchParams.get("q") || "").trim().slice(0, 80) || null,
       limit: url.searchParams.get("limit") || 30,
       before: url.searchParams.get("before"),
+      lang,
     });
     return json({ items }, 200, { "Cache-Control": "public, max-age=60" });
   }
@@ -1797,7 +1830,9 @@ async function handlePublic(env, url, path) {
   if (path === "/api/finance") {
     const extraRaw = (url.searchParams.get("extra") || "").trim();
     const extraSyms = extraRaw ? extraRaw.split(",").map((s) => s.trim()).filter(Boolean).slice(0, 10) : [];
-    const [fin, news] = await Promise.all([financeData(env), queryArticles(env, { categories: FINANCE_CATEGORIES, limit: 20 })]);
+    const reqLang = (url.searchParams.get("lang") || "pt").toLowerCase();
+    const lang = reqLang === "en" || reqLang === "es" ? reqLang : "pt";
+    const [fin, news] = await Promise.all([financeData(env), queryArticles(env, { categories: FINANCE_CATEGORIES, limit: 20, lang })]);
     const have = new Set(fin.quotes.map((q) => q.symbol));
     const toFetch = extraSyms.filter((s) => !have.has(s));
     if (toFetch.length) {
@@ -2051,7 +2086,7 @@ async function handleAdmin(env, request, url, path) {
     const cat = CATEGORIES.includes(b.category) ? b.category : "Geral";
     if (!name || !/^https?:\/\//i.test(surl)) return err("Nome e URL válidos são obrigatórios");
     try {
-      const r = await env.DB.prepare("INSERT INTO sources (name,url,category,enabled,created_at) VALUES (?,?,?,?,?) RETURNING id")
+      const r = await env.DB.prepare("INSERT INTO sources (name,url,category,enabled,lang,created_at) VALUES (?,?,?,?,?,?) RETURNING id")
         .bind(name, surl, cat, b.enabled === false ? 0 : 1, now())
         .first();
       if (b.enabled !== false) {
@@ -2240,12 +2275,18 @@ export default {
         const b = await readBody(request);
         const text = String(b.text || "").trim().slice(0, 2400);
         if (!text) return err("Texto vazio");
-        const voice = b.voice === "male" ? "pt-BR-AntonioNeural" : "pt-BR-FranciscaNeural";
+        const lang = b.lang === "en" ? "en" : b.lang === "es" ? "es" : "pt";
+        const xmlLang = lang === "en" ? "en-US" : lang === "es" ? "es-ES" : "pt-BR";
+        const voice = lang === "en"
+          ? (b.voice === "male" ? "en-US-GuyNeural" : "en-US-JennyNeural")
+          : lang === "es"
+            ? (b.voice === "male" ? "es-ES-AlvaroNeural" : "es-ES-ElviraNeural")
+            : (b.voice === "male" ? "pt-BR-AntonioNeural" : "pt-BR-FranciscaNeural");
         const rate = Math.max(0.75, Math.min(2.0, Number(b.rate || 1.0)));
         const ratePct = `${rate >= 1 ? "+" : ""}${Math.round((rate - 1) * 100)}%`;
         const region = env.AZURE_TTS_REGION || "brazilsouth";
         const esc = text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-        const ssml = `<speak version='1.0' xml:lang='pt-BR'><voice name='${voice}'><prosody rate='${ratePct}'>${esc}</prosody></voice></speak>`;
+        const ssml = `<speak version='1.0' xml:lang='${xmlLang}'><voice name='${voice}'><prosody rate='${ratePct}'>${esc}</prosody></voice></speak>`;
         const r = await fetch(`https://${region}.tts.speech.microsoft.com/cognitiveservices/v1`, {
           method: "POST",
           headers: {

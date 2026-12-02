@@ -125,7 +125,7 @@ fun ProfileScreen(
         item {
             Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 16.dp, top = 12.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onBack) { Icon(Icons.Filled.ArrowBack, "Voltar") }
-                Text("Perfil", style = MaterialTheme.typography.headlineMedium)
+                Text(tr("profile"), style = MaterialTheme.typography.headlineMedium)
             }
         }
 
@@ -189,9 +189,25 @@ fun ProfileScreen(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp).fillMaxWidth(),
             ) {
                 Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("Aparência e leitura", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(tr("appearance"), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    val curLang = Store.appLang.value
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("Tema", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                        Text(tr("language"), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                        listOf("auto" to "Auto", "pt" to "PT", "en" to "EN", "es" to "ES").forEach { (code, lbl) ->
+                            FilterChip(
+                                selected = curLang == code,
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    Store.setAppLang(code)
+                                    onServerChanged()
+                                },
+                                label = { Text(lbl, fontSize = 11.sp) },
+                                shape = RoundedCornerShape(50),
+                            )
+                        }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(tr("theme"), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
                         listOf("system" to "Sistema", "light" to "Claro", "dark" to "Escuro").forEach { (key, label) ->
                             FilterChip(
                                 selected = themeMode == key,
@@ -202,7 +218,7 @@ fun ProfileScreen(
                         }
                     }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("Tamanho da fonte", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                        Text(tr("font_size"), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
                         listOf(-1 to "A-", 0 to "Padrão", 1 to "A+").forEach { (sc, label) ->
                             FilterChip(
                                 selected = fontScale == sc,
@@ -229,7 +245,7 @@ fun ProfileScreen(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp).fillMaxWidth(),
             ) {
                 Column(Modifier.padding(18.dp)) {
-                    Text("Campeonatos", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(tr("championships"), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.height(4.dp))
                     Text("Escolha quais ligas aparecem nos cards de jogos", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.height(10.dp))
@@ -279,7 +295,7 @@ fun ProfileScreen(
                         Icon(Icons.Outlined.Widgets, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(24.dp))
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
-                            Text("Widget na tela inicial", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                            Text(tr("widget_home"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                             Text("Clima, Dólar, IBOV e manchete direto na sua tela", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Icon(Icons.Filled.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -379,7 +395,7 @@ fun ProfileScreen(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp).fillMaxWidth(),
             ) {
                 Column(Modifier.padding(18.dp)) {
-                    Text("Sobre", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(tr("about"), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.height(8.dp))
                     Surface(
                         onClick = { openLink(context, "${Store.workerUrl()}/privacy") },

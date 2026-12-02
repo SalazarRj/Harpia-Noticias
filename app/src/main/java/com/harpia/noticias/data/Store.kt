@@ -105,6 +105,7 @@ object Store {
     val proPlan = mutableStateOf("free")
     val emailDigestOn = mutableStateOf(true)
     val themeMode = mutableStateOf("system")
+    val appLang = mutableStateOf("auto")
     val updateChannel = mutableStateOf("stable")
     val ALL_LEAGUES = listOf(
         "bra.1" to "Brasileirão",
@@ -181,6 +182,7 @@ object Store {
         proPlan.value = if (isPro.value) prefs.getString("pro_plan", "pro").orEmpty().ifBlank { "pro" } else "free"
         emailDigestOn.value = prefs.getBoolean("email_digest_on", true)
         themeMode.value = prefs.getString("theme_mode", "system").orEmpty().ifBlank { "system" }
+        appLang.value = prefs.getString("app_lang", "auto").orEmpty().ifBlank { "auto" }
         updateChannel.value = prefs.getString("update_channel", "stable").orEmpty().ifBlank { "stable" }
         selectedLeagues.value = prefs.getStringSet("selected_leagues", null)?.toSet()?.takeIf { it.isNotEmpty() } ?: ALL_LEAGUES.map { it.first }.toSet()
         ttsVoiceGender.value = prefs.getString("tts_voice_gender", "female").orEmpty().ifBlank { "female" }
@@ -277,6 +279,12 @@ object Store {
     fun setThemeMode(mode: String) {
         themeMode.value = mode
         prefs.edit().putString("theme_mode", mode).apply()
+    }
+
+    fun setAppLang(lang: String) {
+        val norm = if (lang in listOf("pt", "en", "es")) lang else "auto"
+        appLang.value = norm
+        prefs.edit().putString("app_lang", norm).apply()
     }
 
     fun setUpdateChannel(ch: String) {

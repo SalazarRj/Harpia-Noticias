@@ -76,6 +76,7 @@ import com.harpia.noticias.ui.ProfileScreen
 import com.harpia.noticias.ui.MatchDetailScreen
 import com.harpia.noticias.ui.WeatherDetailScreen
 import com.harpia.noticias.ui.openLink
+import com.harpia.noticias.ui.tr
 
 class MainActivity : ComponentActivity() {
     private val pendingIntentState = mutableStateOf<Intent?>(null)
@@ -97,6 +98,7 @@ class MainActivity : ComponentActivity() {
 
 private data class Tab(val label: String, val icon: ImageVector, val selectedIcon: ImageVector)
 
+private val TAB_KEYS = listOf("tab_home", "tab_news", "tab_sports", "tab_finance")
 private val TABS = listOf(
     Tab("Início", Icons.Outlined.Home, Icons.Filled.Home),
     Tab("Notícias", Icons.Outlined.ArticleOutlined, Icons.Filled.ArticleFilled),
@@ -338,7 +340,7 @@ private fun NewsRoot(deepIntent: Intent?, onDeepIntentConsumed: () -> Unit) {
                         selected = sel,
                         onClick = { tab = i },
                         icon = { Icon(if (sel) t.selectedIcon else t.icon, t.label) },
-                        label = { Text(t.label, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal) },
+                        label = { Text(tr(TAB_KEYS[i]), fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal) },
                         colors = NavigationBarItemDefaults.colors(indicatorColor = MaterialTheme.colorScheme.secondaryContainer),
                     )
                 }
@@ -375,8 +377,8 @@ private fun NewsRoot(deepIntent: Intent?, onDeepIntentConsumed: () -> Unit) {
                     onRequestLocation = {
                     locationLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
                 })
-                1 -> NewsScreen("Notícias e Esportes", news, onOpen)
-                2 -> NewsScreen("Esportes", sports, onOpen, onOpenMatch = { selectedMatch = it })
+                1 -> NewsScreen(tr("news_and_sports"), news, onOpen)
+                2 -> NewsScreen(tr("tab_sports"), sports, onOpen, onOpenMatch = { selectedMatch = it })
                 else -> FinanceScreen(finance, onOpen)
             }
         }

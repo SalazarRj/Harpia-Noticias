@@ -36,6 +36,7 @@ data class Source(
     val lastFetch: Long,
     val lastStatus: String,
     val itemCount: Int,
+    val lang: String = "pt",
 )
 
 data class AdminArticle(
@@ -222,20 +223,22 @@ object AdminApi {
                 lastFetch = o.optLong("last_fetch"),
                 lastStatus = o.optString("last_status"),
                 itemCount = o.optInt("item_count"),
+                lang = o.optString("lang", "pt").ifBlank { "pt" },
             )
         }
     }
 
-    suspend fun addSource(name: String, url: String, category: String) {
-        call("POST", "/admin/sources", JSONObject().put("name", name).put("url", url).put("category", category).put("enabled", true))
+    suspend fun addSource(name: String, url: String, category: String, lang: String = "pt") {
+        call("POST", "/admin/sources", JSONObject().put("name", name).put("url", url).put("category", category).put("lang", lang).put("enabled", true))
     }
 
-    suspend fun updateSource(id: Long, name: String? = null, url: String? = null, category: String? = null, enabled: Boolean? = null) {
+    suspend fun updateSource(id: Long, name: String? = null, url: String? = null, category: String? = null, enabled: Boolean? = null, lang: String? = null) {
         val b = JSONObject()
         if (name != null) b.put("name", name)
         if (url != null) b.put("url", url)
         if (category != null) b.put("category", category)
         if (enabled != null) b.put("enabled", enabled)
+        if (lang != null) b.put("lang", lang)
         call("PUT", "/admin/sources/$id", b)
     }
 
