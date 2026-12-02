@@ -405,9 +405,9 @@ fun MatchCard(m: SportMatch) {
     Surface(
         shape = RoundedCornerShape(18.dp),
         color = LocalNewsColors.current.card,
-        modifier = Modifier.width(210.dp),
+        modifier = Modifier.width(224.dp).height(114.dp),
     ) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.SpaceBetween) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     m.league,
@@ -424,14 +424,12 @@ fun MatchCard(m: SportMatch) {
             }
             MatchTeamRow(m.home, m.homeLogo, if (m.state == "pre") "" else m.homeScore)
             MatchTeamRow(m.away, m.awayLogo, if (m.state == "pre") "" else m.awayScore)
-            if (m.broadcast.isNotBlank()) {
-                Text(
-                    "TV: ${m.broadcast}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                )
-            }
+            Text(
+                "TV: ${m.broadcast.ifBlank { "A confirmar" }}",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+            )
         }
     }
 }

@@ -95,6 +95,9 @@ object Store {
     val themeMode = mutableStateOf("system")
     val fontScale = mutableStateOf(0) // -1=A-, 0=Padrão, 1=A+
     val hideRead = mutableStateOf(false)
+    val HOME_SHELF_OPTIONS = listOf("Esportes", "Finanças", "Brasil", "Tecnologia", "Mundo", "Futebol", "F1", "Economia", "Mercados")
+    val DEFAULT_HOME_SHELVES = listOf("Esportes", "Finanças", "Tecnologia")
+    val homeShelves = mutableStateOf<List<String>>(DEFAULT_HOME_SHELVES)
     val proConfig = mutableStateOf(ProConfig())
     val proExpiresAt = mutableStateOf(0L)
     val readLinks = mutableStateOf<Set<String>>(emptySet())
@@ -156,6 +159,8 @@ object Store {
         themeMode.value = prefs.getString("theme_mode", "system").orEmpty().ifBlank { "system" }
         fontScale.value = prefs.getInt("font_scale", 0)
         hideRead.value = prefs.getBoolean("hide_read", false)
+        val hs = prefs.getString("home_shelves", null)
+        homeShelves.value = if (!hs.isNullOrBlank()) hs.split(",").filter { it.isNotBlank() } else DEFAULT_HOME_SHELVES
         proExpiresAt.value = prefs.getLong("pro_expires_at", 0L)
         readLinks.value = prefs.getStringSet("read_links", null)?.toSet() ?: emptySet()
         continueReading.clear()
@@ -231,6 +236,25 @@ object Store {
         val clamped = scale.coerceIn(-1, 1)
         fontScale.value = clamped
         prefs.edit().putInt("font_scale", clamped).apply()
+    }
+
+    fun toggleHomeShelf(name: String) {
+        val cur = homeShelves.value.toMutableList()
+        if (name in cur) cur.remove(name) else cur.add(name)
+        homeShelves.value = cur
+        prefs.edit().putString("home_shelves", cur.joinToString(",")).apply()
+    }
+
+    fun hasNotifiedMatch(matchKey: String): Boolean {
+        val set = prefs.getStringSet("notified_matches", emptySet()) ?: emptySet()
+        return matchKey in set
+    }
+
+    fun markMatchNotified(matchKey: String) {
+        val set = (prefs.getStringSet("notified_matches", emptySet()) ?: emptySet()).toMutableSet()
+        set.add(matchKey)
+        val trimmed = if (set.size > 60) set.toList().takeLast(60).toSet() else set
+        prefs.edit().putStringSet("notified_matches", trimmed).apply()
     }
 
     fun setHideRead(hide: Boolean) {
@@ -358,7 +382,7 @@ object Store {
                     .put("enabled", a.enabled)
             )
         }
-        prefs.edit().putString("price_alerts", arr.toString()).apply()
+        prefs.edit().putString("price_alerts", arr.toString()).commit()
     }
 
     fun addPriceAlert(symbol: String, name: String, targetPrice: Double, isBuyBelow: Boolean) {
@@ -441,6 +465,19 @@ object Store {
     fun setNotificationsOn(on: Boolean) {
         notificationsOn.value = on
         prefs.edit().putBoolean("notifications_on", on).apply()
+    }
+
+    fun canNotifyWeatherAlert(level: String): Boolean {
+        val lastAt = prefs.getLong("last_weather_alert_at", 0L)
+        val lastLvl = prefs.getString("last_weather_alert_lvl", "").orEmpty()
+        return lastLvl != level || (System.currentTimeMillis() - lastAt) > 4 * 3600_000L
+    }
+
+    fun markWeatherAlertNotified(level: String) {
+        prefs.edit()
+            .putLong("last_weather_alert_at", System.currentTimeMillis())
+            .putString("last_weather_alert_lvl", level)
+            .apply()
     }
 
     fun lastPushId(): Long = prefs.getLong("last_push_id", -1L)

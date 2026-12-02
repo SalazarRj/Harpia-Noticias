@@ -93,6 +93,11 @@ fun FinanceScreen(state: FinanceState, onOpen: (Article) -> Unit) {
     var alertTarget by remember { mutableStateOf<Triple<String, String, Double>?>(null) }
     var editingAlert by remember { mutableStateOf<PriceAlert?>(null) }
     var showAlertsManager by remember { mutableStateOf(false) }
+
+    fun openAlertFor(sym: String, name: String, curVal: Double) {
+        val existing = Store.priceAlerts.firstOrNull { it.symbol.equals(sym, ignoreCase = true) }
+        if (existing != null) editingAlert = existing else alertTarget = Triple(sym, name, curVal)
+    }
     val selectedQuotes = Store.selectedQuotes.value
 
     alertTarget?.let { (sym, name, curVal) ->
@@ -300,7 +305,7 @@ fun FinanceScreen(state: FinanceState, onOpen: (Article) -> Unit) {
                             QuoteCard(
                                 q = q,
                                 highlight = q.symbol == visibleQuotes.first().symbol,
-                                onAlert = { alertTarget = Triple(q.symbol, q.name, q.value) },
+                                onAlert = { openAlertFor(q.symbol, q.name, q.value) },
                             )
                         }
                     }
@@ -309,7 +314,7 @@ fun FinanceScreen(state: FinanceState, onOpen: (Article) -> Unit) {
             item(key = "currency_thermometer") {
                 CurrencyThermometerCard(
                     fallbackUsd = d?.quotes?.firstOrNull { it.symbol == "USD" },
-                    onCreateAlert = { sym, name, valCur -> alertTarget = Triple(sym, name, valCur) },
+                    onCreateAlert = { sym, name, valCur -> openAlertFor(sym, name, valCur) },
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                 )
             }
@@ -319,7 +324,7 @@ fun FinanceScreen(state: FinanceState, onOpen: (Article) -> Unit) {
                         movers = d!!.movers,
                         open = moversOpen,
                         onToggle = { moversOpen = !moversOpen },
-                        onAlert = { m -> alertTarget = Triple(m.symbol, m.name, m.value) },
+                        onAlert = { m -> openAlertFor(m.symbol, m.name, m.value) },
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                     )
                 }
@@ -588,8 +593,8 @@ private fun PriceAlertDialog(
     onSaved: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var isBuyBelow by remember { mutableStateOf(existing?.isBuyBelow ?: true) }
-    var targetText by remember {
+    var isBuyBelow by remember(symbol, existing?.id) { mutableStateOf(existing?.isBuyBelow ?: true) }
+    var targetText by remember(symbol, existing?.id) {
         mutableStateOf(
             if (existing != null) String.format(Locale.US, "%.2f", existing.targetPrice)
             else String.format(Locale.US, "%.2f", currentPrice * 0.98)

@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -162,9 +163,9 @@ fun ArticleCard(a: Article, onOpen: (Article) -> Unit, modifier: Modifier = Modi
         onClick = { onOpen(a) },
         shape = RoundedCornerShape(22.dp),
         color = LocalNewsColors.current.card,
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth().heightIn(min = 148.dp),
     ) {
-        Column(Modifier.padding(start = 18.dp, top = 16.dp, bottom = 8.dp, end = 16.dp)) {
+        Column(Modifier.fillMaxWidth().heightIn(min = 148.dp).padding(start = 18.dp, top = 16.dp, bottom = 8.dp, end = 16.dp), verticalArrangement = Arrangement.SpaceBetween) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
                 Column(Modifier.weight(1f)) {
                     if (showBrand) {
@@ -221,30 +222,30 @@ fun HeroCard(a: Article, onOpen: (Article) -> Unit, modifier: Modifier = Modifie
         onClick = { onOpen(a) },
         shape = RoundedCornerShape(26.dp),
         color = LocalNewsColors.current.card,
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth().height(384.dp),
     ) {
-        Column {
-            Box(Modifier.fillMaxWidth().height(200.dp).background(MaterialTheme.colorScheme.surfaceVariant)) {
+        Column(Modifier.fillMaxSize()) {
+            Box(Modifier.fillMaxWidth().height(190.dp).background(MaterialTheme.colorScheme.surfaceVariant)) {
                 if (a.image.isNotBlank()) {
                     AsyncImage(a.image, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                 }
             }
-            Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 18.dp)) {
+            Column(Modifier.fillMaxSize().padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 16.dp)) {
                 SourceChip(a)
-                Spacer(Modifier.height(10.dp))
-                Text(a.title, style = MaterialTheme.typography.titleLarge, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.height(8.dp))
+                Text(a.title, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 if (a.summary.isNotBlank()) {
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(6.dp))
                     Text(
                         a.summary,
-                        style = MaterialTheme.typography.bodyLarge,
+                        style = MaterialTheme.typography.bodyMedium,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
                     )
                 }
-                Spacer(Modifier.height(10.dp))
-                Text(timeAgo(a.published), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.weight(1f))
+                Text(timeAgo(a.published), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }

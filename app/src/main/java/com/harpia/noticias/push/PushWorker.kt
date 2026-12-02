@@ -43,6 +43,8 @@ class PushWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
                 // primeira execução: não despeja notificações antigas de notícias, mas checa alertas de preço
                 Store.setLastPushId(res.latestId)
                 checkPriceAlerts()
+            checkMatchAlerts()
+            checkWeatherAlert()
                 return Result.success()
             }
             val topics = Store.topics.value
@@ -52,6 +54,8 @@ class PushWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
             val maxId = res.items.maxOfOrNull { it.id } ?: last
             Store.setLastPushId(maxOf(maxId, last))
             checkPriceAlerts()
+            checkMatchAlerts()
+            checkWeatherAlert()
             Result.success()
         } catch (e: Exception) {
             Result.retry()
@@ -82,6 +86,55 @@ class PushWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
         }
     }
 
+    private suspend fun checkMatchAlerts() {
+        val favs = Store.favoriteTeams.value
+        if (favs.isEmpty() || !Store.notificationsOn.value) return
+        val matches = runCatching { Api.sportsMatches() }.getOrDefault(emptyList())
+        matches.forEach { m ->
+            val involved = favs.any { team ->
+                m.home.contains(team, ignoreCase = true) || m.away.contains(team, ignoreCase = true)
+            }
+            if (!involved) return@forEach
+            val key = "${m.id}_${m.state}"
+            if (m.state == "in" && !Store.hasNotifiedMatch(key)) {
+                val tv = if (m.broadcast.isNotBlank()) " · TV: ${m.broadcast}" else ""
+                notify(
+                    key.hashCode().toLong(),
+                    "Bola rolando: ${m.home} x ${m.away}",
+                    "${m.league} (${m.homeScore} x ${m.awayScore})$tv",
+                    "",
+                )
+                Store.markMatchNotified(key)
+            } else if (m.state == "pre" && m.statusText.startsWith("Hoje") && !Store.hasNotifiedMatch(key)) {
+                val tv = if (m.broadcast.isNotBlank()) " · Onde assistir: ${m.broadcast}" else ""
+                notify(
+                    key.hashCode().toLong(),
+                    "Jogo hoje: ${m.home} x ${m.away}",
+                    "${m.league} · ${m.statusText}$tv",
+                    "",
+                )
+                Store.markMatchNotified(key)
+            }
+        }
+    }
+
+    private suspend fun checkWeatherAlert() {
+        if (!Store.notificationsOn.value) return
+        val latLon = Store.manualLatLon()
+        val w = runCatching { Api.weather(latLon?.first, latLon?.second) }.getOrNull() ?: return
+        val al = w.alert ?: return
+        if (al.level !in listOf("severe", "warning", "heat")) return
+        if (!Store.canNotifyWeatherAlert(al.level)) return
+        val city = Store.manualCity.value.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: ""
+        notify(
+            ("weather_" + al.level).hashCode().toLong(),
+            "${al.title}$city",
+            "${w.temp}°C · ${al.message}",
+            "",
+        )
+        Store.markWeatherAlertNotified(al.level)
+    }
+
     @android.annotation.SuppressLint("MissingPermission")
     private fun notify(id: Long, title: String, body: String, link: String) {
         val ctx = applicationContext
@@ -102,7 +155,10 @@ class PushWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setAutoCancel(true)
             .setContentIntent(pi)
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setDefaults(NotificationCompat.DEFAULT_ALL)
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setPriority(NotificationCompat.PRIORITY_MAX)
             .build()
         try {
             NotificationManagerCompat.from(ctx).notify(id.toInt(), n)
@@ -115,8 +171,11 @@ class PushWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
         private const val PERIODIC = "push-poll"
 
         fun createChannel(ctx: Context) {
-            val ch = NotificationChannel(CHANNEL, "Notícias em destaque", NotificationManager.IMPORTANCE_HIGH)
-            ch.description = "Alertas enviados pela redação"
+            val ch = NotificationChannel(CHANNEL, "Alertas Harpia Notícias", NotificationManager.IMPORTANCE_HIGH).apply {
+                description = "Alertas de notícias, jogos e cotações na tela bloqueada"
+                lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
+                enableVibration(true)
+            }
             ctx.getSystemService(NotificationManager::class.java)?.createNotificationChannel(ch)
         }
 

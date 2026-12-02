@@ -4,7 +4,7 @@
 
 import { parseFeed } from "./rss.js";
 
-const VERSION = "0.7";
+const VERSION = "0.8";
 const CATEGORIES = ["Brasil", "Economia", "Mercados", "Futebol", "F1", "Esportes", "Mundo", "Tecnologia", "Geral"];
 const SPORT_CATEGORIES = ["Futebol", "F1", "Esportes"];
 const FINANCE_CATEGORIES = ["Economia", "Mercados"];
@@ -436,15 +436,45 @@ async function getWeather(env, lat, lon, force = false) {
       icon: dIcon,
     };
   });
+  const feelsRound = Math.round(c.apparent_temperature);
+  const code = Number(c.weather_code);
+  const nextRain = Math.max(0, ...hourly.slice(0, 3).map((h) => h.rain || 0));
+  let alert = null;
+  if ([95, 96, 99].includes(code)) {
+    alert = {
+      level: "severe",
+      title: "Alerta de temporal",
+      message: "Trovoadas com risco de chuva forte e descargas elétricas na sua região.",
+    };
+  } else if ([65, 82].includes(code)) {
+    alert = {
+      level: "warning",
+      title: "Chuva forte agora",
+      message: "Pancadas intensas na sua região. Atenção a pontos de alagamento.",
+    };
+  } else if (feelsRound >= 39) {
+    alert = {
+      level: "heat",
+      title: "Calor intenso",
+      message: `Sensação térmica de ${feelsRound}°C. Hidrate-se e evite sol forte.`,
+    };
+  } else if (nextRain >= 80) {
+    alert = {
+      level: "rain",
+      title: "Chuva prevista em breve",
+      message: `Chance de ${nextRain}% de chuva nas próximas horas.`,
+    };
+  }
   const w = {
     temp: Math.round(c.temperature_2m),
-    feels: Math.round(c.apparent_temperature),
+    feels: feelsRound,
     humidity: c.relative_humidity_2m,
     description: desc,
     icon,
     is_day: c.is_day === 1,
     max: Math.round(d.daily?.temperature_2m_max?.[0] ?? c.temperature_2m),
     min: Math.round(d.daily?.temperature_2m_min?.[0] ?? c.temperature_2m),
+    alert,
     hourly,
     daily,
     updated_at: now(),
@@ -749,7 +779,7 @@ const SOCCER_LEAGUES = [
 ];
 
 async function getSportsMatches(env) {
-  const cached = await kvGet(env, "sports:matches:v2");
+  const cached = await kvGet(env, "sports:matches:v3");
   if (cached && now() - cached.updated_at < 3 * 60e3) return cached.value;
 
   const res = await Promise.allSettled(
@@ -806,7 +836,7 @@ async function getSportsMatches(env) {
         away_score: String(away.score ?? ""),
         state,
         status_text: statusText,
-        broadcast: bNames.slice(0, 2).join(", "),
+        broadcast: bNames.slice(0, 2).join(", ") || (lg.slug === "bra.1" ? "Premiere / Globo (a confirmar)" : "ESPN / Disney+ (a confirmar)"),
         date_iso: ev.date || "",
       });
     }
@@ -814,7 +844,7 @@ async function getSportsMatches(env) {
   const rank = { in: 0, pre: 1, post: 2 };
   matches.sort((a, b) => (rank[a.state] ?? 9) - (rank[b.state] ?? 9));
   const out = matches.slice(0, 24);
-  await kvSet(env, "sports:matches:v2", out);
+  await kvSet(env, "sports:matches:v3", out);
   return out;
 }
 

@@ -29,7 +29,16 @@ import androidx.compose.material.icons.outlined.MyLocation
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.style.TextOverflow
+import coil.compose.AsyncImage
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
@@ -70,7 +79,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.graphics.Color
 import com.harpia.noticias.data.Weather
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun HomeScreen(
     state: HomeState,
@@ -82,8 +91,59 @@ fun HomeScreen(
 ) {
     val d = state.data
     var homeMatches by remember { mutableStateOf<List<SportMatch>>(emptyList()) }
+    var shelfArticles by remember { mutableStateOf<Map<String, List<Article>>>(emptyMap()) }
+    var showCustomizeShelves by remember { mutableStateOf(false) }
+    val selectedShelves = Store.homeShelves.value
+
     LaunchedEffect(Unit) {
         homeMatches = runCatching { Api.sportsMatches() }.getOrDefault(emptyList())
+    }
+
+    LaunchedEffect(selectedShelves) {
+        val map = mutableMapOf<String, List<Article>>()
+        selectedShelves.forEach { shelf ->
+            val items = runCatching {
+                when (shelf) {
+                    "Esportes" -> Api.news(null, "sports", null, null)
+                    "Finanças" -> Api.news(null, "finance", null, null)
+                    else -> Api.news(shelf, null, null, null)
+                }
+            }.getOrDefault(emptyList())
+            if (items.isNotEmpty()) map[shelf] = items.take(8)
+        }
+        shelfArticles = map
+    }
+
+    if (showCustomizeShelves) {
+        AlertDialog(
+            onDismissRequest = { showCustomizeShelves = false },
+            title = { Text("Personalizar Início") },
+            text = {
+                Column {
+                    Text(
+                        "Escolha quais fileiras de categorias aparecem na tela inicial:",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Store.HOME_SHELF_OPTIONS.forEach { cat ->
+                            val sel = cat in selectedShelves
+                            FilterChip(
+                                selected = sel,
+                                onClick = { Store.toggleHomeShelf(cat) },
+                                label = { Text(cat) },
+                                leadingIcon = if (sel) { { Icon(Icons.Filled.Check, null) } } else null,
+                                shape = RoundedCornerShape(50),
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showCustomizeShelves = false }) { Text("Pronto") }
+            },
+        )
     }
     PullToRefreshBox(
         isRefreshing = state.loading && d != null,
@@ -151,7 +211,7 @@ fun HomeScreen(
                                     onClick = { onOpen(art) },
                                     shape = RoundedCornerShape(18.dp),
                                     color = LocalNewsColors.current.card,
-                                    modifier = Modifier.width(220.dp),
+                                    modifier = Modifier.width(224.dp).height(94.dp),
                                 ) {
                                     Column(Modifier.padding(14.dp)) {
                                         Text(art.brand.ifBlank { art.source }, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, maxLines = 1)
@@ -166,6 +226,39 @@ fun HomeScreen(
             }
             if (!d?.featured.isNullOrEmpty()) {
                 item(key = "featured") { FeaturedPager(d!!.featured, onOpen) }
+            }
+            item(key = "shelves_header") {
+                Row(
+                    Modifier.fillMaxWidth().padding(start = 20.dp, end = 16.dp, top = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Suas seções", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                    FilterChip(
+                        selected = false,
+                        onClick = { showCustomizeShelves = true },
+                        label = { Text("Personalizar") },
+                        leadingIcon = { Icon(Icons.Outlined.Tune, null, Modifier.size(16.dp)) },
+                        shape = RoundedCornerShape(50),
+                    )
+                }
+            }
+            selectedShelves.forEach { shelf ->
+                val list = shelfArticles[shelf].orEmpty()
+                if (list.isNotEmpty()) {
+                    item(key = "shelf_$shelf") {
+                        Column(Modifier.padding(top = 6.dp, bottom = 6.dp)) {
+                            SectionTitle(shelf)
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                items(list, key = { "sh_${shelf}_${it.id}" }) { art ->
+                                    ShelfNewsCard(art, onOpen)
+                                }
+                            }
+                        }
+                    }
+                }
             }
             if (!d?.latest.isNullOrEmpty()) {
                 item(key = "latest-title") { SectionTitle("Últimas", Modifier.padding(top = 12.dp)) }
@@ -319,6 +412,30 @@ private fun WeatherCard(
                 }
             }
 
+            w?.alert?.let { al ->
+                val bg = when (al.level) {
+                    "severe" -> Color(0x33E53935)
+                    "heat" -> Color(0x33FB8C00)
+                    else -> Color(0x33FBC02D)
+                }
+                val fg = when (al.level) {
+                    "severe" -> Color(0xFFFF7A6E)
+                    "heat" -> Color(0xFFFFB74D)
+                    else -> Color(0xFFFFD54F)
+                }
+                Spacer(Modifier.height(10.dp))
+                Surface(shape = RoundedCornerShape(14.dp), color = bg, modifier = Modifier.fillMaxWidth()) {
+                    Row(Modifier.padding(horizontal = 12.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.Warning, null, Modifier.size(18.dp), tint = fg)
+                        Spacer(Modifier.width(8.dp))
+                        Column {
+                            Text(al.title, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = fg)
+                            Text(al.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.9f))
+                        }
+                    }
+                }
+            }
+
             AnimatedVisibility(visible = expanded && w != null) {
                 Column(Modifier.padding(top = 12.dp)) {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -443,6 +560,38 @@ private fun FeaturedPager(items: List<Article>, onOpen: (Article) -> Unit) {
                                 CircleShape,
                             ),
                     )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ShelfNewsCard(a: Article, onOpen: (Article) -> Unit) {
+    val read = Store.isRead(a.link)
+    Surface(
+        onClick = { onOpen(a) },
+        shape = RoundedCornerShape(20.dp),
+        color = LocalNewsColors.current.card,
+        modifier = Modifier.width(236.dp).height(210.dp),
+    ) {
+        Column(Modifier.fillMaxSize()) {
+            Box(Modifier.fillMaxWidth().height(104.dp).background(MaterialTheme.colorScheme.surfaceVariant)) {
+                if (a.image.isNotBlank()) {
+                    AsyncImage(a.image, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                }
+            }
+            Column(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.SpaceBetween) {
+                Text(
+                    a.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (read) 0.62f else 1f),
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(a.brand.ifBlank { a.source }, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.weight(1f), maxLines = 1)
+                    Text(timeAgo(a.published), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }

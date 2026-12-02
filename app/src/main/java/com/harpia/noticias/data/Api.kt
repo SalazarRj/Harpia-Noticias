@@ -26,6 +26,8 @@ data class HourlyForecast(val time: String, val temp: Int, val rain: Int, val ic
 
 data class DailyForecast(val date: String, val max: Int, val min: Int, val rain: Int, val description: String, val icon: String)
 
+data class WeatherAlert(val level: String, val title: String, val message: String)
+
 data class Weather(
     val temp: Int,
     val feels: Int,
@@ -36,6 +38,7 @@ data class Weather(
     val min: Int,
     val hourly: List<HourlyForecast> = emptyList(),
     val daily: List<DailyForecast> = emptyList(),
+    val alert: WeatherAlert? = null,
 )
 
 data class FinanceSearchItem(val symbol: String, val name: String, val exchange: String, val type: String)
@@ -209,6 +212,12 @@ object Api {
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
 
     // ---------------------------------------------------------------- endpoints
+
+    suspend fun weather(lat: Double?, lon: Double?): Weather? {
+        val q = if (lat != null && lon != null) "?lat=$lat&lon=$lon" else ""
+        val j = get("/api/weather$q")
+        return parseWeatherObj(j.optJSONObject("weather") ?: j)
+    }
 
     suspend fun home(lat: Double?, lon: Double?): HomeData {
         val q = if (lat != null && lon != null) "?lat=$lat&lon=$lon" else ""
@@ -423,35 +432,44 @@ object Api {
 
     private fun parseHome(j: JSONObject): HomeData {
         val w = j.optJSONObject("weather")
-        val weather = w?.let {
-            val ha = it.optJSONArray("hourly") ?: JSONArray()
-            val hourly = (0 until ha.length()).mapNotNull { i ->
-                val o = ha.optJSONObject(i) ?: return@mapNotNull null
-                HourlyForecast(o.optString("time"), o.optInt("temp"), o.optInt("rain"), o.optString("icon", "cloud"))
-            }
-            val da = it.optJSONArray("daily") ?: JSONArray()
-            val daily = (0 until da.length()).mapNotNull { i ->
-                val o = da.optJSONObject(i) ?: return@mapNotNull null
-                DailyForecast(o.optString("date"), o.optInt("max"), o.optInt("min"), o.optInt("rain"), o.optString("description"), o.optString("icon", "cloud"))
-            }
-            Weather(
-                temp = it.optInt("temp"),
-                feels = it.optInt("feels"),
-                description = it.optString("description"),
-                icon = it.optString("icon", "cloud"),
-                isDay = it.optBoolean("is_day", true),
-                max = it.optInt("max"),
-                min = it.optInt("min"),
-                hourly = hourly,
-                daily = daily,
-            )
-        }
+        val weather = w?.let { parseWeatherObj(it) }
         val t = j.optJSONArray("ticker") ?: JSONArray()
         val ticker = (0 until t.length()).map { i ->
             val o = t.getJSONObject(i)
             TickerItem(o.optString("label"), o.optString("value"), o.optDouble("change", 0.0))
         }
         return HomeData(weather, ticker, parseArticles(j.optJSONArray("featured")), parseArticles(j.optJSONArray("latest")))
+    }
+
+    private fun parseWeatherObj(it: JSONObject): Weather? {
+        if (!it.has("temp")) return null
+        val ha = it.optJSONArray("hourly") ?: JSONArray()
+        val hourly = (0 until ha.length()).mapNotNull { i ->
+            val o = ha.optJSONObject(i) ?: return@mapNotNull null
+            HourlyForecast(o.optString("time"), o.optInt("temp"), o.optInt("rain"), o.optString("icon", "cloud"))
+        }
+        val da = it.optJSONArray("daily") ?: JSONArray()
+        val daily = (0 until da.length()).mapNotNull { i ->
+            val o = da.optJSONObject(i) ?: return@mapNotNull null
+            DailyForecast(o.optString("date"), o.optInt("max"), o.optInt("min"), o.optInt("rain"), o.optString("description"), o.optString("icon", "cloud"))
+        }
+        val alObj = it.optJSONObject("alert")
+        val alert = alObj?.let { a ->
+            val t = a.optString("title")
+            if (t.isNotBlank()) WeatherAlert(a.optString("level", "warning"), t, a.optString("message")) else null
+        }
+        return Weather(
+            temp = it.optInt("temp"),
+            feels = it.optInt("feels"),
+            description = it.optString("description"),
+            icon = it.optString("icon", "cloud"),
+            isDay = it.optBoolean("is_day", true),
+            max = it.optInt("max"),
+            min = it.optInt("min"),
+            hourly = hourly,
+            daily = daily,
+            alert = alert,
+        )
     }
 
     private fun parseFinance(j: JSONObject): FinanceData {
