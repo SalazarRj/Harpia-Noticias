@@ -1281,6 +1281,138 @@ async function handleProAdmin(env, request, path) {
   return null;
 }
 
+
+// ---------------------------------------------------------------- Mercado Pago Webhook (Pix / Assinaturas)
+
+async function verifyMpSignature(request, dataId, secret) {
+  if (!secret) return true;
+  const xSig = request.headers.get("x-signature") || "";
+  const reqId = request.headers.get("x-request-id") || "";
+  let ts = "";
+  let v1 = "";
+  for (const part of xSig.split(",")) {
+    const [k, v] = part.split("=").map((s) => (s || "").trim());
+    if (k === "ts") ts = v;
+    if (k === "v1") v1 = v;
+  }
+  if (!ts || !v1) return false;
+  const manifest = `id:${dataId};request-id:${reqId};ts:${ts};`;
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"]
+  );
+  const sigBuf = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(manifest));
+  const hex = Array.from(new Uint8Array(sigBuf)).map((b) => b.toString(16).padStart(2, "0")).join("");
+  return hex === v1.toLowerCase();
+}
+
+async function sendProWelcomeEmail(env, email, code, expiresAt, renewed) {
+  if (!env.RESEND_API_KEY || !email) return false;
+  const from = env.RESEND_FROM || "Harpia Notícias <onboarding@resend.dev>";
+  const expDate = new Date(expiresAt - 3 * 3600e3);
+  const expStr = `${String(expDate.getUTCDate()).padStart(2, "0")}/${String(expDate.getUTCMonth() + 1).padStart(2, "0")}/${expDate.getUTCFullYear()}`;
+  const subject = renewed ? "Sua assinatura Harpia Pro foi renovada!" : "Bem-vindo ao Harpia Pro — Seu código de acesso";
+  const text = [
+    renewed ? "Pagamento confirmado! Sua assinatura Harpia Pro foi renovada." : "Pagamento confirmado! Obrigado por assinar o Harpia Notícias Pro.",
+    "",
+    `Seu código de acesso: ${code}`,
+    `E-mail cadastrado: ${email}`,
+    `Válido até: ${expStr}`,
+    "",
+    "Como ativar no aplicativo:",
+    "1. Abra o Harpia Notícias no seu Android.",
+    "2. Toque no botão do plano no topo da tela Início (ou em Perfil > Harpia Pro).",
+    "3. Toque em 'Ativar / Restaurar assinatura' e informe seu e-mail ou código acima.",
+    "",
+    "Se trocar de celular no futuro, basta usar o mesmo e-mail ou código no aparelho novo.",
+  ].join("\n");
+  try {
+    const r = await fetchWithTimeout("https://api.resend.com/emails", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${env.RESEND_API_KEY}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ from, to: [email], subject, text }),
+    }, 8000);
+    return r.ok;
+  } catch (_) {
+    return false;
+  }
+}
+
+async function provisionProSubscriber(env, email, days = 30, plan = "pro") {
+  await ensureProSchema(env);
+  const cleanEmail = String(email || "").trim().toLowerCase();
+  const t = now();
+  const existing = await env.DB.prepare("SELECT * FROM subscribers WHERE LOWER(email)=LOWER(?)").bind(cleanEmail).first();
+  if (existing) {
+    const base = Number(existing.expires_at) > t ? Number(existing.expires_at) : t;
+    const newExp = base + days * 86400e3;
+    await env.DB.prepare("UPDATE subscribers SET status='active', plan=?, expires_at=?, updated_at=? WHERE id=?")
+      .bind(plan, newExp, t, existing.id).run();
+    return { renewed: true, email: cleanEmail, access_code: existing.access_code, expires_at: newExp };
+  }
+  const code = generateAccessCode();
+  const exp = t + days * 86400e3;
+  await env.DB.prepare(
+    "INSERT INTO subscribers (email, access_code, plan, status, expires_at, created_at, updated_at) VALUES (?, ?, ?, 'active', ?, ?, ?)"
+  ).bind(cleanEmail, code, plan, exp, t, t).run();
+  return { renewed: false, email: cleanEmail, access_code: code, expires_at: exp };
+}
+
+async function handleMercadoPagoWebhook(env, request, url) {
+  if (!env.MP_ACCESS_TOKEN) return err("MP_ACCESS_TOKEN não configurado no Worker", 500);
+  const body = await readBody(request);
+  const type = String(body.type || body.topic || url.searchParams.get("type") || url.searchParams.get("topic") || "").toLowerCase();
+  const dataId = String(body.data?.id || body.id || url.searchParams.get("data.id") || url.searchParams.get("id") || "").trim();
+  if (!dataId) return json({ ok: true, ignored: "missing_id" });
+
+  const sigOk = await verifyMpSignature(request, dataId, env.MP_WEBHOOK_SECRET);
+  if (!sigOk) return err("Assinatura Mercado Pago inválida", 401);
+
+  const idempKey = `mp:done:${type || "pay"}:${dataId}`;
+  if (await kvGet(env, idempKey)) return json({ ok: true, already_processed: true });
+
+  let email = "";
+  let approved = false;
+  let days = 30;
+
+  if (type.includes("preapproval") || type.includes("subscription")) {
+    const r = await fetchWithTimeout(`https://api.mercadopago.com/preapproval/${encodeURIComponent(dataId)}`, {
+      headers: { Authorization: `Bearer ${env.MP_ACCESS_TOKEN}` },
+    }, 10000);
+    if (!r.ok) return json({ ok: false, mp_status: r.status }, 200);
+    const sub = await r.json();
+    approved = sub.status === "authorized";
+    email = sub.payer_email || sub.external_reference || "";
+    if (sub.auto_recurring?.frequency_type === "months") {
+      days = Math.max(30, Number(sub.auto_recurring?.frequency || 1) * 30);
+    }
+  } else {
+    const r = await fetchWithTimeout(`https://api.mercadopago.com/v1/payments/${encodeURIComponent(dataId)}`, {
+      headers: { Authorization: `Bearer ${env.MP_ACCESS_TOKEN}` },
+    }, 10000);
+    if (!r.ok) return json({ ok: false, mp_status: r.status }, 200);
+    const pay = await r.json();
+    approved = pay.status === "approved";
+    email = pay.metadata?.email || pay.payer?.email || (String(pay.external_reference || "").includes("@") ? pay.external_reference : "");
+    if (Number(pay.metadata?.days) > 0) days = Number(pay.metadata.days);
+  }
+
+  if (!approved || !email || !email.includes("@")) {
+    return json({ ok: true, ignored: approved ? "missing_email" : "not_approved" });
+  }
+
+  const prov = await provisionProSubscriber(env, email, days, "pro");
+  await kvSet(env, idempKey, { email: prov.email, at: now() });
+  const emailSent = await sendProWelcomeEmail(env, prov.email, prov.access_code, prov.expires_at, prov.renewed);
+  return json({ ok: true, email: prov.email, renewed: prov.renewed, email_sent: emailSent });
+}
+
 // ---------------------------------------------------------------- rotas
 
 async function handlePublic(env, url, path) {
@@ -1713,6 +1845,17 @@ export default {
     const path = url.pathname.replace(/\/+$/, "") || "/";
     try {
       await ensureSchema(env);
+      if (path === "/api/webhook/mercadopago" && request.method === "POST") {
+        return await handleMercadoPagoWebhook(env, request, url);
+      }
+      if (path === "/assinar") {
+        const checkout = env.MP_CHECKOUT_URL || "";
+        const btnHtml = checkout
+          ? `<a class="btn" href="${checkout}">Assinar Harpia Pro (Pix ou Cartão)</a>`
+          : `<p class="muted">Checkout em configuração. Em breve disponível.</p>`;
+        const html = `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Assinar Harpia Pro</title><style>body{font-family:system-ui,sans-serif;background:#111318;color:#e3e5ea;margin:0;padding:24px;display:flex;justify-content:center}.card{max-width:460px;width:100%;background:#1e2128;border-radius:24px;padding:28px;border:1px solid #30343c}h1{margin:0 0 8px;font-size:26px}.tag{display:inline-block;background:#a8c7fa;color:#0b2342;font-weight:700;padding:4px 12px;border-radius:99px;font-size:12px;margin-bottom:12px}ul{padding-left:20px;line-height:1.7;color:#c7cdd6}.btn{display:block;text-align:center;background:#a8c7fa;color:#0b2342;text-decoration:none;font-weight:700;padding:15px 18px;border-radius:14px;margin-top:20px}.muted{color:#aeb5c0;font-size:13px;margin-top:14px}</style></head><body><div class="card"><span class="tag">HARPIA PRO ★</span><h1>Notícias limpas, alertas e resumo diário</h1><ul><li>Resumo automático do mercado e boletins exclusivos</li><li>Envio do resumo diário direto no seu e-mail</li><li>Alertas ilimitados de compra e venda (Dólar, Euro, B3)</li><li>Múltiplos times em Esportes e leitura offline ilimitada</li></ul>${btnHtml}<p class="muted">Após o pagamento, seu código de acesso (HRPA-XXXX-XXXX-XXXX) chega automaticamente no e-mail informado.</p></div></body></html>`;
+        return new Response(html, { headers: { "Content-Type": "text/html; charset=utf-8" } });
+      }
       if (path === "/privacy") {
         const html = `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Política de Privacidade · Harpia Notícias</title><style>body{font-family:system-ui,sans-serif;max-width:720px;margin:32px auto;padding:0 20px;line-height:1.6;color:#1b1e24;background:#f7f8fa}h1{font-size:24px}h2{font-size:18px;margin-top:24px}</style></head><body><h1>Política de Privacidade — Harpia Notícias</h1><p>Atualizada em dezembro de 2026.</p><h2>1. Dados coletados</h2><p><strong>Localização aproximada:</strong> usada opcionalmente apenas para consultar a previsão do tempo da sua cidade. Você pode escolher uma cidade manualmente sem conceder GPS.</p><p><strong>E-mail (Harpia Pro / VIP):</strong> usado exclusivamente para ativar, restaurar em troca de aparelho e enviar resumos por e-mail quando habilitado.</p><h2>2. Armazenamento e exclusão</h2><p>Preferências de leitura, matérias salvas, times e alertas ficam armazenados localmente no seu aparelho. Assinantes podem excluir seus dados de conta diretamente na tela Perfil &gt; Excluir dados da conta dentro do aplicativo.</p><h2>3. Conteúdo de terceiros</h2><p>Notícias exibidas são agregadas via feeds públicos com crédito e link para o portal de origem.</p></body></html>`;
         return new Response(html, { headers: { "Content-Type": "text/html; charset=utf-8" } });
