@@ -102,6 +102,9 @@ object Store {
     val selectedCurrencies = mutableStateOf<List<String>>(DEFAULT_CURRENCIES)
     val priceAlerts = mutableStateListOf<PriceAlert>()
     val favoriteTeams = mutableStateOf<Set<String>>(emptySet())
+    // v0.21 — Modo Secador e som personalizado de gols
+    val jinxTeams = mutableStateOf<Set<String>>(emptySet())
+    val goalSoundMode = mutableStateOf("cheer")
     val teamBadges = mutableStateOf<Map<String, String>>(emptyMap())
     val manualCity = mutableStateOf("")
     val savedCities = mutableStateListOf<SavedCity>()
@@ -206,6 +209,8 @@ object Store {
         emailDigestOn.value = prefs.getBoolean("email_digest_on", true)
         themeMode.value = prefs.getString("theme_mode", "system").orEmpty().ifBlank { "system" }
         appLang.value = prefs.getString("app_lang", "auto").orEmpty().ifBlank { "auto" }
+        jinxTeams.value = prefs.getStringSet("jinx_teams", emptySet())?.toSet().orEmpty()
+        goalSoundMode.value = prefs.getString("goal_sound_mode", "cheer").orEmpty().ifBlank { "cheer" }
         updateChannel.value = prefs.getString("update_channel", "stable").orEmpty().ifBlank { "stable" }
         selectedLeagues.value = prefs.getStringSet("selected_leagues", null)?.toSet()?.takeIf { it.isNotEmpty() } ?: ALL_LEAGUES.map { it.first }.toSet()
         ttsVoiceGender.value = prefs.getString("tts_voice_gender", "female").orEmpty().ifBlank { "female" }
@@ -646,6 +651,45 @@ object Store {
     fun clearFavoriteTeams() {
         favoriteTeams.value = emptySet()
         prefs.edit().putStringSet("favorite_teams", emptySet()).apply()
+    }
+
+    fun toggleJinxTeam(team: String) {
+        val clean = team.trim()
+        if (clean.isBlank()) return
+        val cur = jinxTeams.value.toMutableSet()
+        val existing = cur.firstOrNull { it.equals(clean, ignoreCase = true) }
+        if (existing != null) cur.remove(existing) else cur.add(clean)
+        jinxTeams.value = cur
+        prefs.edit().putStringSet("jinx_teams", cur).apply()
+    }
+
+    fun clearJinxTeams() {
+        jinxTeams.value = emptySet()
+        prefs.edit().remove("jinx_teams").apply()
+    }
+
+    fun isJinxing(team: String): Boolean {
+        val q = team.trim().lowercase()
+        if (q.isBlank()) return false
+        return jinxTeams.value.any { j ->
+            val x = j.trim().lowercase()
+            x == q || (x.length >= 4 && q.contains(x)) || (q.length >= 4 && x.contains(q))
+        }
+    }
+
+    fun isFavoriteTeam(team: String): Boolean {
+        val q = team.trim().lowercase()
+        if (q.isBlank()) return false
+        return favoriteTeams.value.any { f ->
+            val x = f.trim().lowercase()
+            x == q || (x.length >= 4 && q.contains(x)) || (q.length >= 4 && x.contains(q))
+        }
+    }
+
+    fun setGoalSoundMode(mode: String) {
+        val norm = if (mode in listOf("cheer", "whistle", "default")) mode else "cheer"
+        goalSoundMode.value = norm
+        prefs.edit().putString("goal_sound_mode", norm).apply()
     }
 
     fun saveTeamBadges(newBadges: Map<String, String>) {

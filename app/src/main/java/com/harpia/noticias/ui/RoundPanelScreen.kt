@@ -1,6 +1,7 @@
 package com.harpia.noticias.ui
 
 import android.app.Activity
+import android.media.MediaPlayer
 import android.view.WindowManager
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.RepeatMode
@@ -14,6 +15,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -29,12 +32,17 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Lightbulb
+import androidx.compose.material.icons.filled.VolumeOff
+import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.outlined.Lightbulb
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -42,6 +50,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -63,6 +72,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.harpia.noticias.R
 import com.harpia.noticias.data.Api
 import com.harpia.noticias.data.SportMatch
 import com.harpia.noticias.data.StandingRow
@@ -70,11 +80,13 @@ import com.harpia.noticias.data.StandingsData
 import com.harpia.noticias.data.Store
 import kotlinx.coroutines.delay
 
+private data class GoalFlash(val atMs: Long, val badge: String, val isSad: Boolean)
+
 /**
  * v0.21 — Painel da Rodada (tela limpa / segunda tela):
- * Jogos ao vivo à esquerda (5s) + Elevador da Tabela à direita atualizando em tempo real.
+ * Jogos ao vivo à esquerda (5s) + Elevador da Tabela à direita + Modo Secador + Som de torcida.
  */
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 fun RoundPanelScreen(
     initialLeague: String? = null,
@@ -83,15 +95,26 @@ fun RoundPanelScreen(
 ) {
     val context = LocalContext.current
     var keepScreenOn by remember { mutableStateOf(true) }
+    var soundOn by remember { mutableStateOf(true) }
+    var showJinxDialog by remember { mutableStateOf(false) }
     var matches by remember { mutableStateOf<List<SportMatch>>(emptyList()) }
     var activeLeague by remember { mutableStateOf(initialLeague?.ifBlank { null } ?: "") }
     var standings by remember { mutableStateOf<StandingsData?>(null) }
     var loading by remember { mutableStateOf(true) }
 
-    // Memória de placar anterior para acender o destaque verde "⚽ GOL!" por 15 s
     val prevScores = remember { mutableStateMapOf<String, Pair<Int, Int>>() }
-    val goalFlashAt = remember { mutableStateMapOf<String, Long>() }
+    val goalFlashes = remember { mutableStateMapOf<String, GoalFlash>() }
     var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
+
+    fun playRawSound(resId: Int) {
+        if (!soundOn || resId == 0) return
+        runCatching {
+            MediaPlayer.create(context, resId)?.apply {
+                setOnCompletionListener { release() }
+                start()
+            }
+        }
+    }
 
     DisposableEffect(keepScreenOn) {
         val window = (context as? Activity)?.window
@@ -105,7 +128,7 @@ fun RoundPanelScreen(
     // Atualiza placares a cada 5 s
     LaunchedEffect(Unit) {
         while (true) {
-            val fresh = runCatching { Api.sportsMatches(force = true) }.getOrNull()
+            val fresh = runCatching { Api.sportsFeed(force = true).items }.getOrNull()
             if (fresh != null) {
                 val ts = System.currentTimeMillis()
                 nowMs = ts
@@ -115,7 +138,31 @@ fun RoundPanelScreen(
                     if (m.state == "in" && h != null && a != null) {
                         val old = prevScores[m.id]
                         if (old != null && (h > old.first || a > old.second)) {
-                            goalFlashAt[m.id] = ts
+                            val homeScored = h > old.first
+                            val scoringTeam = if (homeScored) m.home else m.away
+                            val concedingTeam = if (homeScored) m.away else m.home
+                            val jinxSuccess = Store.isJinxing(concedingTeam)
+                            val jinxFail = Store.isJinxing(scoringTeam)
+                            val favScored = Store.isFavoriteTeam(scoringTeam)
+                            val mode = Store.goalSoundMode.value
+                            when {
+                                jinxSuccess -> {
+                                    goalFlashes[m.id] = GoalFlash(ts, "🧂🎉 SECADA DEU CERTO!", isSad = false)
+                                    playRawSound(if (mode == "whistle") R.raw.goal_whistle else R.raw.goal_cheer)
+                                }
+                                jinxFail -> {
+                                    goalFlashes[m.id] = GoalFlash(ts, "😢 DEU RUIM NA SECADA", isSad = true)
+                                    playRawSound(R.raw.goal_sad)
+                                }
+                                favScored -> {
+                                    goalFlashes[m.id] = GoalFlash(ts, "⚽🎉 GOOOL!", isSad = false)
+                                    playRawSound(if (mode == "whistle") R.raw.goal_whistle else R.raw.goal_cheer)
+                                }
+                                else -> {
+                                    goalFlashes[m.id] = GoalFlash(ts, "⚽ GOL!", isSad = false)
+                                    playRawSound(if (mode == "whistle") R.raw.goal_whistle else R.raw.goal_cheer)
+                                }
+                            }
                         }
                         prevScores[m.id] = h to a
                     }
@@ -171,6 +218,48 @@ fun RoundPanelScreen(
         ?: tl("Painel da Rodada")
     val anyLive = leagueMatches.any { it.state == "in" }
     val favs = Store.favoriteTeams.value
+    val jinxed = Store.jinxTeams.value
+
+    // Modal "🧂 Estou secando"
+    if (showJinxDialog) {
+        val roundTeams = remember(leagueMatches, standings) {
+            val fromMatches = leagueMatches.flatMap { listOf(it.home, it.away) }.filter { it.isNotBlank() }
+            val fromTable = standings?.rows?.map { it.team }.orEmpty().filter { it.isNotBlank() }
+            (fromMatches + fromTable).distinct()
+        }
+        AlertDialog(
+            onDismissRequest = { showJinxDialog = false },
+            title = { Text("🧂 Modo Secador", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "Escolha quem você está secando hoje. Quando o time secado levar gol, toca comemoração especial; se ele marcar, toca corneta triste!",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        roundTeams.forEach { tm ->
+                            val sel = Store.isJinxing(tm)
+                            FilterChip(
+                                selected = sel,
+                                onClick = { Store.toggleJinxTeam(tm) },
+                                label = { Text(if (sel) "🧂 $tm" else tm, fontSize = 12.sp) },
+                                shape = RoundedCornerShape(50),
+                            )
+                        }
+                    }
+                }
+            },
+            dismissButton = {
+                if (jinxed.isNotEmpty()) {
+                    TextButton(onClick = { Store.clearJinxTeams() }) { Text("Limpar") }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showJinxDialog = false }) { Text("Pronto") }
+            },
+        )
+    }
 
     val tr = rememberInfiniteTransition(label = "panelLive")
     val pulse by tr.animateFloat(
@@ -186,39 +275,60 @@ fun RoundPanelScreen(
             .background(MaterialTheme.colorScheme.background)
             .statusBarsPadding(),
     ) {
-        // Topo limpo com Voltar, título, selo AO VIVO e manter tela acesa
+        // Topo limpo com Voltar, título, Secar, som e manter tela acesa
         Row(
             Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 6.dp),
+                .padding(horizontal = 6.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             IconButton(onClick = onBack) {
                 Icon(Icons.Filled.ArrowBack, tl("Voltar"))
             }
-            Text(
-                leagueTitle,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            if (anyLive) {
-                Surface(shape = RoundedCornerShape(50), color = Color(0x2AE53935)) {
-                    Row(Modifier.padding(horizontal = 9.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(7.dp).alpha(pulse).background(Color(0xFFE53935), CircleShape))
-                        Spacer(Modifier.width(5.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    leagueTitle,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (anyLive) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(6.dp).alpha(pulse).background(Color(0xFFE53935), CircleShape))
+                        Spacer(Modifier.width(4.dp))
                         Text(tl("AO VIVO"), fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFFE53935))
                     }
                 }
-                Spacer(Modifier.width(4.dp))
             }
-            IconButton(onClick = { keepScreenOn = !keepScreenOn }) {
+            Surface(
+                onClick = { showJinxDialog = true },
+                shape = RoundedCornerShape(50),
+                color = if (jinxed.isNotEmpty()) Color(0x33F59E0B) else LocalNewsColors.current.card,
+                border = BorderStroke(1.dp, if (jinxed.isNotEmpty()) Color(0xFFF59E0B) else MaterialTheme.colorScheme.outlineVariant),
+            ) {
+                Text(
+                    if (jinxed.isNotEmpty()) "🧂 ${jinxed.size}" else "🧂 Secar",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (jinxed.isNotEmpty()) Color(0xFFFBBF24) else MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                )
+            }
+            IconButton(onClick = { soundOn = !soundOn }, modifier = Modifier.size(38.dp)) {
+                Icon(
+                    if (soundOn) Icons.Filled.VolumeUp else Icons.Filled.VolumeOff,
+                    "Som de torcida",
+                    tint = if (soundOn) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+            IconButton(onClick = { keepScreenOn = !keepScreenOn }, modifier = Modifier.size(38.dp)) {
                 Icon(
                     if (keepScreenOn) Icons.Filled.Lightbulb else Icons.Outlined.Lightbulb,
                     tl("Manter tela acesa"),
                     tint = if (keepScreenOn) Color(0xFFFACC15) else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp),
                 )
             }
         }
@@ -274,10 +384,12 @@ fun RoundPanelScreen(
                         }
                     } else {
                         items(leagueMatches, key = { it.id }) { m ->
-                            val isGoalFlash = (nowMs - (goalFlashAt[m.id] ?: 0L)) in 0..15_000L
+                            val fl = goalFlashes[m.id]?.takeIf { (nowMs - it.atMs) in 0..15_000L }
                             RoundPanelMatchCard(
                                 m = m,
-                                goalFlash = isGoalFlash,
+                                flash = fl,
+                                homeJinxed = Store.isJinxing(m.home),
+                                awayJinxed = Store.isJinxing(m.away),
                                 onClick = { onOpenMatch(m) },
                                 modifier = Modifier.animateItem(),
                             )
@@ -312,9 +424,11 @@ fun RoundPanelScreen(
                                     val isFav = favs.any { f ->
                                         row.team.contains(f, ignoreCase = true) || f.contains(row.team, ignoreCase = true)
                                     }
+                                    val isJinx = Store.isJinxing(row.team)
                                     ElevatorRow(
                                         row = row,
                                         isFav = isFav,
+                                        isJinx = isJinx,
                                         modifier = Modifier.animateItem(),
                                     )
                                 }
@@ -330,28 +444,40 @@ fun RoundPanelScreen(
 @Composable
 private fun RoundPanelMatchCard(
     m: SportMatch,
-    goalFlash: Boolean,
+    flash: GoalFlash?,
+    homeJinxed: Boolean,
+    awayJinxed: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val live = m.state == "in"
-    val borderColor by animateColorAsState(
-        if (goalFlash) Color(0xFF22C55E) else Color.Transparent,
-        label = "goalBorder",
-    )
+    val accent = when {
+        flash == null -> Color.Transparent
+        flash.isSad -> Color(0xFFEF4444)
+        else -> Color(0xFF22C55E)
+    }
+    val borderColor by animateColorAsState(accent, label = "goalBorder")
     val bgColor by animateColorAsState(
-        if (goalFlash) Color(0x2622C55E) else LocalNewsColors.current.card,
+        when {
+            flash == null -> LocalNewsColors.current.card
+            flash.isSad -> Color(0x26EF4444)
+            else -> Color(0x2622C55E)
+        },
         label = "goalBg",
     )
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(16.dp),
         color = bgColor,
-        border = if (goalFlash) BorderStroke(1.5.dp, borderColor) else null,
+        border = if (flash != null) BorderStroke(1.5.dp, borderColor) else null,
         modifier = modifier.fillMaxWidth(),
     ) {
         Column(Modifier.padding(horizontal = 10.dp, vertical = 10.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+                if (homeJinxed || awayJinxed) {
+                    Text("🧂 secando", fontSize = 9.sp, color = Color(0xFFFBBF24), fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.weight(1f))
+                }
                 if (live) {
                     Box(Modifier.size(6.dp).background(Color(0xFFE53935), CircleShape))
                     Spacer(Modifier.width(4.dp))
@@ -371,7 +497,7 @@ private fun RoundPanelMatchCard(
                     Spacer(Modifier.width(5.dp))
                 }
                 Text(
-                    m.home,
+                    (if (homeJinxed) "🧂" else "") + m.home,
                     style = MaterialTheme.typography.bodySmall,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
@@ -385,7 +511,7 @@ private fun RoundPanelMatchCard(
                     modifier = Modifier.padding(horizontal = 6.dp),
                 )
                 Text(
-                    m.away,
+                    m.away + (if (awayJinxed) "🧂" else ""),
                     style = MaterialTheme.typography.bodySmall,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
@@ -398,12 +524,12 @@ private fun RoundPanelMatchCard(
                     AsyncImage(model = m.awayLogo, contentDescription = m.away, modifier = Modifier.size(22.dp), contentScale = ContentScale.Fit)
                 }
             }
-            if (goalFlash) {
+            if (flash != null) {
                 Spacer(Modifier.height(6.dp))
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    Surface(shape = RoundedCornerShape(50), color = Color(0xFF22C55E)) {
+                    Surface(shape = RoundedCornerShape(50), color = if (flash.isSad) Color(0xFFEF4444) else Color(0xFF22C55E)) {
                         Text(
-                            "⚽ GOL!",
+                            flash.badge,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = Color.White,
@@ -417,13 +543,14 @@ private fun RoundPanelMatchCard(
 }
 
 @Composable
-private fun ElevatorRow(row: StandingRow, isFav: Boolean, modifier: Modifier = Modifier) {
+private fun ElevatorRow(row: StandingRow, isFav: Boolean, isJinx: Boolean, modifier: Modifier = Modifier) {
     val zoneColor = if (row.zoneColor.isBlank()) Color.Transparent
     else runCatching { Color(android.graphics.Color.parseColor(row.zoneColor)) }.getOrDefault(Color.Transparent)
 
     val rowBg by animateColorAsState(
         when {
             isFav -> Color(0xFF22C55E).copy(alpha = 0.28f)
+            isJinx -> Color(0x28F59E0B)
             row.delta > 0 -> Color(0x1822C55E)
             row.delta < 0 -> Color(0x18EF4444)
             else -> Color.Transparent
@@ -461,9 +588,9 @@ private fun ElevatorRow(row: StandingRow, isFav: Boolean, modifier: Modifier = M
             Spacer(Modifier.width(3.dp))
         }
         Text(
-            teamAbbr3(row.team),
+            teamAbbr3(row.team) + (if (isJinx) "🧂" else ""),
             fontSize = 11.sp,
-            fontWeight = if (isFav) FontWeight.ExtraBold else FontWeight.SemiBold,
+            fontWeight = if (isFav || isJinx) FontWeight.ExtraBold else FontWeight.SemiBold,
             maxLines = 1,
             modifier = Modifier.weight(1f),
         )

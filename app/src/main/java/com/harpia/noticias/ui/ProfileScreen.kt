@@ -384,6 +384,44 @@ fun ProfileScreen(
                     Spacer(Modifier.height(10.dp))
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     Spacer(Modifier.height(10.dp))
+                    val goalSound = Store.goalSoundMode.value
+                    Text(tl("Som de gol (notificações e secador)"), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                    Text(
+                        tl("Toca mesmo com a tela bloqueada quando sai gol ou a secada dá certo"),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("cheer" to "🏟️ Torcida", "whistle" to "📣 Apito", "default" to "🔔 Padrão").forEach { (key, label) ->
+                            val sel = goalSound == key
+                            FilterChip(
+                                selected = sel,
+                                onClick = {
+                                    Store.setGoalSoundMode(key)
+                                    val rawId = when (key) {
+                                        "cheer" -> com.harpia.noticias.R.raw.goal_cheer
+                                        "whistle" -> com.harpia.noticias.R.raw.goal_whistle
+                                        else -> 0
+                                    }
+                                    if (rawId != 0) {
+                                        runCatching {
+                                            android.media.MediaPlayer.create(context, rawId)?.apply {
+                                                setOnCompletionListener { release() }
+                                                start()
+                                            }
+                                        }
+                                    }
+                                },
+                                label = { Text(label) },
+                                leadingIcon = checkIcon(sel),
+                                shape = RoundedCornerShape(50),
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Spacer(Modifier.height(10.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text(tl("Resumo diário por e-mail (Pro)"), style = MaterialTheme.typography.bodyMedium)

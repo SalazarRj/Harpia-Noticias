@@ -359,7 +359,8 @@ object Api {
     }
 
     suspend fun teamNews(team: String): List<Article> {
-        val j = get("/api/news/team?name=${enc(team)}&lang=${Store.language.value}")
+        val l = Store.appLang.value.let { if (it in listOf("en", "es")) it else "pt" }
+        val j = get("/api/news/team?name=${enc(team)}&lang=$l")
         return parseArticles(j.optJSONArray("items"))
     }
 
@@ -552,8 +553,8 @@ object Api {
         )
     }
 
-    suspend fun matchDetail(leagueSlug: String, eventId: String): MatchDetail {
-        val j = get("/api/sports/match?league=${enc(leagueSlug.ifBlank { "bra.1" })}&id=${enc(eventId)}")
+    suspend fun matchDetail(leagueSlug: String, eventId: String, fast: Boolean = false): MatchDetail {
+        val j = get("/api/sports/match?league=${enc(leagueSlug.ifBlank { "bra.1" })}&id=${enc(eventId)}" + if (fast) "&fast=1" else "")
         val ea = j.optJSONArray("events") ?: JSONArray()
         val events = (0 until ea.length()).mapNotNull { i ->
             val o = ea.optJSONObject(i) ?: return@mapNotNull null

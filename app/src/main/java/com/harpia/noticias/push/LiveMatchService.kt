@@ -5,6 +5,8 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.media.AudioAttributes
+import android.net.Uri
 import android.app.Service
 import android.content.Context
 import android.content.Intent
@@ -107,7 +109,7 @@ class LiveMatchService : Service() {
         while (scope.isActive && !isEmpty()) {
             val snapshot = synchronized(followed) { followed.values.toList() }
             for (f in snapshot) {
-                val d = runCatching { Api.matchDetail(f.slug, f.id) }.getOrNull() ?: continue
+                val d = runCatching { Api.matchDetail(f.slug, f.id, fast = true) }.getOrNull() ?: continue
                 val newHome = d.homeScore.ifBlank { f.homeScore }
                 val newAway = d.awayScore.ifBlank { f.awayScore }
                 if (f.initialized) {
@@ -130,7 +132,7 @@ class LiveMatchService : Service() {
             updateOngoing()
             ScoreWidgetProvider.refresh(applicationContext)
             val anyLive = synchronized(followed) { followed.values.any { it.state == "in" } }
-            delay(if (anyLive) 5_000L else 15_000L)
+            delay(if (anyLive) 4_000L else 15_000L)
         }
         shutdown()
     }
@@ -217,10 +219,10 @@ class LiveMatchService : Service() {
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
     @android.annotation.SuppressLint("MissingPermission")
-    private fun alert(id: Int, title: String, body: String) {
+    private fun alert(id: Int, title: String, body: String, channelId: String = PushWorker.CHANNEL) {
         runCatching { Store.addAlertHistory("match", title, body, "", "sports", false) }
         if (!canNotify()) return
-        val n = NotificationCompat.Builder(this, PushWorker.CHANNEL)
+        val b = NotificationCompat.Builder(this, channelId)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(title)
             .setContentText(body)
@@ -228,21 +230,46 @@ class LiveMatchService : Service() {
             .setAutoCancel(true)
             .setContentIntent(openAppIntent())
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .setDefaults(NotificationCompat.DEFAULT_ALL)
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_EVENT)
-            .build()
-        runCatching { NotificationManagerCompat.from(this).notify(id, n) }
+        if (channelId == PushWorker.CHANNEL) {
+            b.setDefaults(NotificationCompat.DEFAULT_ALL)
+        }
+        runCatching { NotificationManagerCompat.from(this).notify(id, b.build()) }
     }
 
     private fun goal(f: Followed, side: String, h: Int, a: Int, ev: com.harpia.noticias.data.MatchEvent?) {
-        val team = if (side == "home") f.home else f.away
+        val scoringTeam = if (side == "home") f.home else f.away
+        val concedingTeam = if (side == "home") f.away else f.home
         val who = ev?.let { e -> listOf(e.player, e.clock).filter { it.isNotBlank() }.joinToString(" · ") }.orEmpty()
-        alert(
-            ("goal_${f.id}_${h}_$a").hashCode(),
-            "⚽ GOL do $team!",
-            "${f.home} $h x $a ${f.away}" + if (who.isNotBlank()) " — $who" else "",
-        )
+        val body = "${f.home} $h x $a ${f.away}" + if (who.isNotBlank()) " — $who" else ""
+        val mode = Store.goalSoundMode.value
+        val jinxSuccess = Store.isJinxing(concedingTeam)
+        val jinxFail = Store.isJinxing(scoringTeam)
+        val favScored = Store.isFavoriteTeam(scoringTeam)
+
+        val (title, ch) = when {
+            jinxSuccess -> "🧂🎉 A secada deu certo! $concedingTeam levou gol!" to when (mode) {
+                "default" -> PushWorker.CHANNEL
+                "whistle" -> CHANNEL_GOAL_WHISTLE
+                else -> CHANNEL_GOAL_CHEER
+            }
+            jinxFail -> "😢 Deu ruim na secada... Gol do $scoringTeam" to when (mode) {
+                "default" -> PushWorker.CHANNEL
+                else -> CHANNEL_GOAL_SAD
+            }
+            favScored -> "⚽🎉 GOOOL do $scoringTeam!" to when (mode) {
+                "default" -> PushWorker.CHANNEL
+                "whistle" -> CHANNEL_GOAL_WHISTLE
+                else -> CHANNEL_GOAL_CHEER
+            }
+            else -> "⚽ GOL do $scoringTeam!" to when (mode) {
+                "default" -> PushWorker.CHANNEL
+                "whistle" -> CHANNEL_GOAL_WHISTLE
+                else -> CHANNEL_GOAL_CHEER
+            }
+        }
+        alert(("goal_${f.id}_${h}_$a").hashCode(), title, body, ch)
     }
 
     private fun finalWhistle(f: Followed, h: String, a: String) {
@@ -289,6 +316,9 @@ class LiveMatchService : Service() {
 
     companion object {
         const val CHANNEL_LIVE = "placar_ao_vivo_v2"
+        const val CHANNEL_GOAL_CHEER = "gols_torcida_v1"
+        const val CHANNEL_GOAL_WHISTLE = "gols_apito_v1"
+        const val CHANNEL_GOAL_SAD = "gols_secada_ruim_v1"
         private const val ONGOING_ID = 7000
         private const val PREFS = "live_follow"
         private const val ACTION_FOLLOW = "com.harpia.noticias.live.FOLLOW"
@@ -312,6 +342,39 @@ class LiveMatchService : Service() {
                     setSound(null, null)
                     enableVibration(false)
                     setShowBadge(false)
+                }
+            )
+            val audioAttrs = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_NOTIFICATION_EVENT)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
+            fun rawUri(resId: Int) = Uri.parse("android.resource://${ctx.packageName}/$resId")
+
+            nm.createNotificationChannel(
+                NotificationChannel(CHANNEL_GOAL_CHEER, "Gols — Torcida comemorando", NotificationManager.IMPORTANCE_HIGH).apply {
+                    description = "Som de torcida no estádio para gols do seu time e secadas que deram certo"
+                    lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                    setSound(rawUri(R.raw.goal_cheer), audioAttrs)
+                    enableVibration(true)
+                    vibrationPattern = longArrayOf(0, 120, 80, 120, 80, 380)
+                }
+            )
+            nm.createNotificationChannel(
+                NotificationChannel(CHANNEL_GOAL_WHISTLE, "Gols — Apito clássico", NotificationManager.IMPORTANCE_HIGH).apply {
+                    description = "Som de apito para gols dos jogos acompanhados"
+                    lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                    setSound(rawUri(R.raw.goal_whistle), audioAttrs)
+                    enableVibration(true)
+                    vibrationPattern = longArrayOf(0, 180, 90, 180)
+                }
+            )
+            nm.createNotificationChannel(
+                NotificationChannel(CHANNEL_GOAL_SAD, "Secada deu ruim — Corneta triste", NotificationManager.IMPORTANCE_HIGH).apply {
+                    description = "Som triste quando o time que você está secando faz gol"
+                    lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                    setSound(rawUri(R.raw.goal_sad), audioAttrs)
+                    enableVibration(true)
+                    vibrationPattern = longArrayOf(0, 350, 180, 450)
                 }
             )
             PushWorker.createChannel(ctx)

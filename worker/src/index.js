@@ -1181,7 +1181,7 @@ function standingsCatalogPublic() {
 // ---------------------------------------------------------------- Placar ao vivo turbo (v0.12)
 // Cada campeonato tem o próprio cache do scoreboard do ESPN. Quando há jogo rolando
 // (ou prestes a começar) o cache dura só LIVE_TTL_MS; sem jogo, IDLE_TTL_MS.
-const LIVE_TTL_MS = 5e3;
+const LIVE_TTL_MS = 3e3;
 const IDLE_TTL_MS = 3 * 60e3;
 // Se o ESPN deixar um jogo "travado" como ao vivo, depois desse tempo do início tratamos como encerrado.
 const STALE_LIVE_MS = 4 * 3600e3;
@@ -3267,8 +3267,30 @@ async function handlePublic(env, url, path) {
   if (path === "/api/sports/match") {
     const slug = url.searchParams.get("league") || "bra.1";
     const id = url.searchParams.get("id") || "";
+    const fast = url.searchParams.get("fast") === "1";
     if (!id) return err("ID da partida ausente");
     try {
+      if (fast) {
+        const lg = SOCCER_LEAGUES.find((x) => x.slug === slug) || { slug, label: slug };
+        const board = await getLeagueScoreboard(env, lg);
+        const sb = (board?.events || []).find((e) => e.id === String(id)) || null;
+        if (sb) {
+          return json({
+            id: String(id),
+            league_slug: slug,
+            venue: "",
+            state: sb.state || "",
+            status_text: sb.status_text || "",
+            clock: sb.clock || "",
+            home_score: sb.home_score ?? "",
+            away_score: sb.away_score ?? "",
+            events: (sb.events || []).slice(0, 30),
+            stats: [],
+            refresh_s: sb.state === "in" ? 4 : 15,
+            updated_at: now(),
+          }, 200, { "Cache-Control": "no-store" });
+        }
+      }
       const d = await getMatchDetail(env, slug, id);
       return json(d, 200, { "Cache-Control": d.state === "in" ? "no-store" : "public, max-age=30" });
     } catch (e) {
