@@ -4,8 +4,8 @@
 
 import { parseFeed } from "./rss.js";
 
-const VERSION = "0.31";
-const CATEGORIES = ["Brasil", "Economia", "Mercados", "Futebol", "F1", "Esportes", "Mundo", "Tecnologia", "Cinema", "Entretenimento", "Games", "Ciência & Saúde", "Carros", "Música", "Geral"];
+const VERSION = "0.32";
+const CATEGORIES = ["Brasil", "Economia", "Mercados", "Futebol", "F1", "Esportes", "Mundo", "Tecnologia", "Novelas & TV", "Cinema", "Entretenimento", "Games", "Ciência & Saúde", "Carros", "Música", "Geral"];
 const SPORT_CATEGORIES = ["Futebol", "F1", "Esportes"];
 const FINANCE_CATEGORIES = ["Economia", "Mercados"];
 const PUSH_TOPICS = ["Geral", ...CATEGORIES.filter((c) => c !== "Geral"), "Finanças"];
@@ -319,7 +319,7 @@ async function fetchSource(env, src) {
 async function runRss(env, onlyId) {
   const q = onlyId
     ? env.DB.prepare("SELECT * FROM sources WHERE id=?").bind(onlyId)
-    : env.DB.prepare("SELECT * FROM sources WHERE enabled=1 ORDER BY last_fetch ASC LIMIT 45");
+    : env.DB.prepare("SELECT * FROM sources WHERE enabled=1 ORDER BY last_fetch ASC LIMIT 25");
   const { results: sources } = await q.all();
   let ok = 0, fail = 0, total = 0;
   const errors = [];
@@ -2147,7 +2147,7 @@ async function buildDailyAudio(env, url) {
   const q = (sym) => (fin.quotes || []).find((x) => x.symbol === sym);
   const mk = [];
   const ibov = q("IBOV"), usd = q("USD"), eur = q("EUR"), btc = q("BTC");
-  if (ibov) mk.push(`o Ibovespa ${spokenPct(ibov.change)}, aos ${ibov.display} pontos`);
+  if (ibov) mk.push(`o Ibovespa ${spokenPct(ibov.change)}, aos ${String(ibov.display || "").replace(/\s*pts$/i, "")} pontos`);
   if (usd) mk.push(`o dólar ${spokenPct(usd.change)}, cotado a ${usd.display}`);
   if (eur) mk.push(`o euro está em ${eur.display}`);
   if (btc) mk.push(`e o bitcoin ${spokenPct(btc.change)}`);
@@ -2185,7 +2185,7 @@ const TOPIC_EXPAND = {
   "Finanças": ["Economia", "Mercados"],
 };
 function topicsFromUrl(url) {
-  const all = [...CATEGORIES, "Finanças"];
+  const all = [...new Set([...CATEGORIES, "Finanças", "Novelas & TV", "Entretenimento", "Cinema", "Games", "Saúde", "Ciência & Saúde", "Carros", "Música"])];
   const list = (url.searchParams.get("topics") || "").split("|").map((s) => s.trim()).filter((t) => all.includes(t));
   const uniq = [...new Set(list)];
   // todos marcados (ou nenhum) = resumo geral, como antes
@@ -2193,9 +2193,18 @@ function topicsFromUrl(url) {
   const everything = CATEGORIES.filter((c) => c !== "Geral").every((c) => uniq.includes(c));
   return everything || !real.length ? [] : uniq;
 }
+const EXTRA_EXPAND = {
+  "Novelas & TV": ["Novelas & TV", "Entretenimento"],
+  "Cinema": ["Cinema", "Entretenimento"],
+  "Games": ["Games", "Tecnologia"],
+  "Saúde": ["Ciência & Saúde", "Saúde"],
+  "Carros": ["Carros"],
+  "Música": ["Música", "Entretenimento"],
+  "Brasil": ["Brasil", "Mundo", "Política"],
+};
 function expandTopics(list) {
   const out = new Set();
-  for (const t of list) (TOPIC_EXPAND[t] || [t]).forEach((c) => out.add(c));
+  for (const t of list) (EXTRA_EXPAND[t] || TOPIC_EXPAND[t] || [t]).forEach((c) => out.add(c));
   return [...out];
 }
 function topicLabel(t) {

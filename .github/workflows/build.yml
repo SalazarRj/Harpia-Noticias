@@ -127,7 +127,7 @@ jobs:
         if: env.CLOUDFLARE_API_TOKEN != ''
         working-directory: worker
         run: |
-          set -e
+          set -eo pipefail
           npm install --no-audit --no-fund
           find_db() { npx wrangler d1 list --json 2>/dev/null | jq -r '.[] | select(.name=="harpia-noticias") | (.uuid // .database_id // .id)' | head -1; }
           DB_ID="$(find_db || true)"
@@ -291,6 +291,7 @@ jobs:
             echo "::error::ADMIN_KEY ausente — impossível registrar release no Worker."
             exit 1
           fi
+          CH="${{ needs.detect.outputs.channel || 'stable' }}"
           echo "Registrando release no Worker: $WORKER_URL (canal=$CH)"
           TAG="v${{ needs.detect.outputs.app_version }}"
           APP_APK="harpia-noticias-v${{ needs.detect.outputs.app_version }}.apk"
@@ -299,12 +300,11 @@ jobs:
           ADM_DL="https://github.com/${{ github.repository }}/releases/download/$TAG/$ADM_APK"
 
           REL_JSON=$(curl -s -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/${{ github.repository }}/releases/tags/$TAG" || true)
-          CH="${{ needs.detect.outputs.channel || 'alpha' }}"
           SUMMARY=""
 
           if [ "$CLIENT_OK" = "true" ]; then
             if [ -n "$R2_BUCKET" ] && [ -n "$CLOUDFLARE_API_TOKEN" ]; then
-              npx --yes wrangler r2 object put "$R2_BUCKET/harpia-noticias-app.apk" --file="out/$APP_APK" --content-type="application/vnd.android.package-archive" --remote || true
+              R2_APP_KEY="harpia-noticias-app.apk"; [ "$CH" != "stable" ] && R2_APP_KEY="harpia-noticias-app-$CH.apk"; npx --yes wrangler r2 object put "$R2_BUCKET/$R2_APP_KEY" --file="out/$APP_APK" --content-type="application/vnd.android.package-archive" --remote || true
             fi
             APP_API=$(echo "$REL_JSON" | jq -r --arg n "$APP_APK" '.assets[]? | select(.name==$n) | .url' | head -1)
             RES_APP=$(curl --fail-with-body -sS -X POST "$WORKER_URL/admin/release" \
@@ -318,7 +318,7 @@ jobs:
 
           if [ "$ADMIN_OK" = "true" ]; then
             if [ -n "$R2_BUCKET" ] && [ -n "$CLOUDFLARE_API_TOKEN" ]; then
-              npx --yes wrangler r2 object put "$R2_BUCKET/harpia-noticias-admin.apk" --file="out/$ADM_APK" --content-type="application/vnd.android.package-archive" --remote || true
+              R2_ADM_KEY="harpia-noticias-admin.apk"; [ "$CH" != "stable" ] && R2_ADM_KEY="harpia-noticias-admin-$CH.apk"; npx --yes wrangler r2 object put "$R2_BUCKET/$R2_ADM_KEY" --file="out/$ADM_APK" --content-type="application/vnd.android.package-archive" --remote || true
             fi
             ADM_API=$(echo "$REL_JSON" | jq -r --arg n "$ADM_APK" '.assets[]? | select(.name==$n) | .url' | head -1)
             RES_ADM=$(curl --fail-with-body -sS -X POST "$WORKER_URL/admin/release" \

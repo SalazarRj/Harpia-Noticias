@@ -177,14 +177,16 @@ private fun NewsRoot(deepIntent: Intent?, onDeepIntentConsumed: () -> Unit) {
     var bolaoJoinCode by remember { mutableStateOf<String?>(null) }
 
     val home = remember { HomeState(scope) }
-    val news = remember {
-        NewsState(
-            scope, null,
-            listOf(
-                Chip("Tudo", null), Chip("Brasil", "Brasil"), Chip("Economia", "Economia"), Chip("Futebol", "Futebol"),
-                Chip("F1", "F1"), Chip("Mercados", "Mercados"), Chip("Mundo", "Mundo"), Chip("Tecnologia", "Tecnologia"),
-            ),
-        )
+    val news = remember(Store.userInterests.value) {
+        val dynChips = buildList {
+            add(Chip("Tudo", null))
+            ALL_INTEREST_OPTIONS
+                .filter { it.id in Store.userInterests.value }
+                .forEach { opt ->
+                    add(Chip("${opt.emoji} ${opt.shortTab}", opt.categories.joinToString(",")))
+                }
+        }
+        NewsState(scope, null, dynChips)
     }
     val sports = remember {
         NewsState(scope, "sports", listOf(Chip("Tudo", null), Chip("Futebol", "Futebol"), Chip("F1", "F1"), Chip("Mais esportes", "Esportes")))
@@ -519,11 +521,6 @@ private fun NewsRoot(deepIntent: Intent?, onDeepIntentConsumed: () -> Unit) {
         return
     }
 
-    if (showPro) {
-        ProScreen(onBack = { showPro = false })
-        return
-    }
-
     if (showProfile) {
         Scaffold { pad ->
             Box(Modifier.padding(pad)) {
@@ -575,7 +572,7 @@ private fun NewsRoot(deepIntent: Intent?, onDeepIntentConsumed: () -> Unit) {
         if (favCustom != null && size < 4) add(5)
         add(4)
     }
-    if (tab !in visibleTabIds) tab = 0
+    LaunchedEffect(visibleTabIds) { if (tab !in visibleTabIds) tab = 0 }
 
     Scaffold(
         bottomBar = {

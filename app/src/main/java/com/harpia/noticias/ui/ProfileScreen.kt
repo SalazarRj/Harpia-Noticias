@@ -369,12 +369,12 @@ fun ProfileScreen(
                     if (notifOn) {
                         Spacer(Modifier.height(10.dp))
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Store.ALL_TOPICS.forEach { t ->
-                                val sel = t in topics
+                            ALL_INTEREST_OPTIONS.forEach { opt ->
+                                val sel = opt.id in Store.userInterests.value
                                 FilterChip(
                                     selected = sel,
-                                    onClick = { Store.toggleTopic(t) },
-                                    label = { Text(tl(t)) },
+                                    onClick = { Store.toggleUserInterest(opt.id) },
+                                    label = { Text("${opt.emoji} ${opt.label}") },
                                     leadingIcon = checkIcon(sel),
                                     shape = RoundedCornerShape(50),
                                 )

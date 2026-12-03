@@ -378,4 +378,4 @@ fun sameTeamName(a: String, b: String): Boolean {
 }
 
 /** v0.18 — assuntos escolhidos (ordem fixa), usados no resumo diário e no cache dele. */
-fun dailyTopicsKey(): String = Store.ALL_TOPICS.filter { it in Store.topics.value }.joinToString("|")
+fun dailyTopicsKey(): String = Store.userInterests.value.sorted().joinToString("|")

@@ -351,12 +351,12 @@ fun DailyAudioScreen(lat: Double?, lon: Double?, onBack: () -> Unit, onPro: () -
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Store.ALL_TOPICS.forEach { t ->
-                                val sel = t in Store.topics.value
+                            ALL_INTEREST_OPTIONS.forEach { opt ->
+                                val sel = opt.id in Store.userInterests.value
                                 FilterChip(
                                     selected = sel,
-                                    onClick = { Store.toggleTopic(t) },
-                                    label = { Text(tl(t)) },
+                                    onClick = { Store.toggleUserInterest(opt.id) },
+                                    label = { Text("${opt.emoji} ${opt.label}", fontSize = 12.sp) },
                                     shape = RoundedCornerShape(50),
                                 )
                             }
