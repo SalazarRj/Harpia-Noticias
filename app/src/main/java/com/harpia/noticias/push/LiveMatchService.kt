@@ -166,11 +166,15 @@ class LiveMatchService : Service() {
         val b = NotificationCompat.Builder(this, CHANNEL_LIVE)
             .setSmallIcon(R.drawable.ic_notification)
             .setOngoing(true)
+            .setAutoCancel(false)
             .setOnlyAlertOnce(true)
             .setSilent(true)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setContentIntent(openAppIntent())
+            .setDeleteIntent(stopAllIntent())
             .addAction(0, "Parar", stopAllIntent())
         if (list.isEmpty()) {
             b.setContentTitle("Placar ao vivo").setContentText("Preparando…")
@@ -182,7 +186,9 @@ class LiveMatchService : Service() {
             list.forEach { style.addLine("${line(it)} — ${statusOf(it)}") }
             b.setContentTitle("${list.size} jogos ao vivo").setContentText(line(list.first())).setStyle(style)
         }
-        return b.build()
+        return b.build().apply {
+            flags = flags or Notification.FLAG_NO_CLEAR or Notification.FLAG_ONGOING_EVENT
+        }
     }
 
     private fun goForeground() {
@@ -272,7 +278,7 @@ class LiveMatchService : Service() {
     }
 
     companion object {
-        const val CHANNEL_LIVE = "placar_ao_vivo"
+        const val CHANNEL_LIVE = "placar_ao_vivo_v2"
         private const val ONGOING_ID = 7000
         private const val PREFS = "live_follow"
         private const val ACTION_FOLLOW = "com.harpia.noticias.live.FOLLOW"
@@ -290,9 +296,11 @@ class LiveMatchService : Service() {
         fun createChannels(ctx: Context) {
             val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
             nm.createNotificationChannel(
-                NotificationChannel(CHANNEL_LIVE, "Placar ao vivo", NotificationManager.IMPORTANCE_LOW).apply {
+                NotificationChannel(CHANNEL_LIVE, "Placar ao vivo", NotificationManager.IMPORTANCE_DEFAULT).apply {
                     description = "Placar fixo dos jogos que você está acompanhando"
                     lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                    setSound(null, null)
+                    enableVibration(false)
                     setShowBadge(false)
                 }
             )

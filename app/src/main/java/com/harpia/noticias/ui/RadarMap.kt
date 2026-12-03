@@ -210,9 +210,8 @@ fun NativeRadarMap(lat: Double, lon: Double, mode: String, modifier: Modifier = 
         ) {
             // 1) Fundo sem nomes
             for (ty in ys) for (tx in xs) key("b", zoom, tx, ty) {
-                val sub = "abcd"[((tx + ty) % 4 + 4) % 4]
                 AsyncImage(
-                    model = "https://$sub.basemaps.cartocdn.com/dark_nolabels/$zoom/${wrap(tx)}/$ty@2x.png",
+                    model = "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/$zoom/$ty/${wrap(tx)}",
                     contentDescription = null,
                     contentScale = ContentScale.FillBounds,
                     modifier = Modifier.offset(tileOffsetX(tx), tileOffsetY(ty)).size(TILE_DP),
@@ -264,9 +263,8 @@ fun NativeRadarMap(lat: Double, lon: Double, mode: String, modifier: Modifier = 
 
             // 3) Nomes das cidades por cima
             for (ty in ys) for (tx in xs) key("l", zoom, tx, ty) {
-                val sub = "abcd"[((tx + ty) % 4 + 4) % 4]
                 AsyncImage(
-                    model = "https://$sub.basemaps.cartocdn.com/dark_only_labels/$zoom/${wrap(tx)}/$ty@2x.png",
+                    model = "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/$zoom/$ty/${wrap(tx)}",
                     contentDescription = null,
                     contentScale = ContentScale.FillBounds,
                     modifier = Modifier.offset(tileOffsetX(tx), tileOffsetY(ty)).size(TILE_DP),
@@ -288,7 +286,7 @@ fun NativeRadarMap(lat: Double, lon: Double, mode: String, modifier: Modifier = 
 
         // Crédito obrigatório
         Text(
-            if (satellite) "Satélite: NOAA / NESDIS · Mapa: CARTO" else "Radar: RainViewer.com · Mapa: CARTO",
+            if (satellite) "Satélite: NOAA / NESDIS · Mapa: Esri" else "Radar: RainViewer.com · Mapa: Esri",
             color = Color(0xFFCBD5E1),
             fontSize = 10.sp,
             modifier = Modifier
