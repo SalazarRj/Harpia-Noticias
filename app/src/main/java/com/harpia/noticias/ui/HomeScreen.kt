@@ -88,6 +88,7 @@ fun HomeScreen(
     state: HomeState,
     hasLocation: Boolean,
     expandWeatherSignal: Int = 0,
+    onReloadHome: (Boolean) -> Unit = {},
     onProfile: () -> Unit,
     onPro: () -> Unit,
     onOpen: (Article) -> Unit,
@@ -203,7 +204,7 @@ fun HomeScreen(
 
     PullToRefreshBox(
         isRefreshing = state.loading && d != null,
-        onRefresh = { state.load() },
+        onRefresh = { onReloadHome(Store.manualCity.value.isBlank()) },
         modifier = Modifier.fillMaxSize(),
     ) {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
@@ -422,10 +423,10 @@ fun HomeScreen(
                 }
             }
             if (state.error != null && (d == null || (d.featured.isEmpty() && d.latest.isEmpty()))) {
-                item(key = "error") { MessageState("Não deu para carregar", state.error ?: "", onRetry = { state.load() }) }
+                item(key = "error") { MessageState("Não deu para carregar", state.error ?: "", onRetry = { onReloadHome(false) }) }
             } else if (d != null && !state.loading && d.featured.isEmpty() && d.latest.isEmpty()) {
                 item(key = "empty") {
-                    MessageState(tl("Ainda sem notícias"), tl("O servidor está buscando as primeiras notícias. Puxe para atualizar em instantes."), onRetry = { state.load() })
+                    MessageState(tl("Ainda sem notícias"), tl("O servidor está buscando as primeiras notícias. Puxe para atualizar em instantes."), onRetry = { onReloadHome(false) })
                 }
             }
         }
@@ -437,10 +438,12 @@ private fun WeatherCard(
     w: Weather?,
     hasLocation: Boolean,
     expandSignal: Int = 0,
+    isLoading: Boolean = false,
+    isWeatherFromGps: Boolean = true,
     onOpenWeather: () -> Unit = {},
     onPro: () -> Unit = {},
     onRequestLocation: () -> Unit,
-    onReload: () -> Unit,
+    onReload: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var expanded by rememberSaveable { mutableStateOf(false) }
@@ -491,10 +494,10 @@ private fun WeatherCard(
                         Spacer(Modifier.height(4.dp))
                         Store.savedCities.toList().forEach { sc ->
                             Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                                TextButton(onClick = { Store.setManualCity(sc.name, sc.lat, sc.lon); showCityDialog = false; onReload() }, modifier = Modifier.weight(1f)) {
+                                TextButton(onClick = { Store.setManualCity(sc.name, sc.lat, sc.lon); showCityDialog = false; onReload(false) }, modifier = Modifier.weight(1f)) {
                                     Text(sc.name, maxLines = 1)
                                 }
-                                TextButton(onClick = { Store.removeSavedCity(sc.name); onReload() }) { Text("Remover", fontSize = 11.sp, color = MaterialTheme.colorScheme.error) }
+                                TextButton(onClick = { Store.removeSavedCity(sc.name); onReload(false) }) { Text("Remover", fontSize = 11.sp, color = MaterialTheme.colorScheme.error) }
                             }
                         }
                         Spacer(Modifier.height(6.dp))
@@ -509,7 +512,7 @@ private fun WeatherCard(
                                 val ok = Store.addSavedCity(com.harpia.noticias.data.SavedCity(c.name, c.state, c.lat, c.lon))
                                 if (ok) {
                                     showCityDialog = false
-                                    onReload()
+                                    onReload(false)
                                 } else {
                                     limitMsg = "Limite de ${Store.maxExtraCities()} cidade(s) no seu plano. Com o Harpia Pro você salva até ${Store.proConfig.value.proMaxCities} cidades!"
                                 }
@@ -531,7 +534,7 @@ private fun WeatherCard(
                 TextButton(onClick = {
                     Store.clearManualCity()
                     showCityDialog = false
-                    if (!hasLocation) onRequestLocation() else onReload()
+                    if (!hasLocation) onRequestLocation() else onReload(true)
                 }) { Text(tl("Usar GPS")) }
             },
             dismissButton = {
@@ -593,29 +596,28 @@ private fun WeatherCard(
             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 item(key = "city_gps") {
                     val isGps = manualCity.isBlank()
+                    val freshGps = isGps && isWeatherFromGps && !isLoading
                     FilterChip(
                         selected = isGps,
                         onClick = {
-                            if (!isGps) {
-                                Store.clearManualCity()
-                                if (!hasLocation) onRequestLocation() else onReload()
-                            }
+                            Store.clearManualCity()
+                            if (!hasLocation) onRequestLocation() else onReload(true)
                         },
                         label = {
-                            val gpsLbl = w?.city?.takeIf { isGps && it.isNotBlank() }?.substringBefore(",") ?: "GPS"
+                            val gpsLbl = w?.city?.takeIf { freshGps && it.isNotBlank() }?.substringBefore(",") ?: "GPS"
                             Text("📍 $gpsLbl", fontSize = 11.sp)
                         },
                         shape = RoundedCornerShape(50),
                     )
                 }
-                items(Store.savedCities.toList(), key = { "sc_" + it.name }) { sc ->
+                items(Store.savedCities.toList(), key = { "sc_${it.name}_${it.state}" }) { sc ->
                     val active = manualCity.equals(sc.name, true)
                     FilterChip(
                         selected = active,
                         onClick = {
                             if (!active) {
                                 Store.setManualCity(sc.name, sc.lat, sc.lon)
-                                onReload()
+                                onReload(false)
                             }
                         },
                         label = { Text(sc.name, fontSize = 11.sp) },

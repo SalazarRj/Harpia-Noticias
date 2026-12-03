@@ -4,7 +4,7 @@
 
 import { parseFeed } from "./rss.js";
 
-const VERSION = "0.32";
+const VERSION = "0.34";
 const CATEGORIES = ["Brasil", "Economia", "Mercados", "Futebol", "F1", "Esportes", "Mundo", "Tecnologia", "Novelas & TV", "Cinema", "Entretenimento", "Games", "Ciência & Saúde", "Carros", "Música", "Geral"];
 const SPORT_CATEGORIES = ["Futebol", "F1", "Esportes"];
 const FINANCE_CATEGORIES = ["Economia", "Mercados"];
@@ -225,7 +225,7 @@ async function ensureSchema(env) {
   schemaReady = true;
 }
 
-const VOLATILE_KV_PREFIXES = ["sports:", "radar:", "news:team:", "weather:", "geo:", "stories:", "currency:", "daily_audio:"];
+const VOLATILE_KV_PREFIXES = ["sports:", "radar:", "news:team:", "weather:", "geo:", "revgeo:", "stories:", "currency:", "daily_audio:"];
 const MEM_KV = new Map();
 const RECORDED_FINALS = new Set();
 
@@ -547,7 +547,7 @@ async function getWeather(env, lat, lon, force = false) {
   const lo = Math.round(lon * 100) / 100;
   const key = `weather:v3:${la},${lo}`;
   const cached = await kvGet(env, key);
-  if (!force && cached && now() - cached.updated_at < 20 * 60e3) return cached.value;
+  if (!force && cached && now() - cached.updated_at < 10 * 60e3) return cached.value;
   const d = await getJson(
     `https://api.open-meteo.com/v1/forecast?latitude=${la}&longitude=${lo}&current=temperature_2m,weather_code,is_day,relative_humidity_2m,apparent_temperature&hourly=temperature_2m,weather_code,precipitation_probability&daily=temperature_2m_max,temperature_2m_min,weather_code,precipitation_probability_max&forecast_days=7&timezone=auto`,
     10000

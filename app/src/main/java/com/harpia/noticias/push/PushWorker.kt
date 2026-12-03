@@ -155,7 +155,7 @@ class PushWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
     }
 
     private suspend fun checkWeatherAlert() {
-        val latLon = Store.manualLatLon()
+        val latLon = Store.manualLatLon() ?: Store.lastGpsLatLon()
         val w = runCatching { Api.weather(latLon?.first, latLon?.second) }.getOrNull() ?: return
         notifyWeatherIfNeeded(applicationContext, w)
     }

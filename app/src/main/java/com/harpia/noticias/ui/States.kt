@@ -23,17 +23,23 @@ class HomeState(private val scope: CoroutineScope) {
     var error by mutableStateOf<String?>(null)
     var lat: Double? = null
     var lon: Double? = null
+    var loadedForGps by mutableStateOf(com.harpia.noticias.data.Store.manualCity.value.isBlank())
     private var job: Job? = null
     private var token = 0
 
-    fun load() {
+    fun load(onComplete: (() -> Unit)? = null) {
         job?.cancel()
         val t = ++token
+        val reqLat = lat
+        val reqLon = lon
+        val reqIsGps = com.harpia.noticias.data.Store.manualCity.value.isBlank()
         job = scope.launch {
             loading = true
             try {
-                data = Api.home(lat, lon)
+                data = Api.home(reqLat, reqLon)
+                loadedForGps = reqIsGps
                 error = null
+                onComplete?.invoke()
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {

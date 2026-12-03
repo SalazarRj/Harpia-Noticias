@@ -22,7 +22,7 @@ class HarpiaWidgetProvider : AppWidgetProvider() {
         Store.init(context)
         val home = Api.cachedHome()
         val timeNow = SimpleDateFormat("HH:mm", Locale("pt", "BR")).format(Date())
-        val city = Store.manualCity.value.takeIf { it.isNotBlank() } ?: "Ao vivo"
+        val city = Store.manualCity.value.takeIf { it.isNotBlank() } ?: home?.weather?.city?.substringBefore(",")?.takeIf { it.isNotBlank() } ?: "Ao vivo"
         val subtitle = "$city · $timeNow"
 
         val tempText = home?.weather?.let { "${it.temp}°" } ?: "--°"

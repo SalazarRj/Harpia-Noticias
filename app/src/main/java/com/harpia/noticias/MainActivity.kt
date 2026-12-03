@@ -99,6 +99,7 @@ import com.harpia.noticias.ui.SavedScreen
 import com.harpia.noticias.ui.VipActivationDialog
 import com.harpia.noticias.ui.VipInvite
 import kotlinx.coroutines.launch
+import kotlin.coroutines.resume
 
 class MainActivity : ComponentActivity() {
     private val pendingIntentState = mutableStateOf<Intent?>(null)
@@ -136,17 +137,66 @@ private val TABS = listOf(
 
 private fun hasPermission(ctx: Context, p: String) = ContextCompat.checkSelfPermission(ctx, p) == PackageManager.PERMISSION_GRANTED
 
+private fun hasAnyLocationPermission(ctx: Context): Boolean =
+    hasPermission(ctx, Manifest.permission.ACCESS_FINE_LOCATION) ||
+        hasPermission(ctx, Manifest.permission.ACCESS_COARSE_LOCATION)
+
 @SuppressLint("MissingPermission")
 private fun lastLocation(ctx: Context): Location? {
-    if (!hasPermission(ctx, Manifest.permission.ACCESS_COARSE_LOCATION)) return null
+    if (!hasAnyLocationPermission(ctx)) return null
     val lm = ctx.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return null
+    val providers = buildList {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) add(LocationManager.FUSED_PROVIDER)
+        if (hasPermission(ctx, Manifest.permission.ACCESS_FINE_LOCATION)) add(LocationManager.GPS_PROVIDER)
+        add(LocationManager.NETWORK_PROVIDER)
+        add(LocationManager.PASSIVE_PROVIDER)
+    }
     return try {
-        listOf(LocationManager.NETWORK_PROVIDER, LocationManager.PASSIVE_PROVIDER, LocationManager.GPS_PROVIDER)
+        providers
             .mapNotNull { runCatching { lm.getLastKnownLocation(it) }.getOrNull() }
             .maxByOrNull { it.time }
     } catch (_: SecurityException) {
         null
     }
+}
+
+@SuppressLint("MissingPermission")
+private suspend fun resolveCurrentLocation(ctx: Context, forceFresh: Boolean): Location? {
+    if (!hasAnyLocationPermission(ctx)) return null
+    val cached = lastLocation(ctx)
+    val maxAgeMs = 8 * 60_000L
+    if (!forceFresh && cached != null && (System.currentTimeMillis() - cached.time) < maxAgeMs) {
+        return cached
+    }
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        val lm = ctx.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return cached
+        val provider = when {
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && lm.allProviders.contains(LocationManager.FUSED_PROVIDER) ->
+                LocationManager.FUSED_PROVIDER
+            hasPermission(ctx, Manifest.permission.ACCESS_FINE_LOCATION) && lm.isProviderEnabled(LocationManager.GPS_PROVIDER) ->
+                LocationManager.GPS_PROVIDER
+            lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER) ->
+                LocationManager.NETWORK_PROVIDER
+            else -> null
+        }
+        if (provider != null) {
+            val fresh = kotlinx.coroutines.withTimeoutOrNull(4_500L) {
+                kotlinx.coroutines.suspendCancellableCoroutine<Location?> { cont ->
+                    val cs = android.os.CancellationSignal()
+                    cont.invokeOnCancellation { cs.cancel() }
+                    runCatching {
+                        lm.getCurrentLocation(provider, cs, ctx.mainExecutor) { loc ->
+                            if (cont.isActive) cont.resume(loc) {}
+                        }
+                    }.onFailure {
+                        if (cont.isActive) cont.resume(null) {}
+                    }
+                }
+            }
+            if (fresh != null) return fresh
+        }
+    }
+    return cached
 }
 
 @Composable
@@ -193,18 +243,29 @@ private fun NewsRoot(deepIntent: Intent?, onDeepIntentConsumed: () -> Unit) {
     }
     val finance = remember { FinanceState(scope) }
 
-    var hasLocation by remember { mutableStateOf(hasPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION)) }
+    var hasLocation by remember { mutableStateOf(hasAnyLocationPermission(context)) }
 
-    fun reloadHome() {
+    fun reloadHome(forceGps: Boolean = false) {
         val manual = Store.manualLatLon()
         if (manual != null) {
             home.lat = manual.first
             home.lon = manual.second
+            home.load { HarpiaWidgetProvider.refresh(context) }
         } else {
-            lastLocation(context)?.let { home.lat = it.latitude; home.lon = it.longitude }
+            val quick = lastLocation(context)
+            home.lat = quick?.latitude ?: Store.lastGpsLatLon()?.first
+            home.lon = quick?.longitude ?: Store.lastGpsLatLon()?.second
+            scope.launch {
+                val loc = resolveCurrentLocation(context, forceFresh = forceGps)
+                if (Store.manualLatLon() != null) return@launch
+                if (loc != null) {
+                    home.lat = loc.latitude
+                    home.lon = loc.longitude
+                    Store.saveLastGps(loc.latitude, loc.longitude)
+                }
+                home.load { HarpiaWidgetProvider.refresh(context) }
+            }
         }
-        home.load()
-        HarpiaWidgetProvider.refresh(context)
     }
 
     val locationLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -245,6 +306,7 @@ private fun NewsRoot(deepIntent: Intent?, onDeepIntentConsumed: () -> Unit) {
     DisposableEffect(lifecycleOwner) {
         val obs = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
+                hasLocation = hasAnyLocationPermission(context)
                 val nowMs = System.currentTimeMillis()
                 if (nowMs - lastAutoRefresh > 5 * 60_000L) {
                     lastAutoRefresh = nowMs
@@ -609,7 +671,7 @@ private fun NewsRoot(deepIntent: Intent?, onDeepIntentConsumed: () -> Unit) {
     ) { pad ->
         Box(Modifier.fillMaxSize().padding(pad)) {
             when (tab) {
-                0 -> HomeScreen(home, hasLocation, expandWeatherSignal = expandWeatherSignal, onProfile = { showProfile = true }, onPro = { showPro = true }, onOpen = onOpen,
+                0 -> HomeScreen(home, hasLocation, expandWeatherSignal = expandWeatherSignal, onReloadHome = { forceGps -> reloadHome(forceGps) }, onProfile = { showProfile = true }, onPro = { showPro = true }, onOpen = onOpen,
                     onOpenWeather = { showWeather = true },
                     onOpenMatch = { selectedMatch = it },
                     onOpenMyTeam = { showMyTeam = true },

@@ -865,8 +865,23 @@ object Store {
 
     fun manualLatLon(): Pair<Double, Double>? {
         if (manualCity.value.isBlank()) return null
-        val la = prefs.getString("manual_lat", null)?.toDoubleOrNull() ?: return null
-        val lo = prefs.getString("manual_lon", null)?.toDoubleOrNull() ?: return null
+        val la = prefs.getString("manual_lat", null)?.toDoubleOrNull()?.takeIf { it.isFinite() } ?: return null
+        val lo = prefs.getString("manual_lon", null)?.toDoubleOrNull()?.takeIf { it.isFinite() } ?: return null
+        return la to lo
+    }
+
+    fun saveLastGps(lat: Double, lon: Double) {
+        if (!lat.isFinite() || !lon.isFinite()) return
+        prefs.edit()
+            .putString("last_gps_lat", lat.toString())
+            .putString("last_gps_lon", lon.toString())
+            .putLong("last_gps_at", System.currentTimeMillis())
+            .apply()
+    }
+
+    fun lastGpsLatLon(): Pair<Double, Double>? {
+        val la = prefs.getString("last_gps_lat", null)?.toDoubleOrNull()?.takeIf { it.isFinite() } ?: return null
+        val lo = prefs.getString("last_gps_lon", null)?.toDoubleOrNull()?.takeIf { it.isFinite() } ?: return null
         return la to lo
     }
 
