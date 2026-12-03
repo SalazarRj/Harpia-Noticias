@@ -1,0 +1,505 @@
+package com.harpia.noticias.ui
+
+import android.app.Activity
+import android.view.WindowManager
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.Lightbulb
+import androidx.compose.material.icons.outlined.Lightbulb
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import com.harpia.noticias.data.Api
+import com.harpia.noticias.data.SportMatch
+import com.harpia.noticias.data.StandingRow
+import com.harpia.noticias.data.StandingsData
+import com.harpia.noticias.data.Store
+import kotlinx.coroutines.delay
+
+/**
+ * v0.21 — Painel da Rodada (tela limpa / segunda tela):
+ * Jogos ao vivo à esquerda (5s) + Elevador da Tabela à direita atualizando em tempo real.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun RoundPanelScreen(
+    initialLeague: String? = null,
+    onBack: () -> Unit,
+    onOpenMatch: (SportMatch) -> Unit = {},
+) {
+    val context = LocalContext.current
+    var keepScreenOn by remember { mutableStateOf(true) }
+    var matches by remember { mutableStateOf<List<SportMatch>>(emptyList()) }
+    var activeLeague by remember { mutableStateOf(initialLeague?.ifBlank { null } ?: "") }
+    var standings by remember { mutableStateOf<StandingsData?>(null) }
+    var loading by remember { mutableStateOf(true) }
+
+    // Memória de placar anterior para acender o destaque verde "⚽ GOL!" por 15 s
+    val prevScores = remember { mutableStateMapOf<String, Pair<Int, Int>>() }
+    val goalFlashAt = remember { mutableStateMapOf<String, Long>() }
+    var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
+
+    DisposableEffect(keepScreenOn) {
+        val window = (context as? Activity)?.window
+        if (keepScreenOn) window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        else window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        onDispose {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+
+    // Atualiza placares a cada 5 s
+    LaunchedEffect(Unit) {
+        while (true) {
+            val fresh = runCatching { Api.sportsMatches(force = true) }.getOrNull()
+            if (fresh != null) {
+                val ts = System.currentTimeMillis()
+                nowMs = ts
+                fresh.forEach { m ->
+                    val h = m.homeScore.toIntOrNull()
+                    val a = m.awayScore.toIntOrNull()
+                    if (m.state == "in" && h != null && a != null) {
+                        val old = prevScores[m.id]
+                        if (old != null && (h > old.first || a > old.second)) {
+                            goalFlashAt[m.id] = ts
+                        }
+                        prevScores[m.id] = h to a
+                    }
+                }
+                matches = fresh
+                if (activeLeague.isBlank()) {
+                    val liveFirst = fresh.firstOrNull { it.state == "in" && it.leagueSlug.isNotBlank() }
+                    activeLeague = liveFirst?.leagueSlug
+                        ?: fresh.firstOrNull { it.leagueSlug.isNotBlank() }?.leagueSlug
+                        ?: "bra.1"
+                }
+            }
+            loading = false
+            delay(5_000L)
+        }
+    }
+
+    // Relógio suave para apagar o selo "⚽ GOL!" após 15 s
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(2_000L)
+            nowMs = System.currentTimeMillis()
+        }
+    }
+
+    // Atualiza tabela ao vivo a cada 10 s
+    LaunchedEffect(activeLeague) {
+        if (activeLeague.isBlank()) return@LaunchedEffect
+        while (true) {
+            val freshTable = runCatching { Api.standings(activeLeague) }.getOrNull()
+            if (freshTable != null) standings = freshTable
+            delay(10_000L)
+        }
+    }
+
+    val liveLeagues = remember(matches) {
+        matches.filter { it.state == "in" && it.leagueSlug.isNotBlank() }
+            .distinctBy { it.leagueSlug }
+            .map { it.leagueSlug to it.league }
+            .ifEmpty {
+                matches.filter { it.leagueSlug.isNotBlank() }
+                    .distinctBy { it.leagueSlug }
+                    .map { it.leagueSlug to it.league }
+            }
+    }
+    val leagueMatches = remember(matches, activeLeague) {
+        val inLeague = matches.filter { it.leagueSlug == activeLeague }
+        val liveOnly = inLeague.filter { it.state == "in" }
+        if (liveOnly.isNotEmpty()) liveOnly else inLeague.ifEmpty { matches.filter { it.state == "in" }.ifEmpty { matches.take(8) } }
+    }
+    val leagueTitle = standings?.label?.ifBlank { null }
+        ?: liveLeagues.firstOrNull { it.first == activeLeague }?.second
+        ?: tl("Painel da Rodada")
+    val anyLive = leagueMatches.any { it.state == "in" }
+    val favs = Store.favoriteTeams.value
+
+    val tr = rememberInfiniteTransition(label = "panelLive")
+    val pulse by tr.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse),
+        label = "pulse",
+    )
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .statusBarsPadding(),
+    ) {
+        // Topo limpo com Voltar, título, selo AO VIVO e manter tela acesa
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.Filled.ArrowBack, tl("Voltar"))
+            }
+            Text(
+                leagueTitle,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            if (anyLive) {
+                Surface(shape = RoundedCornerShape(50), color = Color(0x2AE53935)) {
+                    Row(Modifier.padding(horizontal = 9.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(7.dp).alpha(pulse).background(Color(0xFFE53935), CircleShape))
+                        Spacer(Modifier.width(5.dp))
+                        Text(tl("AO VIVO"), fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFFE53935))
+                    }
+                }
+                Spacer(Modifier.width(4.dp))
+            }
+            IconButton(onClick = { keepScreenOn = !keepScreenOn }) {
+                Icon(
+                    if (keepScreenOn) Icons.Filled.Lightbulb else Icons.Outlined.Lightbulb,
+                    tl("Manter tela acesa"),
+                    tint = if (keepScreenOn) Color(0xFFFACC15) else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+
+        // Chips se houver mais de um campeonato rolando ao mesmo tempo
+        if (liveLeagues.size > 1) {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.padding(bottom = 6.dp),
+            ) {
+                items(liveLeagues, key = { it.first }) { (slug, label) ->
+                    FilterChip(
+                        selected = slug == activeLeague,
+                        onClick = { activeLeague = slug },
+                        label = { Text(label, fontSize = 12.sp) },
+                        shape = RoundedCornerShape(50),
+                    )
+                }
+            }
+        }
+
+        if (loading && matches.isEmpty()) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator()
+            }
+        } else {
+            val tableRows = standings?.rows.orEmpty()
+            Row(
+                Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                // COLUNA ESQUERDA: Jogos ao vivo (tela limpa)
+                LazyColumn(
+                    Modifier
+                        .weight(if (tableRows.isNotEmpty()) 0.60f else 1f)
+                        .fillMaxHeight(),
+                    contentPadding = PaddingValues(bottom = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (leagueMatches.isEmpty()) {
+                        item {
+                            Surface(shape = RoundedCornerShape(16.dp), color = LocalNewsColors.current.card, modifier = Modifier.fillMaxWidth()) {
+                                Text(
+                                    tl("Nenhum jogo ao vivo no momento."),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(16.dp),
+                                )
+                            }
+                        }
+                    } else {
+                        items(leagueMatches, key = { it.id }) { m ->
+                            val isGoalFlash = (nowMs - (goalFlashAt[m.id] ?: 0L)) in 0..15_000L
+                            RoundPanelMatchCard(
+                                m = m,
+                                goalFlash = isGoalFlash,
+                                onClick = { onOpenMatch(m) },
+                                modifier = Modifier.animateItem(),
+                            )
+                        }
+                    }
+                }
+
+                // COLUNA DIREITA: Elevador da Tabela em tempo real
+                if (tableRows.isNotEmpty()) {
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = LocalNewsColors.current.card,
+                        modifier = Modifier
+                            .weight(0.40f)
+                            .fillMaxHeight()
+                            .padding(bottom = 12.dp),
+                    ) {
+                        Column(Modifier.fillMaxSize().padding(vertical = 8.dp, horizontal = 6.dp)) {
+                            Text(
+                                "TABELA",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                            )
+                            LazyColumn(
+                                Modifier.fillMaxSize(),
+                                verticalArrangement = Arrangement.spacedBy(3.dp),
+                            ) {
+                                items(tableRows, key = { it.teamId.ifBlank { it.team } }) { row ->
+                                    val isFav = favs.any { f ->
+                                        row.team.contains(f, ignoreCase = true) || f.contains(row.team, ignoreCase = true)
+                                    }
+                                    ElevatorRow(
+                                        row = row,
+                                        isFav = isFav,
+                                        modifier = Modifier.animateItem(),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RoundPanelMatchCard(
+    m: SportMatch,
+    goalFlash: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val live = m.state == "in"
+    val borderColor by animateColorAsState(
+        if (goalFlash) Color(0xFF22C55E) else Color.Transparent,
+        label = "goalBorder",
+    )
+    val bgColor by animateColorAsState(
+        if (goalFlash) Color(0x2622C55E) else LocalNewsColors.current.card,
+        label = "goalBg",
+    )
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(16.dp),
+        color = bgColor,
+        border = if (goalFlash) BorderStroke(1.5.dp, borderColor) else null,
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(horizontal = 10.dp, vertical = 10.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+                if (live) {
+                    Box(Modifier.size(6.dp).background(Color(0xFFE53935), CircleShape))
+                    Spacer(Modifier.width(4.dp))
+                }
+                Text(
+                    localizeStatus(m.statusText),
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (live) Color(0xFFE53935) else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                )
+            }
+            Spacer(Modifier.height(4.dp))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                if (m.homeLogo.isNotBlank()) {
+                    AsyncImage(model = m.homeLogo, contentDescription = m.home, modifier = Modifier.size(22.dp), contentScale = ContentScale.Fit)
+                    Spacer(Modifier.width(5.dp))
+                }
+                Text(
+                    m.home,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    if (m.state == "pre") "x" else "${m.homeScore.ifBlank { "0" }} - ${m.awayScore.ifBlank { "0" }}",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.ExtraBold,
+                    modifier = Modifier.padding(horizontal = 6.dp),
+                )
+                Text(
+                    m.away,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.End,
+                    modifier = Modifier.weight(1f),
+                )
+                if (m.awayLogo.isNotBlank()) {
+                    Spacer(Modifier.width(5.dp))
+                    AsyncImage(model = m.awayLogo, contentDescription = m.away, modifier = Modifier.size(22.dp), contentScale = ContentScale.Fit)
+                }
+            }
+            if (goalFlash) {
+                Spacer(Modifier.height(6.dp))
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    Surface(shape = RoundedCornerShape(50), color = Color(0xFF22C55E)) {
+                        Text(
+                            "⚽ GOL!",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ElevatorRow(row: StandingRow, isFav: Boolean, modifier: Modifier = Modifier) {
+    val zoneColor = if (row.zoneColor.isBlank()) Color.Transparent
+    else runCatching { Color(android.graphics.Color.parseColor(row.zoneColor)) }.getOrDefault(Color.Transparent)
+
+    val rowBg by animateColorAsState(
+        when {
+            isFav -> Color(0xFF22C55E).copy(alpha = 0.28f)
+            row.delta > 0 -> Color(0x1822C55E)
+            row.delta < 0 -> Color(0x18EF4444)
+            else -> Color.Transparent
+        },
+        label = "elevBg",
+    )
+
+    val tr = rememberInfiniteTransition(label = "elevArrow")
+    val bob by tr.animateFloat(
+        initialValue = -1.2f,
+        targetValue = 1.2f,
+        animationSpec = infiniteRepeatable(tween(800), RepeatMode.Reverse),
+        label = "elevBob",
+    )
+
+    Row(
+        modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .background(rowBg)
+            .padding(vertical = 4.dp, horizontal = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.width(2.5.dp).height(16.dp).background(zoneColor, RoundedCornerShape(2.dp)))
+        Spacer(Modifier.width(3.dp))
+        Text(
+            "${row.rank}",
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.width(17.dp),
+            textAlign = TextAlign.Center,
+        )
+        if (row.logo.isNotBlank()) {
+            AsyncImage(model = row.logo, contentDescription = null, modifier = Modifier.size(15.dp), contentScale = ContentScale.Fit)
+            Spacer(Modifier.width(3.dp))
+        }
+        Text(
+            teamAbbr3(row.team),
+            fontSize = 11.sp,
+            fontWeight = if (isFav) FontWeight.ExtraBold else FontWeight.SemiBold,
+            maxLines = 1,
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            "${row.points}",
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+            color = if (row.live) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.padding(end = 3.dp),
+        )
+        Box(Modifier.width(10.dp), contentAlignment = Alignment.Center) {
+            when {
+                row.delta > 0 -> Text("▲", fontSize = 8.sp, color = Color(0xFF22C55E), modifier = Modifier.offset(y = bob.dp))
+                row.delta < 0 -> Text("▼", fontSize = 8.sp, color = Color(0xFFEF4444), modifier = Modifier.offset(y = (-bob).dp))
+                row.live -> Box(Modifier.size(4.5.dp).background(Color(0xFF38BDF8), CircleShape))
+                else -> Spacer(Modifier.width(4.dp))
+            }
+        }
+    }
+}
+
+private fun teamAbbr3(name: String): String {
+    val clean = name.trim()
+    val known = mapOf(
+        "flamengo" to "FLA", "palmeiras" to "PAL", "botafogo" to "BOT", "vasco" to "VAS",
+        "vasco da gama" to "VAS", "fluminense" to "FLU", "corinthians" to "COR", "são paulo" to "SAO",
+        "sao paulo" to "SAO", "santos" to "SAN", "grêmio" to "GRE", "gremio" to "GRE",
+        "internacional" to "INT", "cruzeiro" to "CRU", "atlético-mg" to "CAM", "atletico-mg" to "CAM",
+        "athletico-pr" to "CAP", "bahia" to "BAH", "fortaleza" to "FOR", "vitória" to "VIT",
+        "vitoria" to "VIT", "bragantino" to "RBB", "red bull bragantino" to "RBB", "mirassol" to "MIR",
+        "coritiba" to "CFC", "sport" to "SPT", "ceará" to "CEA", "ceara" to "CEA",
+        "juventude" to "JUV", "cuiabá" to "CUI", "cuiaba" to "CUI", "goiás" to "GOI",
+        "real madrid" to "RMA", "barcelona" to "BAR", "manchester city" to "MCI", "arsenal" to "ARS",
+        "liverpool" to "LIV", "chelsea" to "CHE", "manchester united" to "MUN",
+    )
+    known[clean.lowercase()]?.let { return it }
+    val letters = clean.replace(Regex("[^A-Za-zÀ-ÿ]"), "").uppercase()
+    return letters.take(3).ifBlank { "---" }
+}

@@ -150,6 +150,15 @@ class LiveMatchService : Service() {
         return PendingIntent.getService(this, 7002, i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     }
 
+    private fun roundPanelIntent(slug: String): PendingIntent {
+        val i = Intent(this, MainActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            putExtra("open_round_panel", true)
+            putExtra("round_league", slug)
+        }
+        return PendingIntent.getActivity(this, 7003, i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    }
+
     private fun line(f: Followed): String {
         val score = if (f.homeScore.isNotBlank() && f.state != "pre") "${f.home} ${f.homeScore} x ${f.awayScore} ${f.away}" else "${f.home} x ${f.away}"
         return score
@@ -175,6 +184,7 @@ class LiveMatchService : Service() {
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setContentIntent(openAppIntent())
             .setDeleteIntent(stopAllIntent())
+            .addAction(0, "Painel da Rodada", roundPanelIntent(list.firstOrNull()?.slug.orEmpty().ifBlank { "bra.1" }))
             .addAction(0, "Parar", stopAllIntent())
         if (list.isEmpty()) {
             b.setContentTitle("Placar ao vivo").setContentText("Preparando…")

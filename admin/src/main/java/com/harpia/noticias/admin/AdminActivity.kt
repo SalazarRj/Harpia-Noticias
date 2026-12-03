@@ -131,6 +131,7 @@ private fun AdminApp() {
                     Text(NAV_TABS[current].label, fontSize = 12.sp, color = AdminColors.muted)
                 }
                 Surface(
+                    onClick = { current = 3; sysSubTab = 1 },
                     shape = RoundedCornerShape(50),
                     color = if (workerOnline) AdminColors.okBg else AdminColors.tile,
                     border = BorderStroke(1.dp, if (workerOnline) AdminColors.ok.copy(alpha = 0.5f) else AdminColors.border),
@@ -172,7 +173,13 @@ private fun AdminApp() {
         Box(Modifier.fillMaxSize().padding(pad)) {
             key(configVersion) {
                 when (current) {
-                    0 -> DashboardScreen(snack, onOpenReleases = { current = 3; sysSubTab = 0 })
+                    0 -> DashboardScreen(
+                        snack = snack,
+                        onOpenCuration = { current = 1; contentSubTab = 0 },
+                        onOpenSources = { current = 1; contentSubTab = 1 },
+                        onOpenPro = { current = 2 },
+                        onOpenReleases = { current = 3; sysSubTab = 0 },
+                    )
                     1 -> Column(Modifier.fillMaxSize()) {
                         SegmentedBar(
                             options = listOf("Curadoria & Push", "Fontes RSS"),

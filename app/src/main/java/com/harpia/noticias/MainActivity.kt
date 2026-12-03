@@ -88,6 +88,7 @@ import com.harpia.noticias.widget.ScoreWidgetProvider
 import com.harpia.noticias.ui.BolaoScreen
 import com.harpia.noticias.ui.DailyAudioScreen
 import com.harpia.noticias.ui.MyTeamScreen
+import com.harpia.noticias.ui.RoundPanelScreen
 import com.harpia.noticias.ui.Onboarding
 import com.harpia.noticias.ui.OnboardingScreen
 import com.harpia.noticias.ui.StoryScreen
@@ -158,6 +159,8 @@ private fun NewsRoot(deepIntent: Intent?, onDeepIntentConsumed: () -> Unit) {
     var expandWeatherSignal by remember { mutableIntStateOf(0) }
     // v0.15
     var showMyTeam by rememberSaveable { mutableStateOf(false) }
+    var showRoundPanel by rememberSaveable { mutableStateOf(false) }
+    var roundPanelLeague by rememberSaveable { mutableStateOf("") }
     var showAudio by rememberSaveable { mutableStateOf(false) }
     var showBolao by rememberSaveable { mutableStateOf(false) }
     var openStory by remember { mutableStateOf<Story?>(null) }
@@ -273,6 +276,16 @@ private fun NewsRoot(deepIntent: Intent?, onDeepIntentConsumed: () -> Unit) {
             onDeepIntentConsumed()
             return@LaunchedEffect
         }
+        if (itx.getBooleanExtra("open_round_panel", false)) {
+            readingArticle = null
+            selectedMatch = null
+            showProfile = false
+            showPro = false
+            roundPanelLeague = itx.getStringExtra("round_league").orEmpty().ifBlank { "bra.1" }
+            showRoundPanel = true
+            onDeepIntentConsumed()
+            return@LaunchedEffect
+        }
         val dt = itx.getStringExtra("deep_tab").orEmpty()
         val expW = itx.getBooleanExtra("expand_weather", false)
         val artUrl = itx.getStringExtra("article_url").orEmpty()
@@ -337,11 +350,12 @@ private fun NewsRoot(deepIntent: Intent?, onDeepIntentConsumed: () -> Unit) {
 
     val onOpen: (Article) -> Unit = { Store.markArticleOpened(it); readingArticle = it }
 
-    BackHandler(enabled = readingArticle != null || selectedMatch != null || openStory != null || showMyTeam || showAudio || showBolao || showWeather || showPro || showProfile || tab != 0) {
+    BackHandler(enabled = readingArticle != null || selectedMatch != null || openStory != null || showRoundPanel || showMyTeam || showAudio || showBolao || showWeather || showPro || showProfile || tab != 0) {
         when {
             readingArticle != null -> readingArticle = null
             selectedMatch != null -> selectedMatch = null
             openStory != null -> openStory = null
+            showRoundPanel -> showRoundPanel = false
             showAudio -> showAudio = false
             showBolao -> showBolao = false
             showMyTeam -> showMyTeam = false
@@ -354,7 +368,7 @@ private fun NewsRoot(deepIntent: Intent?, onDeepIntentConsumed: () -> Unit) {
 
     // v0.18 — Voltar na tela Início: sempre mostra o modal (segundo plano · encerrar · cancelar).
     // As notificações continuam chegando em qualquer opção.
-    BackHandler(enabled = readingArticle == null && selectedMatch == null && openStory == null && !showMyTeam && !showAudio &&
+    BackHandler(enabled = readingArticle == null && selectedMatch == null && openStory == null && !showRoundPanel && !showMyTeam && !showAudio &&
         !showBolao && !showWeather && !showPro && !showProfile && tab == 0 && !showOnboarding) {
         showExitDialog = true
     }
@@ -448,6 +462,15 @@ private fun NewsRoot(deepIntent: Intent?, onDeepIntentConsumed: () -> Unit) {
         return
     }
 
+    if (showRoundPanel) {
+        RoundPanelScreen(
+            initialLeague = roundPanelLeague,
+            onBack = { showRoundPanel = false },
+            onOpenMatch = { selectedMatch = it },
+        )
+        return
+    }
+
     if (showMyTeam) {
         MyTeamScreen(
             onBack = { showMyTeam = false },
@@ -529,6 +552,7 @@ private fun NewsRoot(deepIntent: Intent?, onDeepIntentConsumed: () -> Unit) {
                     onOpenStory = { openStory = it },
                     onOpenAudio = { showAudio = true },
                     onOpenSaved = { tab = 4 },
+                    onOpenRoundPanel = { slug -> roundPanelLeague = slug; showRoundPanel = true },
                     onAlertClick = { al ->
                         when {
                             al.expandWeather -> showWeather = true
@@ -560,6 +584,7 @@ private fun NewsRoot(deepIntent: Intent?, onDeepIntentConsumed: () -> Unit) {
                     onOpenMatch = { selectedMatch = it },
                     onOpenMyTeam = { showMyTeam = true },
                     onOpenBolao = { showBolao = true },
+                    onOpenRoundPanel = { slug -> roundPanelLeague = slug; showRoundPanel = true },
                 )
                 3 -> FinanceScreen(finance, onOpen)
                 else -> SavedScreen(onBack = { tab = 0 }, onOpen = onOpen, showBack = false)

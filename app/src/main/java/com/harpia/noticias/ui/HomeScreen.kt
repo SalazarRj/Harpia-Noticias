@@ -97,6 +97,7 @@ fun HomeScreen(
     onOpenStory: (com.harpia.noticias.data.Story) -> Unit = {},
     onOpenAudio: () -> Unit = {},
     onOpenSaved: () -> Unit = {},
+    onOpenRoundPanel: (String) -> Unit = {},
     onAlertClick: (AlertHistoryItem) -> Unit = {},
     onRequestLocation: () -> Unit,
 ) {
@@ -282,8 +283,42 @@ fun HomeScreen(
                     LaunchedEffect(ordered.size, focusIdx) {
                         if (focusIdx in ordered.indices) matchRowState.scrollToItem(focusIdx)
                     }
+                    val liveMatchesHome = ordered.filter { it.state == "in" }
                     Column(Modifier.padding(top = 4.dp, bottom = 8.dp)) {
-                        SectionTitle(tr("matches_today"))
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                tr("matches_today"),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (liveMatchesHome.isNotEmpty()) {
+                                val liveSlug = liveMatchesHome.first().leagueSlug.ifBlank { "bra.1" }
+                                Surface(
+                                    onClick = { onOpenRoundPanel(liveSlug) },
+                                    shape = RoundedCornerShape(50),
+                                    color = Color(0x22E53935),
+                                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0x88E53935)),
+                                ) {
+                                    Row(
+                                        Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Box(Modifier.size(7.dp).background(Color(0xFFE53935), CircleShape))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(
+                                            "Painel da Rodada ›",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                        )
+                                    }
+                                }
+                            }
+                        }
                         LazyRow(
                             state = matchRowState,
                             contentPadding = PaddingValues(horizontal = 16.dp),
@@ -294,6 +329,16 @@ fun HomeScreen(
                             }
                         }
                     }
+                }
+            }
+            val favTeamsList = Store.favoriteTeams.value.toList()
+            if (favTeamsList.isNotEmpty()) {
+                item(key = "fav_team_news") {
+                    TeamNewsHomeStrip(
+                        teams = favTeamsList,
+                        onOpen = onOpen,
+                        onOpenMyTeam = onOpenMyTeam,
+                    )
                 }
             }
             if (Store.saved.any { !Store.isRead(it.link) }) {
@@ -778,6 +823,94 @@ private fun ShelfNewsCard(a: Article, onOpen: (Article) -> Unit) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(a.brand.ifBlank { a.source }, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.weight(1f), maxLines = 1)
                     Text(timeAgo(a.published), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+    }
+}
+
+
+@Composable
+private fun TeamNewsHomeStrip(
+    teams: List<String>,
+    onOpen: (Article) -> Unit,
+    onOpenMyTeam: () -> Unit,
+) {
+    var selectedTeam by remember(teams) { mutableStateOf(teams.firstOrNull().orEmpty()) }
+    var articles by remember { mutableStateOf<List<Article>>(emptyList()) }
+    var loading by remember { mutableStateOf(false) }
+
+    LaunchedEffect(selectedTeam) {
+        if (selectedTeam.isBlank()) return@LaunchedEffect
+        loading = true
+        articles = runCatching { Api.teamNews(selectedTeam) }.getOrDefault(emptyList()).take(10)
+        loading = false
+    }
+
+    if (!loading && articles.isEmpty()) return
+
+    Column(Modifier.padding(top = 4.dp, bottom = 8.dp)) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                "Notícias do $selectedTeam",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(onClick = onOpenMyTeam) { Text(tl("Ver tudo")) }
+        }
+        if (teams.size > 1) {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.padding(bottom = 6.dp),
+            ) {
+                items(teams, key = { "tn_chip_$it" }) { tm ->
+                    FilterChip(
+                        selected = tm == selectedTeam,
+                        onClick = { selectedTeam = tm },
+                        label = { Text(tm, fontSize = 12.sp) },
+                        shape = RoundedCornerShape(50),
+                    )
+                }
+            }
+        }
+        if (loading && articles.isEmpty()) {
+            Box(Modifier.fillMaxWidth().padding(vertical = 18.dp), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+            }
+        } else {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                items(articles, key = { "tn_" + it.link }) { art ->
+                    Surface(
+                        onClick = { onOpen(art) },
+                        shape = RoundedCornerShape(18.dp),
+                        color = LocalNewsColors.current.card,
+                        modifier = Modifier.width(236.dp).height(104.dp),
+                    ) {
+                        Column(Modifier.fillMaxSize().padding(14.dp), verticalArrangement = Arrangement.SpaceBetween) {
+                            Text(
+                                art.brand.ifBlank { art.source },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                            )
+                            Text(
+                                art.title,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 3,
+                            )
+                        }
+                    }
                 }
             }
         }

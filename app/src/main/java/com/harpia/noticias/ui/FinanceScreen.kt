@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -281,32 +282,48 @@ fun FinanceScreen(state: FinanceState, onOpen: (Article) -> Unit) {
                             },
                             shape = RoundedCornerShape(50),
                         )
-                        if (d != null && d.quotes.isNotEmpty()) {
-                            FilterChip(
-                                selected = false,
-                                onClick = { showIndicesDialog = true },
-                                label = { Text("Bolsas (${selectedQuotes.size})") },
-                                leadingIcon = { Icon(Icons.Filled.Add, null, Modifier.size(16.dp)) },
-                                shape = RoundedCornerShape(50),
-                            )
-                        }
+
                     }
                 }
             }
             if (!d?.quotes.isNullOrEmpty()) {
                 val visibleQuotes = d!!.quotes.filter { it.symbol in selectedQuotes }.ifEmpty { d.quotes.take(1) }
                 item(key = "quotes") {
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier.padding(top = 8.dp, bottom = 8.dp),
-                    ) {
-                        items(visibleQuotes, key = { it.symbol }) { q ->
-                            QuoteCard(
-                                q = q,
-                                highlight = q.symbol == visibleQuotes.first().symbol,
-                                onAlert = { openAlertFor(q.symbol, q.name, q.value) },
-                            )
+                    val quoteRowState = androidx.compose.foundation.lazy.rememberLazyListState()
+                    val showRightHint by androidx.compose.runtime.remember {
+                        androidx.compose.runtime.derivedStateOf { quoteRowState.canScrollForward }
+                    }
+                    Box(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 8.dp)) {
+                        LazyRow(
+                            state = quoteRowState,
+                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            items(visibleQuotes, key = { it.symbol }) { q ->
+                                QuoteCard(
+                                    q = q,
+                                    highlight = q.symbol == visibleQuotes.first().symbol,
+                                    onAlert = { openAlertFor(q.symbol, q.name, q.value) },
+                                )
+                            }
+                            item(key = "add_quote_card") {
+                                AddQuoteCard(onClick = { showIndicesDialog = true })
+                            }
+                        }
+                        if (showRightHint) {
+                            Surface(
+                                shape = CircleShape,
+                                color = LocalNewsColors.current.card.copy(alpha = 0.82f),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                                modifier = Modifier
+                                    .align(Alignment.CenterEnd)
+                                    .padding(end = 10.dp)
+                                    .size(30.dp),
+                            ) {
+                                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                    Text("›", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f))
+                                }
+                            }
                         }
                     }
                 }
@@ -737,6 +754,40 @@ private fun MoversCard(
                     Spacer(Modifier.height(8.dp))
                 }
             }
+        }
+    }
+}
+
+
+@Composable
+private fun AddQuoteCard(onClick: () -> Unit) {
+    val borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(26.dp),
+        color = LocalNewsColors.current.card.copy(alpha = 0.65f),
+        border = androidx.compose.foundation.BorderStroke(1.2.dp, borderColor),
+        modifier = Modifier.width(156.dp).height(198.dp),
+    ) {
+        Column(
+            Modifier.fillMaxSize().padding(16.dp),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer, modifier = Modifier.size(44.dp)) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Filled.Add, tl("Adicionar"), tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.size(24.dp))
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            Text(tl("Adicionar"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(4.dp))
+            Text(
+                tl("Bolsas, ações e cripto"),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            )
         }
     }
 }

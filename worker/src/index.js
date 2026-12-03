@@ -4,7 +4,7 @@
 
 import { parseFeed } from "./rss.js";
 
-const VERSION = "0.20";
+const VERSION = "0.21";
 const CATEGORIES = ["Brasil", "Economia", "Mercados", "Futebol", "F1", "Esportes", "Mundo", "Tecnologia", "Cinema", "Entretenimento", "Games", "Ciência & Saúde", "Carros", "Música", "Geral"];
 const SPORT_CATEGORIES = ["Futebol", "F1", "Esportes"];
 const FINANCE_CATEGORIES = ["Economia", "Mercados"];
@@ -1332,8 +1332,9 @@ async function getSportsMatches(env, opts = {}) {
     const byName = new Map();
     if (sr.status === "fulfilled" && sr.value?.rows) {
       for (const row of sr.value.rows) {
-        if (row.team_id) byId.set(row.team_id, row.rank);
-        if (row.team) byName.set(row.team.toLowerCase(), row.rank);
+        const info = { rank: row.rank, delta: Number(row.delta || 0) };
+        if (row.team_id) byId.set(row.team_id, info);
+        if (row.team) byName.set(row.team.toLowerCase(), info);
       }
     }
     return { byId, byName };
@@ -1351,8 +1352,12 @@ async function getSportsMatches(env, opts = {}) {
         // Ignora jogos antigos (>14h atrás) ou muito distantes (>42h à frente)
         if (!Number.isNaN(evMs) && (diffH < -14 || diffH > 42)) continue;
       }
-      const homeRank = lg.knockout ? 0 : (rMap.byId.get(ev.home_id) || rMap.byName.get(ev.home.toLowerCase()) || 0);
-      const awayRank = lg.knockout ? 0 : (rMap.byId.get(ev.away_id) || rMap.byName.get(ev.away.toLowerCase()) || 0);
+      const hInfo = lg.knockout ? null : (rMap.byId.get(ev.home_id) || rMap.byName.get(ev.home.toLowerCase()) || null);
+      const aInfo = lg.knockout ? null : (rMap.byId.get(ev.away_id) || rMap.byName.get(ev.away.toLowerCase()) || null);
+      const homeRank = hInfo?.rank || 0;
+      const awayRank = aInfo?.rank || 0;
+      const homeDelta = hInfo?.delta || 0;
+      const awayDelta = aInfo?.delta || 0;
       matches.push({
         id: ev.id || `${lg.slug}_${matches.length}`,
         league: lg.label,
@@ -1361,10 +1366,12 @@ async function getSportsMatches(env, opts = {}) {
         home_logo: ev.home_logo,
         home_score: ev.home_score,
         home_rank: homeRank,
+        home_delta: homeDelta,
         away: ev.away,
         away_logo: ev.away_logo,
         away_score: ev.away_score,
         away_rank: awayRank,
+        away_delta: awayDelta,
         stage: lg.knockout ? translateStageText(ev.raw_stage) : "",
         state: ev.state,
         status_text: ev.status_text,
@@ -3177,6 +3184,66 @@ async function handlePublic(env, url, path) {
       lang,
     });
     return json({ items }, 200, { "Cache-Control": "public, max-age=60" });
+  }
+  if (path === "/api/news/team") {
+    const team = (url.searchParams.get("name") || "").trim().slice(0, 60);
+    if (team.length < 2) return json({ items: [] });
+    const reqLang = (url.searchParams.get("lang") || "pt").toLowerCase();
+    const lang = reqLang === "en" || reqLang === "es" ? reqLang : "pt";
+    const cacheKey = `news:team:${lang}:${team.toLowerCase()}:v1`;
+    const cached = await kvGet(env, cacheKey);
+    if (cached && now() - cached.updated_at < 20 * 60e3) {
+      return json({ items: cached.value }, 200, { "Cache-Control": "public, max-age=120" });
+    }
+    const local = await queryArticles(env, { q: team, limit: 10, lang }).catch(() => []);
+    const items = [...local];
+    if (items.length < 6) {
+      try {
+        const suffix = lang === "en" ? "football" : "futebol";
+        const hl = lang === "en" ? "en-US" : lang === "es" ? "es-419" : "pt-BR";
+        const gl = lang === "en" ? "US" : lang === "es" ? "ES" : "BR";
+        const ceid = lang === "en" ? "US:en" : lang === "es" ? "ES:es" : "BR:pt-419";
+        const rssUrl = `https://news.google.com/rss/search?q=${encodeURIComponent(team + " " + suffix)}&hl=${hl}&gl=${gl}&ceid=${ceid}`;
+        const r = await fetch(rssUrl, { headers: { "User-Agent": "HarpiaNoticias/0.21" } });
+        if (r.ok) {
+          const xml = await r.text();
+          const seen = new Set(items.map((x) => (x.title || "").toLowerCase().slice(0, 48)));
+          const blocks = xml.match(/<item[\s\S]*?<\/item>/gi) || [];
+          let idx = 0;
+          for (const b of blocks) {
+            if (items.length >= 12) break;
+            const tag = (t) => {
+              const m = b.match(new RegExp(`<${t}[^>]*>([\\s\\S]*?)<\/${t}>`, "i"));
+              return m ? decodeEntities(m[1].replace(/<!\[CDATA\[|\]\]>/g, "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim()) : "";
+            };
+            let title = tag("title");
+            const link = tag("link");
+            const source = tag("source") || "Google News";
+            if (source && title.endsWith(" - " + source)) title = title.slice(0, -(" - " + source).length).trim();
+            if (!title || !link) continue;
+            const keyT = title.toLowerCase().slice(0, 48);
+            if (seen.has(keyT)) continue;
+            seen.add(keyT);
+            const pub = Date.parse(tag("pubDate")) || now();
+            items.push({
+              id: 9000000 + (idx++),
+              title,
+              link,
+              summary: tag("description").slice(0, 220),
+              image: "",
+              category: "Esportes",
+              published: pub,
+              pinned: 0,
+              source,
+              brand: source,
+              color: "#2962FF",
+            });
+          }
+        }
+      } catch (_) {}
+    }
+    await kvSet(env, cacheKey, items);
+    return json({ items }, 200, { "Cache-Control": "public, max-age=120" });
   }
   if (path === "/api/currency/history") {
     const sym = (url.searchParams.get("symbol") || "USD").trim().toUpperCase();

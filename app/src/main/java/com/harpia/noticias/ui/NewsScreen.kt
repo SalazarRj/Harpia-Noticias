@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -86,6 +87,7 @@ fun NewsScreen(
     onOpenMatch: (SportMatch) -> Unit = {},
     onOpenMyTeam: () -> Unit = {},
     onOpenBolao: () -> Unit = {},
+    onOpenRoundPanel: (String) -> Unit = {},
 ) {
     LaunchedEffect(state) { if (!state.loadedOnce) state.load() }
     var searching by rememberSaveable { mutableStateOf(state.query.isNotBlank()) }
@@ -505,6 +507,37 @@ fun NewsScreen(
                     }
                 }
                 if (isSports && state.query.isBlank()) {
+                    val liveCount = matches.count { it.state == "in" }
+                    if (liveCount > 0) {
+                        val firstLiveSlug = matches.firstOrNull { it.state == "in" && it.leagueSlug.isNotBlank() }?.leagueSlug ?: "bra.1"
+                        item(key = "round_panel_banner") {
+                            Surface(
+                                onClick = { onOpenRoundPanel(firstLiveSlug) },
+                                shape = RoundedCornerShape(18.dp),
+                                color = Color(0x1FE53935),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0x77E53935)),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Box(Modifier.size(9.dp).background(Color(0xFFE53935), CircleShape))
+                                    Spacer(Modifier.width(10.dp))
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            "Painel da Rodada · $liveCount ${if (liveCount == 1) "jogo ao vivo" else "jogos ao vivo"}",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                        Text(
+                                            "Placares + elevador da tabela em tempo real",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    Text("›", style = MaterialTheme.typography.titleLarge, color = Color(0xFFE53935))
+                                }
+                            }
+                        }
+                    }
                     item(key = "myteam_banner") {
                         MyTeamBanner(onOpenMyTeam = onOpenMyTeam)
                     }
@@ -649,8 +682,8 @@ fun MatchCard(m: SportMatch, onClick: (SportMatch) -> Unit = {}) {
                     maxLines = 1,
                 )
             }
-            MatchTeamRow(m.home, m.homeLogo, if (m.state == "pre") "" else m.homeScore, m.homeRank)
-            MatchTeamRow(m.away, m.awayLogo, if (m.state == "pre") "" else m.awayScore, m.awayRank)
+            MatchTeamRow(m.home, m.homeLogo, if (m.state == "pre") "" else m.homeScore, m.homeRank, m.homeDelta)
+            MatchTeamRow(m.away, m.awayLogo, if (m.state == "pre") "" else m.awayScore, m.awayRank, m.awayDelta)
             if (m.broadcast.isNotBlank()) {
                 Text(
                     "TV: ${m.broadcast}",
@@ -664,7 +697,7 @@ fun MatchCard(m: SportMatch, onClick: (SportMatch) -> Unit = {}) {
 }
 
 @Composable
-private fun MatchTeamRow(name: String, logo: String, score: String, rank: Int = 0) {
+private fun MatchTeamRow(name: String, logo: String, score: String, rank: Int = 0, delta: Int = 0) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         if (logo.isNotBlank()) {
             AsyncImage(
@@ -682,6 +715,15 @@ private fun MatchTeamRow(name: String, logo: String, score: String, rank: Int = 
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontWeight = FontWeight.SemiBold,
             )
+            if (delta != 0) {
+                Spacer(Modifier.width(2.dp))
+                Text(
+                    if (delta > 0) "▲" else "▼",
+                    fontSize = 8.sp,
+                    color = if (delta > 0) Color(0xFF22C55E) else Color(0xFFEF4444),
+                    fontWeight = FontWeight.Bold,
+                )
+            }
             Spacer(Modifier.width(5.dp))
         }
         Text(name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f), maxLines = 1)

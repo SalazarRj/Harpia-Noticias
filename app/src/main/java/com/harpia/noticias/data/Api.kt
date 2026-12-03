@@ -69,10 +69,12 @@ data class SportMatch(
     val homeLogo: String,
     val homeScore: String,
     val homeRank: Int = 0,
+    val homeDelta: Int = 0,
     val away: String,
     val awayLogo: String,
     val awayScore: String,
     val awayRank: Int = 0,
+    val awayDelta: Int = 0,
     val stage: String = "",
     val state: String,
     val statusText: String,
@@ -356,6 +358,11 @@ object Api {
         )
     }
 
+    suspend fun teamNews(team: String): List<Article> {
+        val j = get("/api/news/team?name=${enc(team)}&lang=${Store.language.value}")
+        return parseArticles(j.optJSONArray("items"))
+    }
+
     suspend fun sportsMatches(): List<SportMatch> = sportsFeed().items
 
     /** date = "yyyyMMdd" para outro dia (fuso de Brasília); vazio = jogos de agora. */
@@ -382,10 +389,12 @@ object Api {
                 homeLogo = o.optString("home_logo"),
                 homeScore = o.optString("home_score"),
                 homeRank = o.optInt("home_rank", 0),
+                homeDelta = o.optInt("home_delta", 0),
                 away = o.optString("away"),
                 awayLogo = o.optString("away_logo"),
                 awayScore = o.optString("away_score"),
                 awayRank = o.optInt("away_rank", 0),
+                awayDelta = o.optInt("away_delta", 0),
                 stage = o.optString("stage"),
                 state = o.optString("state", "pre"),
                 statusText = o.optString("status_text"),

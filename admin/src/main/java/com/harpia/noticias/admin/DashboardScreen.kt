@@ -53,7 +53,13 @@ import java.text.NumberFormat
 import java.util.Locale
 
 @Composable
-fun DashboardScreen(snack: (String) -> Unit, onOpenReleases: () -> Unit = {}) {
+fun DashboardScreen(
+    snack: (String) -> Unit,
+    onOpenCuration: () -> Unit = {},
+    onOpenSources: () -> Unit = {},
+    onOpenPro: () -> Unit = {},
+    onOpenReleases: () -> Unit = {},
+) {
     val scope = rememberCoroutineScope()
     var status by remember { mutableStateOf<Status?>(null) }
     var subCount by remember { mutableIntStateOf(0) }
@@ -93,7 +99,7 @@ fun DashboardScreen(snack: (String) -> Unit, onOpenReleases: () -> Unit = {}) {
             }
         }
 
-        // 2x2 KPI Grid
+        // 2x2 KPI Grid — cada card navega direto para a seção correspondente
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             KpiCard(
                 label = "Notícias",
@@ -101,6 +107,7 @@ fun DashboardScreen(snack: (String) -> Unit, onOpenReleases: () -> Unit = {}) {
                 sub = s?.let { "${it.pinned} fixadas" } ?: "",
                 accent = AdminColors.gold,
                 modifier = Modifier.weight(1f),
+                onClick = onOpenCuration,
             )
             KpiCard(
                 label = "Fontes",
@@ -108,6 +115,7 @@ fun DashboardScreen(snack: (String) -> Unit, onOpenReleases: () -> Unit = {}) {
                 sub = "ativas",
                 accent = AdminColors.accent,
                 modifier = Modifier.weight(1f),
+                onClick = onOpenSources,
             )
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -117,6 +125,7 @@ fun DashboardScreen(snack: (String) -> Unit, onOpenReleases: () -> Unit = {}) {
                 sub = "ativos agora",
                 accent = AdminColors.gold,
                 modifier = Modifier.weight(1f),
+                onClick = onOpenPro,
             )
             KpiCard(
                 label = "Versão",
@@ -124,6 +133,7 @@ fun DashboardScreen(snack: (String) -> Unit, onOpenReleases: () -> Unit = {}) {
                 sub = channels?.appStable?.let { "App v${it.versionName}" } ?: "Worker",
                 accent = AdminColors.accent,
                 modifier = Modifier.weight(1f),
+                onClick = onOpenReleases,
             )
         }
 
@@ -182,9 +192,9 @@ fun DashboardScreen(snack: (String) -> Unit, onOpenReleases: () -> Unit = {}) {
             }
             Spacer(Modifier.height(6.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ChannelBadge("Alpha", channels?.appAlpha?.versionName?.let { "v$it" } ?: "—", Color(0xFF14B8A6), Modifier.weight(1f))
-                ChannelBadge("Beta", channels?.appBeta?.versionName?.let { "v$it" } ?: "—", AdminColors.gold, Modifier.weight(1f))
-                ChannelBadge("Lançamento", channels?.appStable?.versionName?.let { "v$it" } ?: "—", AdminColors.accent, Modifier.weight(1f))
+                ChannelBadge("Alpha", channels?.appAlpha?.versionName?.let { "v$it" } ?: "—", Color(0xFF14B8A6), Modifier.weight(1f), onOpenReleases)
+                ChannelBadge("Beta", channels?.appBeta?.versionName?.let { "v$it" } ?: "—", AdminColors.gold, Modifier.weight(1f), onOpenReleases)
+                ChannelBadge("Lançamento", channels?.appStable?.versionName?.let { "v$it" } ?: "—", AdminColors.accent, Modifier.weight(1f), onOpenReleases)
             }
         }
 
@@ -199,11 +209,25 @@ fun DashboardScreen(snack: (String) -> Unit, onOpenReleases: () -> Unit = {}) {
             }
             Spacer(Modifier.height(10.dp))
             if (s != null) {
-                JobTile(Icons.Outlined.Schedule, "Cron RSS", s.rss, s.serverTime)
+                JobTile(Icons.Outlined.Schedule, "Cron RSS", s.rss, s.serverTime, onClick = onOpenSources)
                 Spacer(Modifier.height(8.dp))
-                JobTile(Icons.Outlined.AttachMoney, "Finanças", s.finance, s.serverTime)
+                JobTile(Icons.Outlined.AttachMoney, "Finanças", s.finance, s.serverTime, onClick = {
+                    if (busyAction.isEmpty()) scope.launch {
+                        busyAction = "rss"
+                        runCatching { status = AdminApi.refresh(); snack("Finanças e RSS atualizados!") }
+                            .onFailure { snack("Erro: ${it.message}") }
+                        busyAction = ""
+                    }
+                })
                 Spacer(Modifier.height(8.dp))
-                JobTile(Icons.Outlined.Cloud, "Clima", s.weather, s.serverTime)
+                JobTile(Icons.Outlined.Cloud, "Clima", s.weather, s.serverTime, onClick = {
+                    if (busyAction.isEmpty()) scope.launch {
+                        busyAction = "rss"
+                        runCatching { status = AdminApi.refresh(); snack("Clima e RSS atualizados!") }
+                            .onFailure { snack("Erro: ${it.message}") }
+                        busyAction = ""
+                    }
+                })
                 if (s.rssErrors.isNotEmpty()) {
                     Spacer(Modifier.height(10.dp))
                     Text("Fontes com alerta (${s.rssErrors.size})", color = AdminColors.warn, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
@@ -220,15 +244,19 @@ fun DashboardScreen(snack: (String) -> Unit, onOpenReleases: () -> Unit = {}) {
 }
 
 @Composable
-private fun KpiCard(label: String, value: String, sub: String, accent: Color, modifier: Modifier = Modifier) {
+private fun KpiCard(label: String, value: String, sub: String, accent: Color, modifier: Modifier = Modifier, onClick: () -> Unit = {}) {
     Surface(
+        onClick = onClick,
         shape = RoundedCornerShape(18.dp),
         color = AdminColors.panel,
         border = BorderStroke(1.dp, accent.copy(alpha = 0.35f)),
         modifier = modifier,
     ) {
         Column(Modifier.padding(14.dp)) {
-            Text(label, color = AdminColors.muted, fontSize = 12.sp)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(label, color = AdminColors.muted, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                Text("›", color = accent.copy(alpha = 0.8f), fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            }
             Spacer(Modifier.height(4.dp))
             Text(value, color = accent, fontSize = 24.sp, fontWeight = FontWeight.Bold, maxLines = 1)
             if (sub.isNotBlank()) {
@@ -271,8 +299,9 @@ private fun QuickActionTile(
 }
 
 @Composable
-private fun ChannelBadge(title: String, ver: String, color: Color, modifier: Modifier = Modifier) {
+private fun ChannelBadge(title: String, ver: String, color: Color, modifier: Modifier = Modifier, onClick: () -> Unit = {}) {
     Surface(
+        onClick = onClick,
         shape = RoundedCornerShape(14.dp),
         color = color.copy(alpha = 0.14f),
         border = BorderStroke(1.dp, color.copy(alpha = 0.4f)),
@@ -286,7 +315,7 @@ private fun ChannelBadge(title: String, ver: String, color: Color, modifier: Mod
 }
 
 @Composable
-private fun JobTile(icon: ImageVector, title: String, job: JobStatus, now: Long) {
+private fun JobTile(icon: ImageVector, title: String, job: JobStatus, now: Long, onClick: () -> Unit = {}) {
     val neverRan = job.lastRun == 0L
     val stale = !neverRan && now - job.lastRun > 30 * 60_000
     val color: Color = when {
@@ -301,7 +330,7 @@ private fun JobTile(icon: ImageVector, title: String, job: JobStatus, now: Long)
         job.message == "OK" -> "OK (${ago(job.lastRun, now)})"
         else -> "${job.message} (${ago(job.lastRun, now)})"
     }
-    Surface(shape = RoundedCornerShape(14.dp), color = AdminColors.tile, modifier = Modifier.fillMaxWidth()) {
+    Surface(onClick = onClick, shape = RoundedCornerShape(14.dp), color = AdminColors.tile, modifier = Modifier.fillMaxWidth()) {
         Row(Modifier.padding(horizontal = 14.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(icon, null, tint = color, modifier = Modifier.size(22.dp))
             Spacer(Modifier.width(12.dp))
