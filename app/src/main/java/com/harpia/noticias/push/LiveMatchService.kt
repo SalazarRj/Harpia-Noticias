@@ -185,7 +185,7 @@ class LiveMatchService : Service() {
     }
 
     private fun goForeground() {
-        val type = if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0
+        val type = if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0
         runCatching { ServiceCompat.startForeground(this, ONGOING_ID, buildOngoing(), type) }
     }
 

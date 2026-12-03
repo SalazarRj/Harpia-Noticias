@@ -79,7 +79,7 @@ fun ExitAppDialog(
                     textAlign = TextAlign.Center,
                 )
                 Spacer(Modifier.height(12.dp))
-                InfoLine(Icons.Filled.NotificationsActive, tl("As notificações continuam chegando, mesmo com o app fechado."))
+                InfoLine(Icons.Filled.NotificationsActive, tl("Em segundo plano os alertas continuam chegando. Encerrar pausa tudo até você abrir o app novamente."))
                 if (liveCount > 0) {
                     Spacer(Modifier.height(8.dp))
                     InfoLine(

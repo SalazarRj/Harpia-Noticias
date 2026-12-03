@@ -42,6 +42,7 @@ data class Weather(
     val hourly: List<HourlyForecast> = emptyList(),
     val daily: List<DailyForecast> = emptyList(),
     val alert: WeatherAlert? = null,
+    val city: String = "",
 )
 
 data class FinanceSearchItem(val symbol: String, val name: String, val exchange: String, val type: String)
@@ -134,10 +135,14 @@ data class MatchDetail(
     // v0.17 — lance a lance e dados para buscar os melhores momentos
     val commentary: List<CommentaryItem> = emptyList(),
     val highlights: HighlightsInfo? = null,
+    val lineups: MatchLineups? = null,
 )
 
 data class CommentaryItem(val clock: String, val text: String, val type: String, val goal: Boolean)
 data class HighlightsInfo(val teamsScore: String, val competition: String, val year: String, val sp: String)
+data class LineupPlayer(val name: String, val jersey: String, val position: String, val starter: Boolean)
+data class TeamLineup(val formation: String = "", val starters: List<LineupPlayer> = emptyList(), val bench: List<LineupPlayer> = emptyList())
+data class MatchLineups(val home: TeamLineup = TeamLineup(), val away: TeamLineup = TeamLineup())
 
 /** Lista de jogos + intervalo sugerido pelo Worker para a próxima atualização. */
 data class MatchesFeed(val items: List<SportMatch>, val refreshS: Int)
@@ -146,6 +151,8 @@ data class ProConfig(
     val freeMaxAlerts: Int = 2,
     val freeMaxTeams: Int = 1,
     val freeMaxOffline: Int = 5,
+    val freeMaxCities: Int = 1,
+    val proMaxCities: Int = 5,
     val proLongPeriods: Boolean = false,
     val proExtraIndices: Boolean = false,
     val autoBriefingEnabled: Boolean = true,
@@ -559,6 +566,18 @@ object Api {
             highlights = j.optJSONObject("highlights")?.let { h ->
                 HighlightsInfo(h.optString("teams_score"), h.optString("competition"), h.optString("year"), h.optString("sp"))
             },
+            lineups = j.optJSONObject("lineups")?.let { lu ->
+                fun parseTeam(o: JSONObject?): TeamLineup {
+                    if (o == null) return TeamLineup()
+                    fun parseList(arr: JSONArray?): List<LineupPlayer> =
+                        if (arr == null) emptyList() else (0 until arr.length()).mapNotNull { i ->
+                            val p = arr.optJSONObject(i) ?: return@mapNotNull null
+                            LineupPlayer(p.optString("name"), p.optString("jersey"), p.optString("position"), p.optBoolean("starter", true))
+                        }
+                    return TeamLineup(o.optString("formation"), parseList(o.optJSONArray("starters")), parseList(o.optJSONArray("bench")))
+                }
+                MatchLineups(parseTeam(lu.optJSONObject("home")), parseTeam(lu.optJSONObject("away")))
+            },
         )
     }
 
@@ -647,12 +666,19 @@ object Api {
         )
     }
 
+    suspend fun activeCategories(): List<String> {
+        val arr = get("/api/categories").optJSONArray("active_categories") ?: return emptyList()
+        return (0 until arr.length()).mapNotNull { i -> arr.optString(i).takeIf { it.isNotBlank() } }
+    }
+
     suspend fun proConfig(): ProConfig {
         val j = get("/api/pro/config")
         return ProConfig(
             freeMaxAlerts = j.optInt("free_max_alerts", 2),
             freeMaxTeams = j.optInt("free_max_teams", 1),
             freeMaxOffline = j.optInt("free_max_offline", 5),
+            freeMaxCities = j.optInt("free_max_cities", 1),
+            proMaxCities = j.optInt("pro_max_cities", 5),
             proLongPeriods = j.optBoolean("pro_long_periods", false),
             proExtraIndices = j.optBoolean("pro_extra_indices", false),
             autoBriefingEnabled = j.optBoolean("auto_briefing_enabled", true),
@@ -723,6 +749,7 @@ object Api {
             hourly = hourly,
             daily = daily,
             alert = alert,
+            city = it.optString("city"),
         )
     }
 

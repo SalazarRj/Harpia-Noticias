@@ -92,6 +92,7 @@ fun HomeScreen(
     onPro: () -> Unit,
     onOpen: (Article) -> Unit,
     onOpenWeather: () -> Unit = {},
+    onPro: () -> Unit = {},
     onOpenMatch: (SportMatch) -> Unit = {},
     onOpenMyTeam: () -> Unit = {},
     onOpenStory: (com.harpia.noticias.data.Story) -> Unit = {},
@@ -200,7 +201,7 @@ fun HomeScreen(
                     )
                     Spacer(Modifier.height(10.dp))
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Store.HOME_SHELF_OPTIONS.forEach { cat ->
+                        (Store.HOME_SHELF_OPTIONS + Store.dynamicCategories.value).distinct().forEach { cat ->
                             val sel = cat in selectedShelves
                             FilterChip(
                                 selected = sel,
@@ -257,6 +258,7 @@ fun HomeScreen(
                     hasLocation = hasLocation,
                     expandSignal = expandWeatherSignal,
                     onOpenWeather = onOpenWeather,
+                    onPro = onPro,
                     onRequestLocation = onRequestLocation,
                     onReload = { state.load() },
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
@@ -418,6 +420,7 @@ private fun WeatherCard(
         var query by remember { mutableStateOf("") }
         var results by remember { mutableStateOf<List<CityOption>>(emptyList()) }
         var searching by remember { mutableStateOf(false) }
+        var limitMsg by remember { mutableStateOf("") }
 
         AlertDialog(
             onDismissRequest = { showCityDialog = false },
@@ -445,6 +448,23 @@ private fun WeatherCard(
                         modifier = Modifier.fillMaxWidth(),
                     )
                     Spacer(Modifier.height(8.dp))
+                    if (limitMsg.isNotBlank()) {
+                        Text(limitMsg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                        TextButton(onClick = { showCityDialog = false; onPro() }) { Text("Conhecer Harpia Pro ★") }
+                    }
+                    if (Store.savedCities.isNotEmpty()) {
+                        Text("Suas cidades (${Store.savedCities.size}/${Store.maxExtraCities()})", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Spacer(Modifier.height(4.dp))
+                        Store.savedCities.toList().forEach { sc ->
+                            Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                                TextButton(onClick = { Store.setManualCity(sc.name, sc.lat, sc.lon); showCityDialog = false; onReload() }, modifier = Modifier.weight(1f)) {
+                                    Text(sc.name, maxLines = 1)
+                                }
+                                TextButton(onClick = { Store.removeSavedCity(sc.name); onReload() }) { Text("Remover", fontSize = 11.sp, color = MaterialTheme.colorScheme.error) }
+                            }
+                        }
+                        Spacer(Modifier.height(6.dp))
+                    }
                     if (searching) {
                         CircularProgressIndicator(Modifier.size(22.dp))
                     }
@@ -452,9 +472,13 @@ private fun WeatherCard(
                         val label = listOf(c.name, c.state, c.country).filter { it.isNotBlank() }.joinToString(", ")
                         Surface(
                             onClick = {
-                                Store.setManualCity(c.name, c.lat, c.lon)
-                                showCityDialog = false
-                                onReload()
+                                val ok = Store.addSavedCity(com.harpia.noticias.data.SavedCity(c.name, c.state, c.lat, c.lon))
+                                if (ok) {
+                                    showCityDialog = false
+                                    onReload()
+                                } else {
+                                    limitMsg = "Limite de ${Store.maxExtraCities()} cidade(s) no seu plano. Com o Harpia Pro você salva até ${Store.proConfig.value.proMaxCities} cidades!"
+                                }
                             },
                             color = LocalNewsColors.current.card,
                             shape = RoundedCornerShape(12.dp),
@@ -500,8 +524,9 @@ private fun WeatherCard(
                         Text("--°C", style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.Medium, fontSize = 40.sp))
                         Text(tl("Toque para escolher cidade"), style = MaterialTheme.typography.titleMedium)
                     }
-                    if (manualCity.isNotBlank()) {
-                        Text(manualCity, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                    val displayLoc = if (manualCity.isNotBlank()) manualCity else w?.city?.takeIf { it.isNotBlank() }?.let { "$it · GPS" } ?: ""
+                    if (displayLoc.isNotBlank()) {
+                        Text(displayLoc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
                 Column(horizontalAlignment = Alignment.End) {
@@ -527,6 +552,49 @@ private fun WeatherCard(
                             )
                         }
                     }
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                item(key = "city_gps") {
+                    val isGps = manualCity.isBlank()
+                    FilterChip(
+                        selected = isGps,
+                        onClick = {
+                            if (!isGps) {
+                                Store.clearManualCity()
+                                if (!hasLocation) onRequestLocation() else onReload()
+                            }
+                        },
+                        label = {
+                            val gpsLbl = w?.city?.takeIf { isGps && it.isNotBlank() }?.substringBefore(",") ?: "GPS"
+                            Text("📍 $gpsLbl", fontSize = 11.sp)
+                        },
+                        shape = RoundedCornerShape(50),
+                    )
+                }
+                items(Store.savedCities.toList(), key = { "sc_" + it.name }) { sc ->
+                    val active = manualCity.equals(sc.name, true)
+                    FilterChip(
+                        selected = active,
+                        onClick = {
+                            if (!active) {
+                                Store.setManualCity(sc.name, sc.lat, sc.lon)
+                                onReload()
+                            }
+                        },
+                        label = { Text(sc.name, fontSize = 11.sp) },
+                        shape = RoundedCornerShape(50),
+                    )
+                }
+                item(key = "city_add") {
+                    FilterChip(
+                        selected = false,
+                        onClick = { showCityDialog = true },
+                        label = { Text("+ Cidade", fontSize = 11.sp) },
+                        shape = RoundedCornerShape(50),
+                    )
                 }
             }
 

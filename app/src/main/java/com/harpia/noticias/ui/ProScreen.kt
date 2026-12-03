@@ -57,6 +57,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.harpia.noticias.BuildConfig
 import com.harpia.noticias.data.Api
 import com.harpia.noticias.data.ProPost
 import com.harpia.noticias.data.Store
@@ -269,7 +270,7 @@ fun ProScreen(onBack: () -> Unit) {
                                 }
                             }
 
-                            if (cfg.storeMode == "active_plans") {
+                            if (cfg.storeMode == "active_plans" && BuildConfig.ENABLE_SELF_UPDATE) {
                                 Spacer(Modifier.height(4.dp))
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                     val annualSel = selectedPlan == "annual"

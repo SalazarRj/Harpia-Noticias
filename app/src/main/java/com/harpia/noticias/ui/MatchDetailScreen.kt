@@ -68,6 +68,8 @@ import androidx.compose.material.icons.outlined.Leaderboard
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.BarChart
+import androidx.compose.material.icons.outlined.Groups
+import com.harpia.noticias.data.TeamLineup
 import androidx.compose.animation.animateColorAsState
 
 @OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
@@ -345,6 +347,24 @@ fun MatchDetailScreen(
                     }
                 }
 
+                // ---------------------------------------------------------------- ESCALAÇÕES
+                "escalacao" -> {
+                    val lu = detail?.lineups
+                    val hasHome = lu != null && lu.home.starters.isNotEmpty()
+                    val hasAway = lu != null && lu.away.starters.isNotEmpty()
+                    if (loading) {
+                        item(key = "lu_loading") { LoadingBox() }
+                    } else if (!hasHome && !hasAway) {
+                        item(key = "lu_empty") {
+                            EmptyTabCard("📋", tl("Escalações ainda não divulgadas. Costumam ficar disponíveis cerca de 45 minutos antes do jogo."))
+                        }
+                    } else {
+                        item(key = "lu_content") {
+                            LineupsPanel(match.home, match.away, lu!!.home, lu.away)
+                        }
+                    }
+                }
+
                 // ---------------------------------------------------------------- LANCE A LANCE
                 "lances" -> {
                     if (loading) {
@@ -473,8 +493,9 @@ fun MatchDetailScreen(
 private fun MatchTabBar(selected: String, live: Boolean, onSelect: (String) -> Unit) {
     val tabs = listOf(
         Triple("resumo", tl("Resumo"), Icons.Outlined.AutoAwesome),
-        Triple("lances", tl("Lance a lance"), Icons.Outlined.Forum),
-        Triple("stats", tl("Estatísticas"), Icons.Outlined.BarChart),
+        Triple("escalacao", tl("Escalação"), Icons.Outlined.Groups),
+        Triple("lances", tl("Lances"), Icons.Outlined.Forum),
+        Triple("stats", tl("Stats"), Icons.Outlined.BarChart),
         Triple("tabela", tl("Tabela"), Icons.Outlined.Leaderboard),
     )
     Surface(
@@ -625,5 +646,91 @@ fun openHighlights(context: android.content.Context, h: com.harpia.noticias.data
         .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
     for (intent in listOf(viewInApp, searchInApp, browser)) {
         if (runCatching { context.startActivity(intent) }.isSuccess) return
+    }
+}
+
+
+@Composable
+private fun LineupsPanel(homeName: String, awayName: String, home: TeamLineup, away: TeamLineup) {
+    var side by remember { mutableIntStateOf(0) } // 0=home, 1=away
+    val team = if (side == 0) home else away
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(0 to homeName, 1 to awayName).forEach { (idx, name) ->
+                val sel = side == idx
+                Surface(
+                    onClick = { side = idx },
+                    shape = RoundedCornerShape(50),
+                    color = if (sel) MaterialTheme.colorScheme.primary else LocalNewsColors.current.card,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text(
+                        name,
+                        color = if (sel) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        modifier = Modifier.padding(vertical = 10.dp, horizontal = 12.dp),
+                    )
+                }
+            }
+        }
+        Surface(shape = RoundedCornerShape(22.dp), color = LocalNewsColors.current.card, modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(tl("Titulares"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                    if (team.formation.isNotBlank()) {
+                        Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.secondaryContainer) {
+                            Text(
+                                team.formation,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
+                }
+                if (team.starters.isEmpty()) {
+                    Text(tl("Escalação deste time ainda não divulgada."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                } else {
+                    team.starters.forEach { p ->
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Surface(shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.primaryContainer, modifier = Modifier.width(34.dp)) {
+                                Text(
+                                    p.jersey.ifBlank { "•" },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    textAlign = TextAlign.Center,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.padding(vertical = 4.dp),
+                                )
+                            }
+                            Spacer(Modifier.width(10.dp))
+                            Text(p.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                            if (p.position.isNotBlank()) {
+                                Text(p.position, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (team.bench.isNotEmpty()) {
+            Surface(shape = RoundedCornerShape(22.dp), color = LocalNewsColors.current.card, modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(tl("Banco de reservas"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    team.bench.forEach { p ->
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text(p.jersey.ifBlank { "-" }, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(28.dp))
+                            Text(p.name, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                            if (p.position.isNotBlank()) {
+                                Text(p.position, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }

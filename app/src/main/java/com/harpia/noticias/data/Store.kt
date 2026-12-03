@@ -18,6 +18,8 @@ data class TeamInfo(
     val apiName: String = name,
 )
 
+data class SavedCity(val name: String, val state: String, val lat: Double, val lon: Double)
+
 data class CurrencyOption(val symbol: String, val name: String)
 
 data class PriceAlert(
@@ -102,6 +104,8 @@ object Store {
     val favoriteTeams = mutableStateOf<Set<String>>(emptySet())
     val teamBadges = mutableStateOf<Map<String, String>>(emptyMap())
     val manualCity = mutableStateOf("")
+    val savedCities = mutableStateListOf<SavedCity>()
+    val dynamicCategories = mutableStateOf<List<String>>(emptyList())
     val isPro = mutableStateOf(false)
     val proEmail = mutableStateOf("")
     val proPlan = mutableStateOf("free")
@@ -188,6 +192,14 @@ object Store {
         }
 
         manualCity.value = prefs.getString("manual_city", "").orEmpty()
+        savedCities.clear()
+        runCatching {
+            val arr = JSONArray(prefs.getString("saved_cities", "[]"))
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                savedCities.add(SavedCity(o.optString("name"), o.optString("state"), o.optDouble("lat"), o.optDouble("lon")))
+            }
+        }
         isPro.value = prefs.getBoolean("pro_active", false) && prefs.getString("pro_token", "").orEmpty().isNotBlank()
         proEmail.value = prefs.getString("pro_email", "").orEmpty()
         proPlan.value = if (isPro.value) prefs.getString("pro_plan", "pro").orEmpty().ifBlank { "pro" } else "free"
@@ -468,6 +480,8 @@ object Store {
         } else {
             saved.add(0, a)
             savedAt.value = savedAt.value + (a.link to System.currentTimeMillis())
+            // v0.19 — ao salvar uma notícia, garante que ela entre como pendente ("Para ler")
+            if (a.link in readLinks.value) setRead(a.link, false)
         }
         persistSaved()
     }
@@ -656,6 +670,12 @@ object Store {
         prefs.edit().putStringSet("topics", cur).apply()
     }
 
+    fun backgroundPaused(): Boolean = prefs.getBoolean("bg_paused", false)
+
+    fun setBackgroundPaused(paused: Boolean) {
+        prefs.edit().putBoolean("bg_paused", paused).commit()
+    }
+
     fun setNotificationsOn(on: Boolean) {
         notificationsOn.value = on
         prefs.edit().putBoolean("notifications_on", on).apply()
@@ -682,6 +702,34 @@ object Store {
 
     fun askedInitialPermissions(): Boolean = prefs.getBoolean("asked_initial_perms", false)
     fun setAskedInitialPermissions() = prefs.edit().putBoolean("asked_initial_perms", true).apply()
+
+    fun maxExtraCities(): Int = if (isPro.value) proConfig.value.proMaxCities else proConfig.value.freeMaxCities
+
+    private fun persistSavedCities() {
+        val arr = JSONArray()
+        savedCities.forEach { c ->
+            arr.put(JSONObject().put("name", c.name).put("state", c.state).put("lat", c.lat).put("lon", c.lon))
+        }
+        prefs.edit().putString("saved_cities", arr.toString()).commit()
+    }
+
+    fun addSavedCity(city: SavedCity): Boolean {
+        if (savedCities.any { it.name.equals(city.name, true) }) {
+            setManualCity(city.name, city.lat, city.lon)
+            return true
+        }
+        if (savedCities.size >= maxExtraCities()) return false
+        savedCities.add(city)
+        persistSavedCities()
+        setManualCity(city.name, city.lat, city.lon)
+        return true
+    }
+
+    fun removeSavedCity(name: String) {
+        savedCities.removeAll { it.name.equals(name, true) }
+        persistSavedCities()
+        if (manualCity.value.equals(name, true)) clearManualCity()
+    }
 
     fun setManualCity(name: String, lat: Double, lon: Double) {
         manualCity.value = name

@@ -113,9 +113,10 @@ jobs:
         run: |
           chmod +x gradlew
           set -o pipefail
-          ./gradlew --no-daemon --console=plain :app:assembleDirectApkRelease 2>&1 | tee build-client.log
-          mkdir -p out
+          ./gradlew --no-daemon --console=plain :app:assembleDirectApkRelease :app:bundlePlayStoreRelease 2>&1 | tee build-client.log
+          mkdir -p out out-play
           cp app/build/outputs/apk/directApk/release/app-directApk-release.apk "out/harpia-noticias-v${{ steps.v.outputs.app }}.apk"
+          cp app/build/outputs/bundle/playStoreRelease/app-playStore-release.aab "out-play/harpia-noticias-playstore-v${{ steps.v.outputs.app }}.aab"
       - name: Upload log em caso de erro
         if: failure()
         uses: actions/upload-artifact@v4
@@ -126,6 +127,10 @@ jobs:
         with:
           name: apk-cliente
           path: out/*.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aab-playstore
+          path: out-play/*.aab
 
   build_admin:
     name: Pipe 3 · APK Admin

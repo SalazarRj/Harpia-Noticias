@@ -4,8 +4,8 @@
 
 import { parseFeed } from "./rss.js";
 
-const VERSION = "0.18";
-const CATEGORIES = ["Brasil", "Economia", "Mercados", "Futebol", "F1", "Esportes", "Mundo", "Tecnologia", "Geral"];
+const VERSION = "0.20";
+const CATEGORIES = ["Brasil", "Economia", "Mercados", "Futebol", "F1", "Esportes", "Mundo", "Tecnologia", "Cinema", "Entretenimento", "Games", "Ciência & Saúde", "Carros", "Música", "Geral"];
 const SPORT_CATEGORIES = ["Futebol", "F1", "Esportes"];
 const FINANCE_CATEGORIES = ["Economia", "Mercados"];
 const PUSH_TOPICS = ["Geral", ...CATEGORIES.filter((c) => c !== "Geral"), "Finanças"];
@@ -142,6 +142,43 @@ async function ensureSchema(env) {
       );
     }
   } catch (_) {}
+  try {
+    const seeded = await kvGet(env, "niche_catalog_seeded:v1");
+    if (!seeded) {
+      const t = now();
+      const NICHE_SOURCES = [
+        ["Omelete · Filmes", "https://www.omelete.com.br/rss/filmes", "Cinema", 0, "pt"],
+        ["Jovem Nerd", "https://jovemnerd.com.br/feed/", "Cinema", 0, "pt"],
+        ["Variety", "https://variety.com/feed/", "Cinema", 0, "en"],
+        ["Espinof", "https://www.espinof.com/feedburner.xml", "Cinema", 0, "es"],
+        ["G1 · Pop & Arte", "https://g1.globo.com/rss/g1/pop-arte/", "Entretenimento", 0, "pt"],
+        ["Papelpop", "https://www.papelpop.com/feed/", "Entretenimento", 0, "pt"],
+        ["Metrópoles · Entretenimento", "https://www.metropoles.com/entretenimento/feed", "Entretenimento", 0, "pt"],
+        ["BBC Entertainment", "https://feeds.bbci.co.uk/news/entertainment_and_arts/rss.xml", "Entretenimento", 0, "en"],
+        ["The Enemy", "https://www.theenemy.com.br/rss", "Games", 0, "pt"],
+        ["IGN Brasil", "https://br.ign.com/feed.xml", "Games", 0, "pt"],
+        ["Voxel · TecMundo", "https://www.tecmundo.com.br/rss/voxel", "Games", 0, "pt"],
+        ["IGN US", "https://feeds.feedburner.com/ign/all", "Games", 0, "en"],
+        ["3DJuegos", "https://www.3djuegos.com/universo/rss/rss.php", "Games", 0, "es"],
+        ["G1 · Ciência e Saúde", "https://g1.globo.com/rss/g1/ciencia-e-saude/", "Ciência & Saúde", 0, "pt"],
+        ["Canaltech · Ciência", "https://canaltech.com.br/rss/ciencia/", "Ciência & Saúde", 0, "pt"],
+        ["BBC Health", "https://feeds.bbci.co.uk/news/health/rss.xml", "Ciência & Saúde", 0, "en"],
+        ["Agencia SINC", "https://www.agenciasinc.es/rss/noticias", "Ciência & Saúde", 0, "es"],
+        ["AutoEsporte", "https://autoesporte.globo.com/rss/autoesporte/", "Carros", 0, "pt"],
+        ["Motor1 Brasil", "https://motor1.uol.com.br/rss/news/all/", "Carros", 0, "pt"],
+        ["Quatro Rodas", "https://quatrorodas.abril.com.br/feed/", "Carros", 0, "pt"],
+        ["TMDQA · Música", "https://www.tenhomaisdiscosqueamigos.com/feed/", "Música", 0, "pt"],
+        ["Rolling Stone Brasil", "https://rollingstone.com.br/feed/", "Música", 0, "pt"],
+        ["Pitchfork", "https://pitchfork.com/feed/feed-news/rss", "Música", 0, "en"],
+      ];
+      await db.batch(
+        NICHE_SOURCES.map(([name, url, cat, en, lang]) =>
+          db.prepare("INSERT OR IGNORE INTO sources (name,url,category,enabled,lang,created_at) VALUES (?,?,?,?,?,?)").bind(name, url, cat, en, lang, t)
+        )
+      );
+      await kvSet(env, "niche_catalog_seeded:v1", true);
+    }
+  } catch (_) {}
   schemaReady = true;
 }
 
@@ -198,7 +235,7 @@ async function fetchSource(env, src) {
 async function runRss(env, onlyId) {
   const q = onlyId
     ? env.DB.prepare("SELECT * FROM sources WHERE id=?").bind(onlyId)
-    : env.DB.prepare("SELECT * FROM sources WHERE enabled=1");
+    : env.DB.prepare("SELECT * FROM sources WHERE enabled=1 ORDER BY last_fetch ASC LIMIT 28");
   const { results: sources } = await q.all();
   let ok = 0, fail = 0, total = 0;
   const errors = [];
@@ -488,7 +525,22 @@ async function getWeather(env, lat, lon, force = false) {
       message: `Chance de ${nextRain}% de chuva nas próximas horas.`,
     };
   }
+  let cityName = "";
+  try {
+    const gKey = `revgeo:${Number(lat).toFixed(2)},${Number(lon).toFixed(2)}`;
+    const gCached = await kvGet(env, gKey);
+    if (gCached && now() - gCached.updated_at < 24 * 3600e3) {
+      cityName = gCached.value || "";
+    } else {
+      const rg = await getJson(`https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lon}&localityLanguage=pt`, 5000);
+      const city = rg?.city || rg?.locality || "";
+      const uf = (rg?.principalSubdivisionCode || "").split("-").pop() || "";
+      cityName = city ? (uf && uf.length <= 3 ? `${city}, ${uf}` : city) : "";
+      if (cityName) await kvSet(env, gKey, cityName);
+    }
+  } catch (_) {}
   const w = {
+    city: cityName,
     temp: Math.round(c.temperature_2m),
     feels: feelsRound,
     humidity: c.relative_humidity_2m,
@@ -1220,7 +1272,7 @@ async function getSportsMatches(env, opts = {}) {
         state: ev.state,
         status_text: ev.status_text,
         clock: ev.clock || "",
-        broadcast: (ev.broadcasts || []).slice(0, 2).join(", ") || (lg.slug.startsWith("bra.") ? "Premiere / Globo (a confirmar)" : "ESPN / Disney+ (a confirmar)"),
+        broadcast: (ev.broadcasts || []).filter((n) => !/peacock|bein|nbc|fanatiz|deportes|fubo|tudn|cbs|paramount\+ us/i.test(String(n))).slice(0, 2).join(", "),
         date_iso: ev.date || "",
       });
     }
@@ -1241,7 +1293,7 @@ async function getMatchDetail(env, slug, eventId) {
   } catch (_) {}
 
   // 2) Estatísticas/estádio pelo summary — cache curto se ao vivo, longo se encerrado
-  const key = `sports:match:${slug}:${eventId}:v3`;
+  const key = `sports:match:${slug}:${eventId}:v4`;
   const cached = await kvGet(env, key);
   // Jogo de outro dia não está no scoreboard de hoje: decide pelo último summary guardado
   const live = sb ? sb.state === "in" : (cached?.value?.state ? cached.value.state === "in" : true);
@@ -1362,6 +1414,37 @@ async function fetchMatchSummary(slug, eventId) {
     { label: "Faltas", home: findStat(hBs, ["foulsCommitted"]), away: findStat(aBs, ["foulsCommitted"]) },
   ];
 
+  // v0.19 — Escalações (rosters do ESPN, geralmente disponíveis ~45 min antes do jogo)
+  const parseRoster = (rObj) => {
+    if (!rObj || !Array.isArray(rObj.roster)) return { formation: "", starters: [], bench: [] };
+    const starters = [];
+    const bench = [];
+    for (const p of rObj.roster) {
+      const ath = p?.athlete || {};
+      const item = {
+        name: String(ath.displayName || ath.shortName || "").trim(),
+        jersey: String(p?.jersey || ath.jersey || "").trim(),
+        position: String(p?.position?.abbreviation || ath.position?.abbreviation || p?.position?.displayName || "").trim(),
+        starter: !!p?.starter,
+      };
+      if (!item.name) continue;
+      if (item.starter) starters.push(item);
+      else bench.push(item);
+    }
+    return {
+      formation: String(rObj.formation || "").trim(),
+      starters: starters.slice(0, 15),
+      bench: bench.slice(0, 15),
+    };
+  };
+  const rostersArr = Array.isArray(data?.rosters) ? data.rosters : [];
+  const homeRosterObj = rostersArr.find((r) => r.homeAway === "home") || rostersArr[0] || null;
+  const awayRosterObj = rostersArr.find((r) => r.homeAway === "away") || rostersArr[1] || null;
+  const lineups = {
+    home: parseRoster(homeRosterObj),
+    away: parseRoster(awayRosterObj),
+  };
+
   return {
     id: String(eventId),
     league_slug: slug,
@@ -1374,6 +1457,7 @@ async function fetchMatchSummary(slug, eventId) {
     events: events.slice(0, 30),
     stats,
     commentary: commentary.slice(0, 120),
+    lineups,
     // Nome para a busca: o curto quando ele é o começo do completo ("Vasco" de "Vasco da Gama"), senão o completo ("Atlético de Madrid")
     home_full: searchName(home?.team),
     away_full: searchName(away?.team),
@@ -2259,6 +2343,8 @@ const DEFAULT_PRO_CONFIG = {
   free_max_alerts: 2,
   free_max_teams: 1,
   free_max_offline: 5,
+  free_max_cities: 1,
+  pro_max_cities: 5,
   pro_long_periods: false,
   pro_extra_indices: false,
   auto_briefing_enabled: true,
@@ -2734,6 +2820,8 @@ async function handleProAdmin(env, request, path) {
       free_max_alerts: Math.max(0, Number(b.free_max_alerts ?? cur.free_max_alerts)),
       free_max_teams: Math.max(0, Number(b.free_max_teams ?? cur.free_max_teams)),
       free_max_offline: Math.max(0, Number(b.free_max_offline ?? cur.free_max_offline)),
+      free_max_cities: Math.max(0, Number(b.free_max_cities ?? cur.free_max_cities ?? 1)),
+      pro_max_cities: Math.max(1, Number(b.pro_max_cities ?? cur.pro_max_cities ?? 5)),
       pro_long_periods: Boolean(b.pro_long_periods ?? cur.pro_long_periods),
       pro_extra_indices: Boolean(b.pro_extra_indices ?? cur.pro_extra_indices),
       auto_briefing_enabled: Boolean(b.auto_briefing_enabled ?? cur.auto_briefing_enabled),
@@ -2906,7 +2994,9 @@ async function handleMercadoPagoWebhook(env, request, url) {
 
 async function handlePublic(env, url, path) {
   if (path === "/api/categories") {
-    return json({ categories: CATEGORIES, sports: SPORT_CATEGORIES, finance: FINANCE_CATEGORIES, topics: PUSH_TOPICS });
+    const { results: actRows } = await env.DB.prepare("SELECT DISTINCT category FROM sources WHERE enabled=1").all();
+    const activeCategories = (actRows || []).map((r) => r.category).filter(Boolean);
+    return json({ categories: CATEGORIES, active_categories: activeCategories, sports: SPORT_CATEGORIES, finance: FINANCE_CATEGORIES, topics: PUSH_TOPICS });
   }
   if (path === "/api/home") {
     const reqLang = (url.searchParams.get("lang") || "pt").toLowerCase();

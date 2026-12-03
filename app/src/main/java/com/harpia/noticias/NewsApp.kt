@@ -9,6 +9,6 @@ class NewsApp : Application() {
         super.onCreate()
         Store.init(this)
         PushWorker.createChannel(this)
-        PushWorker.schedule(this)
+        if (!Store.backgroundPaused()) PushWorker.schedule(this)
     }
 }

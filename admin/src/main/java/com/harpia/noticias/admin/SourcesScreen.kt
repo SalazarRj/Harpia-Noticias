@@ -63,6 +63,7 @@ fun SourcesScreen(snack: (String) -> Unit) {
     var query by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf<String?>(null) }
     var langFilter by remember { mutableStateOf("all") }
+    var statusFilter by remember { mutableStateOf("all") } // all | active | catalog
     var filterOpen by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<Source?>(null) }
     var creating by remember { mutableStateOf(false) }
@@ -82,6 +83,7 @@ fun SourcesScreen(snack: (String) -> Unit) {
     val shown = sources.filter {
         (filter == null || it.category == filter) &&
             (langFilter == "all" || it.lang.equals(langFilter, true)) &&
+            (statusFilter == "all" || (statusFilter == "active" && it.enabled) || (statusFilter == "catalog" && !it.enabled)) &&
             (query.isBlank() || it.name.contains(query, true) || it.url.contains(query, true))
     }
 
@@ -124,6 +126,21 @@ fun SourcesScreen(snack: (String) -> Unit) {
                         selected = langFilter == code,
                         onClick = { langFilter = code },
                         label = { Text(lbl, fontSize = 12.sp) },
+                        shape = RoundedCornerShape(50),
+                    )
+                }
+            }
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                val activeN = sources.count { it.enabled }
+                val catalogN = sources.size - activeN
+                listOf("all" to "Todas (${sources.size})", "active" to "Ativas ($activeN)", "catalog" to "Catálogo ($catalogN)").forEach { (k, lbl) ->
+                    FilterChip(
+                        selected = statusFilter == k,
+                        onClick = { statusFilter = k },
+                        label = { Text(lbl, fontSize = 11.sp) },
                         shape = RoundedCornerShape(50),
                     )
                 }

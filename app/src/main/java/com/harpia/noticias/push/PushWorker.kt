@@ -37,6 +37,7 @@ class PushWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
 
     override suspend fun doWork(): Result {
         Store.init(applicationContext)
+        if (Store.backgroundPaused()) return Result.success()
         return try {
             val last = Store.lastPushId()
             val res = Api.push(if (last < 0) 0 else last)
@@ -241,6 +242,10 @@ class PushWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
                 enableVibration(true)
             }
             ctx.getSystemService(NotificationManager::class.java)?.createNotificationChannel(ch)
+        }
+
+        fun cancelAll(ctx: Context) {
+            runCatching { WorkManager.getInstance(ctx).cancelAllWork() }
         }
 
         fun schedule(ctx: Context) {

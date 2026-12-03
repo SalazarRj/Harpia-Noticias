@@ -101,6 +101,10 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Store.init(this)
+        if (Store.backgroundPaused()) {
+            Store.setBackgroundPaused(false)
+            PushWorker.schedule(this)
+        }
         pendingIntentState.value = intent
         enableEdgeToEdge()
         setContent { NewsTheme { NewsRoot(pendingIntentState.value) { pendingIntentState.value = null } } }
@@ -320,6 +324,7 @@ private fun NewsRoot(deepIntent: Intent?, onDeepIntentConsumed: () -> Unit) {
             if (upd != null && upd.versionCode > BuildConfig.VERSION_CODE) updateInfo = upd
         }
         runCatching { Store.proConfig.value = Api.proConfig() }
+        runCatching { val cats = Api.activeCategories(); if (cats.isNotEmpty()) Store.dynamicCategories.value = cats }
         val tok = Store.proToken()
         if (tok.isNotBlank()) {
             val st = runCatching { Api.proStatus(tok, Store.deviceId()) }.getOrNull()
@@ -359,19 +364,25 @@ private fun NewsRoot(deepIntent: Intent?, onDeepIntentConsumed: () -> Unit) {
             liveCount = LiveMatchService.following.value.size,
             onBackground = {
                 showExitDialog = false
+                Store.setBackgroundPaused(false)
                 PushWorker.schedule(context)
                 (context as? android.app.Activity)?.moveTaskToBack(true)
             },
             onClose = {
                 showExitDialog = false
-                PushWorker.schedule(context)
-                (context as? android.app.Activity)?.finish()
+                Store.setBackgroundPaused(true)
+                LiveMatchService.stopAll(context)
+                PushWorker.cancelAll(context)
+                runCatching { androidx.core.app.NotificationManagerCompat.from(context).cancelAll() }
+                (context as? android.app.Activity)?.finishAndRemoveTask()
             },
             onCloseAndStopLive = {
                 showExitDialog = false
+                Store.setBackgroundPaused(true)
                 LiveMatchService.stopAll(context)
-                PushWorker.schedule(context)
-                (context as? android.app.Activity)?.finish()
+                PushWorker.cancelAll(context)
+                runCatching { androidx.core.app.NotificationManagerCompat.from(context).cancelAll() }
+                (context as? android.app.Activity)?.finishAndRemoveTask()
             },
             onCancel = { showExitDialog = false },
         )
@@ -380,7 +391,7 @@ private fun NewsRoot(deepIntent: Intent?, onDeepIntentConsumed: () -> Unit) {
     // Convite VIP copiado (veio da página /convite): oferece ativar ao abrir o app
     LaunchedEffect(showOnboarding) {
         kotlinx.coroutines.delay(900)
-        if (vipCode == null && !Store.isPro.value) {
+        if (BuildConfig.ENABLE_SELF_UPDATE && vipCode == null && !Store.isPro.value) {
             VipInvite.fromClipboard(context)?.let { vipCode = it; vipAskFirst = true }
         }
     }

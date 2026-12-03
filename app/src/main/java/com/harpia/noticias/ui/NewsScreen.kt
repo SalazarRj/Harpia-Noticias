@@ -651,12 +651,14 @@ fun MatchCard(m: SportMatch, onClick: (SportMatch) -> Unit = {}) {
             }
             MatchTeamRow(m.home, m.homeLogo, if (m.state == "pre") "" else m.homeScore, m.homeRank)
             MatchTeamRow(m.away, m.awayLogo, if (m.state == "pre") "" else m.awayScore, m.awayRank)
-            Text(
-                "TV: ${m.broadcast.ifBlank { "A confirmar" }}",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-            )
+            if (m.broadcast.isNotBlank()) {
+                Text(
+                    "TV: ${m.broadcast}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                )
+            }
         }
     }
 }
