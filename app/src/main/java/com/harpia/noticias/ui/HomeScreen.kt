@@ -112,7 +112,7 @@ fun HomeScreen(
         dynamicInterestOptions().filter { it.id in selectedInterestIds }
     }
 
-    LaunchedEffect(selectedInterestIds) {
+    LaunchedEffect(selectedInterestIds, Store.dynamicCategories.value) {
         val map = mutableMapOf<String, List<Article>>()
         // Mantém em tela apenas fileiras ainda selecionadas enquanto recarrega
         shelfArticles = shelfArticles.filterKeys { it in selectedInterestIds }
@@ -210,13 +210,23 @@ fun HomeScreen(
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
             item(key = "header") {
                 ScreenHeader(tr("tab_home")) {
+                    val g = glassPalette()
+                    val isProPlan = Store.isPro.value
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        FilterChip(
-                            selected = Store.isPro.value,
+                        Surface(
                             onClick = onPro,
-                            label = { Text(Store.planBadgeLabel()) },
                             shape = RoundedCornerShape(50),
-                        )
+                            color = if (isProPlan) g.surfaceActive else g.surface,
+                            border = androidx.compose.foundation.BorderStroke(1.dp, if (isProPlan) g.borderActive else g.border),
+                        ) {
+                            Text(
+                                Store.planBadgeLabel(),
+                                color = if (isProPlan) g.accent else g.textSecondary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                            )
+                        }
                         val unread = Store.unreadAlertsCount() + (if (d?.weather?.alert != null) 1 else 0)
                         Box {
                             RoundIconButton(Icons.Outlined.Notifications, "Central de Alertas") { showAlertsCenter = true }
@@ -224,8 +234,8 @@ fun HomeScreen(
                                 Box(
                                     Modifier
                                         .align(Alignment.TopEnd)
-                                        .padding(top = 6.dp, end = 6.dp)
-                                        .size(10.dp)
+                                        .padding(top = 5.dp, end = 5.dp)
+                                        .size(9.dp)
                                         .clip(CircleShape)
                                         .background(Color(0xFFEF4444)),
                                 )
@@ -244,7 +254,7 @@ fun HomeScreen(
                     onOpenWeather = onOpenWeather,
                     onPro = onPro,
                     onRequestLocation = onRequestLocation,
-                    onReload = { state.load() },
+                    onReload = { forceGps -> onReloadHome(forceGps) },
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                 )
             }

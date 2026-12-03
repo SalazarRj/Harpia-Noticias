@@ -1,16 +1,24 @@
 package com.harpia.noticias.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -18,6 +26,7 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.MusicNote
@@ -39,22 +48,24 @@ import androidx.compose.material.icons.outlined.SportsSoccer
 import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material.icons.outlined.TrendingUp
 import androidx.compose.material.icons.outlined.Tv
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.harpia.noticias.data.Store
 
 data class InterestOption(
@@ -103,108 +114,230 @@ fun dynamicInterestOptions(): List<InterestOption> {
     return ALL_INTEREST_OPTIONS + extras
 }
 
+/**
+ * v0.39 — Lista Glassmorphism de interesses com ícone único limpo, destaque ciano nos marcados,
+ * estrela dourada na categoria fixada na barra inferior e legenda resumida.
+ */
 @Composable
-fun InterestsSelectorList() {
+fun InterestsSelectorList(showInfoCard: Boolean = true) {
+    val g = glassPalette()
     val selected = Store.userInterests.value
     val favId = Store.favoriteInterest.value
     val options = dynamicInterestOptions()
 
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         options.forEach { opt ->
             val isSel = opt.id in selected
             val isFav = favId == opt.id
             val canStar = opt.id != "Esportes" && opt.id != "Finanças"
-            Row(
+
+            Surface(
+                onClick = { Store.toggleUserInterest(opt.id) },
+                shape = RoundedCornerShape(16.dp),
+                color = if (isSel) g.surfaceActive else g.surface,
+                border = BorderStroke(if (isSel) 1.3.dp else 1.dp, if (isSel) g.borderActive else g.border),
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
             ) {
-                FilterChip(
-                    selected = isSel,
-                    onClick = { Store.toggleUserInterest(opt.id) },
-                    leadingIcon = {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 14.dp, end = 6.dp, top = 11.dp, bottom = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = if (isSel) opt.selectedIcon else opt.icon,
+                        contentDescription = null,
+                        tint = if (isSel) g.accent else g.textSecondary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Text(
+                        text = opt.label,
+                        color = if (isSel) g.textPrimary else g.textSecondary,
+                        fontSize = 14.sp,
+                        fontWeight = if (isSel) FontWeight.SemiBold else FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (isSel) {
                         Icon(
-                            if (isSel) Icons.Filled.Check else opt.icon,
-                            null,
-                            Modifier.size(16.dp),
-                        )
-                    },
-                    label = {
-                        Text(
-                            "${opt.emoji} ${opt.label}",
-                            fontSize = 12.sp,
-                            fontWeight = if (isSel) FontWeight.SemiBold else FontWeight.Normal,
-                        )
-                    },
-                    shape = RoundedCornerShape(50),
-                    modifier = Modifier.weight(1f),
-                )
-                if (canStar) {
-                    IconButton(
-                        onClick = { Store.setFavoriteInterest(opt.id) },
-                        modifier = Modifier.size(36.dp),
-                    ) {
-                        Icon(
-                            imageVector = if (isFav) Icons.Filled.Star else Icons.Outlined.StarBorder,
-                            contentDescription = "Fixar na barra inferior",
-                            tint = if (isFav) Color(0xFFF59E0B) else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
-                            modifier = Modifier.size(20.dp),
+                            imageVector = Icons.Filled.Check,
+                            contentDescription = "Selecionado",
+                            tint = g.accent,
+                            modifier = Modifier.size(18.dp),
                         )
                     }
-                } else {
-                    Spacer(Modifier.width(36.dp))
+                    if (canStar) {
+                        Spacer(Modifier.width(4.dp))
+                        IconButton(
+                            onClick = { Store.setFavoriteInterest(opt.id) },
+                            modifier = Modifier.size(34.dp),
+                        ) {
+                            Icon(
+                                imageVector = if (isFav) Icons.Filled.Star else Icons.Outlined.StarBorder,
+                                contentDescription = "Fixar na barra inferior",
+                                tint = if (isFav) g.gold else g.textMuted.copy(alpha = 0.7f),
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    } else {
+                        Spacer(Modifier.width(10.dp))
+                    }
                 }
             }
         }
-        Spacer(Modifier.height(4.dp))
-        Surface(
-            shape = RoundedCornerShape(14.dp),
-            color = LocalNewsColors.current.card,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
-            modifier = Modifier.fillMaxWidth(),
+        if (showInfoCard) {
+            Spacer(Modifier.height(2.dp))
+            GlassCard(
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                val favOpt = options.firstOrNull { it.id == favId }
+                val info = buildString {
+                    if (favOpt != null) appendLine("★ Barra inferior: ${favOpt.shortTab} fixada.")
+                    else appendLine("★ Toque na estrela ao lado de uma categoria para criar 1 atalho na barra inferior.")
+                    if (!Store.hasSportsInterest()) appendLine("• Futebol oculto da Home e da barra.")
+                    if (!Store.hasFinanceInterest()) appendLine("• Finanças ocultas da Home e da barra.")
+                }.trim()
+                Text(
+                    info,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = g.textMuted,
+                    modifier = Modifier.padding(12.dp),
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Indicador visual de rolagem (fade + setinha para baixo) enquanto houver mais categorias abaixo.
+ */
+@Composable
+fun ScrollMoreHint(visible: Boolean, modifier: Modifier = Modifier) {
+    val g = glassPalette()
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(),
+        exit = fadeOut(),
+        modifier = modifier,
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(Brush.verticalGradient(listOf(Color.Transparent, g.bgMid.copy(alpha = 0.92f))))
+                .padding(top = 18.dp, bottom = 4.dp),
+            contentAlignment = Alignment.BottomCenter,
         ) {
-            val favOpt = options.firstOrNull { it.id == favId }
-            val info = buildString {
-                if (favOpt != null) appendLine("⭐ Barra inferior: ${favOpt.emoji} ${favOpt.shortTab} fixada.")
-                else appendLine("⭐ Toque na estrela ao lado de uma categoria para criar 1 atalho na barra inferior.")
-                if (!Store.hasSportsInterest()) appendLine("• Futebol oculto da Home e da barra.")
-                if (!Store.hasFinanceInterest()) appendLine("• Finanças ocultas da Home e da barra.")
-            }.trim()
-            Text(
-                info,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(10.dp),
-            )
+            Row(
+                Modifier
+                    .clip(CircleShape)
+                    .background(g.surfaceElevated)
+                    .border(1.dp, g.borderActive, CircleShape)
+                    .padding(horizontal = 10.dp, vertical = 3.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                Icon(
+                    Icons.Filled.KeyboardArrowDown,
+                    contentDescription = "Role para ver mais categorias",
+                    tint = g.accent,
+                    modifier = Modifier.size(16.dp),
+                )
+                Text(
+                    tl("Mais categorias"),
+                    color = g.accent,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
         }
     }
 }
 
 @Composable
 fun InterestsPickerDialog(onDismiss: () -> Unit) {
-    AlertDialog(
+    val g = glassPalette()
+    val scrollState = rememberScrollState()
+
+    Dialog(
         onDismissRequest = onDismiss,
-        title = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Filled.AutoAwesome, null, tint = MaterialTheme.colorScheme.primary)
-                Spacer(Modifier.width(8.dp))
-                Text(tl("Monte o app do seu jeito"), fontWeight = FontWeight.Bold)
-            }
-        },
-        text = {
-            Column(
-                Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(
+            shape = RoundedCornerShape(26.dp),
+            color = g.bgMid.copy(alpha = 0.96f),
+            border = BorderStroke(1.dp, g.borderActive.copy(alpha = 0.55f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 24.dp),
+        ) {
+            Column(Modifier.padding(20.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(g.accentSoft),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(Icons.Filled.AutoAwesome, null, tint = g.accent, modifier = Modifier.size(18.dp))
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        tl("Monte o app do seu jeito"),
+                        color = g.textPrimary,
+                        fontSize = 19.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
                 Text(
-                    tl("Marque o que você acompanha na Home e toque na ⭐ para fixar 1 categoria favorita na barra inferior."),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    tl("Marque o que você acompanha na Home e fixe 1 favorita com ★ na barra inferior."),
+                    color = g.textMuted,
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp,
                 )
-                InterestsSelectorList()
+                Spacer(Modifier.height(14.dp))
+
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 420.dp),
+                ) {
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .verticalScroll(scrollState)
+                            .padding(bottom = 26.dp),
+                    ) {
+                        InterestsSelectorList(showInfoCard = true)
+                    }
+                    ScrollMoreHint(
+                        visible = scrollState.canScrollForward,
+                        modifier = Modifier.align(Alignment.BottomCenter),
+                    )
+                }
+
+                Spacer(Modifier.height(14.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    Surface(
+                        onClick = onDismiss,
+                        shape = RoundedCornerShape(50),
+                        color = g.surfaceActive,
+                        border = BorderStroke(1.2.dp, g.borderActive),
+                    ) {
+                        Text(
+                            tl("Aplicar"),
+                            color = g.textPrimary,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 24.dp, vertical = 10.dp),
+                        )
+                    }
+                }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text(tl("Aplicar")) }
-        },
-    )
+        }
+    }
 }

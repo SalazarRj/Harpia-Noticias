@@ -133,20 +133,35 @@ fun shareLink(context: Context, a: Article) {
 
 @Composable
 fun ScreenHeader(title: String, modifier: Modifier = Modifier, action: @Composable (() -> Unit)? = null) {
+    val g = glassPalette()
     Row(
-        modifier.fillMaxWidth().padding(start = 20.dp, end = 16.dp, top = 12.dp, bottom = 8.dp),
+        modifier.fillMaxWidth().padding(start = 20.dp, end = 16.dp, top = 14.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(title, style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(
+            title,
+            style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold, fontSize = 27.sp),
+            color = g.textPrimary,
+            modifier = Modifier.weight(1f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
         action?.invoke()
     }
 }
 
 @Composable
 fun RoundIconButton(icon: androidx.compose.ui.graphics.vector.ImageVector, contentDescription: String, onClick: () -> Unit) {
-    Surface(onClick = onClick, shape = CircleShape, color = MaterialTheme.colorScheme.secondaryContainer, modifier = Modifier.size(48.dp)) {
+    val g = glassPalette()
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = g.surface,
+        border = androidx.compose.foundation.BorderStroke(1.dp, g.border),
+        modifier = Modifier.size(42.dp),
+    ) {
         Box(contentAlignment = Alignment.Center) {
-            Icon(icon, contentDescription, tint = MaterialTheme.colorScheme.onSecondaryContainer)
+            Icon(icon, contentDescription, tint = g.textPrimary, modifier = Modifier.size(21.dp))
         }
     }
 }

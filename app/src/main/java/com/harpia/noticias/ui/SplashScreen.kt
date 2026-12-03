@@ -32,7 +32,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -61,11 +63,19 @@ private val SplashBlue = Color(0xFF38BDF8)
 
 /**
  * v0.27 — Tela de Splash animada "Evolução da Notícia":
- * Primórdios -> Jornal Impresso -> Rádio -> TV -> Celular + Harpia Notícias (~2,1s).
+ * Primórdios -> Jornal Impresso -> Rádio -> TV -> Celular + Harpia Notícias (~3,8s).
  */
 @Composable
 fun HarpiaSplashScreen(onFinished: () -> Unit) {
     var step by remember { mutableIntStateOf(0) }
+    val latestOnFinished by rememberUpdatedState(onFinished)
+    var finished by remember { mutableStateOf(false) }
+    fun finishOnce() {
+        if (!finished) {
+            finished = true
+            latestOnFinished()
+        }
+    }
 
     val progress by animateFloatAsState(
         targetValue = (step + 1) / 5f,
@@ -74,12 +84,12 @@ fun HarpiaSplashScreen(onFinished: () -> Unit) {
     )
 
     LaunchedEffect(Unit) {
-        delay(340L); step = 1
-        delay(340L); step = 2
-        delay(340L); step = 3
-        delay(340L); step = 4
-        delay(780L)
-        onFinished()
+        delay(620L); step = 1
+        delay(620L); step = 2
+        delay(620L); step = 3
+        delay(620L); step = 4
+        delay(1300L)
+        finishOnce()
     }
 
     val labels = listOf(
@@ -101,7 +111,7 @@ fun HarpiaSplashScreen(onFinished: () -> Unit) {
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
-            ) { onFinished() },
+            ) { finishOnce() },
     ) {
         Box(
             modifier = Modifier

@@ -15,9 +15,19 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Surface
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.sp
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Article as ArticleFilled
@@ -231,7 +241,7 @@ private fun NewsRoot(deepIntent: Intent?, onDeepIntentConsumed: () -> Unit) {
     val news = remember(Store.userInterests.value, Store.dynamicCategories.value) {
         val dynChips = buildList {
             add(Chip("Tudo", null))
-            ALL_INTEREST_OPTIONS
+            dynamicInterestOptions()
                 .filter { it.id in Store.userInterests.value }
                 .forEach { opt ->
                     add(Chip("${opt.emoji} ${opt.shortTab}", opt.categories.joinToString(",")))
@@ -674,33 +684,63 @@ private fun NewsRoot(deepIntent: Intent?, onDeepIntentConsumed: () -> Unit) {
 
     Scaffold(
         bottomBar = {
-            NavigationBar(containerColor = LocalNewsColors.current.card, tonalElevation = 0.dp) {
-                visibleTabIds.forEach { tabId ->
-                    val sel = tab == tabId
-                    val dynLabel = when (tabId) {
-                        5 -> favCustom?.shortTab ?: "Favorita"
-                        else -> tr(TAB_KEYS[tabId])
-                    }
-                    val dynIcon = when (tabId) {
-                        5 -> if (sel) (favCustom?.selectedIcon ?: Icons.Outlined.AutoAwesome) else (favCustom?.icon ?: Icons.Outlined.AutoAwesome)
-                        else -> if (sel) TABS[tabId].selectedIcon else TABS[tabId].icon
-                    }
-                    NavigationBarItem(
-                        selected = sel,
-                        onClick = { tab = tabId },
-                        icon = {
-                            val pending = if (tabId == 4) Store.saved.count { !Store.isRead(it.link) } else 0
-                            if (pending > 0) {
-                                BadgedBox(badge = { Badge { Text(if (pending > 99) "99+" else pending.toString()) } }) {
-                                    Icon(dynIcon, dynLabel)
+            val g = com.harpia.noticias.ui.glassPalette()
+            Surface(
+                color = g.surfaceElevated.copy(alpha = 0.95f),
+                border = androidx.compose.foundation.BorderStroke(1.dp, g.border),
+                shape = androidx.compose.foundation.shape.RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 8.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceAround,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    visibleTabIds.forEach { tabId ->
+                        val sel = tab == tabId
+                        val dynLabel = when (tabId) {
+                            5 -> favCustom?.shortTab ?: "Favorita"
+                            else -> tr(TAB_KEYS[tabId])
+                        }
+                        val dynIcon = when (tabId) {
+                            5 -> if (sel) (favCustom?.selectedIcon ?: Icons.Outlined.AutoAwesome) else (favCustom?.icon ?: Icons.Outlined.AutoAwesome)
+                            else -> if (sel) TABS[tabId].selectedIcon else TABS[tabId].icon
+                        }
+                        val pending = if (tabId == 4) Store.saved.count { !Store.isRead(it.link) } else 0
+                        Surface(
+                            onClick = { tab = tabId },
+                            shape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp),
+                            color = if (sel) g.surfaceActive else androidx.compose.ui.graphics.Color.Transparent,
+                            border = if (sel) androidx.compose.foundation.BorderStroke(1.dp, g.borderActive) else null,
+                            modifier = Modifier.weight(1f).padding(horizontal = 2.dp),
+                        ) {
+                            Column(
+                                Modifier.padding(vertical = 6.dp, horizontal = 2.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(3.dp),
+                            ) {
+                                if (pending > 0) {
+                                    BadgedBox(badge = { Badge { Text(if (pending > 99) "99+" else pending.toString()) } }) {
+                                        Icon(dynIcon, dynLabel, tint = if (sel) g.accent else g.textMuted, modifier = Modifier.size(21.dp))
+                                    }
+                                } else {
+                                    Icon(dynIcon, dynLabel, tint = if (sel) g.accent else g.textMuted, modifier = Modifier.size(21.dp))
                                 }
-                            } else {
-                                Icon(dynIcon, dynLabel)
+                                Text(
+                                    dynLabel,
+                                    color = if (sel) g.accent else g.textMuted,
+                                    fontSize = 11.sp,
+                                    fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                             }
-                        },
-                        label = { Text(dynLabel, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1, softWrap = false) },
-                        colors = NavigationBarItemDefaults.colors(indicatorColor = MaterialTheme.colorScheme.secondaryContainer),
-                    )
+                        }
+                    }
                 }
             }
         },
