@@ -101,7 +101,7 @@ fun MatchDetailScreen(
                 loading = false
                 val st = fresh?.state?.ifBlank { null } ?: detail?.state?.ifBlank { null } ?: match.state
                 val waitS = when {
-                    st == "in" -> (fresh?.refreshS ?: 0).takeIf { it > 0 } ?: 15
+                    st == "in" -> (fresh?.refreshS ?: 0).takeIf { it > 0 } ?: 5
                     st == "pre" && startsSoon(match.dateIso) -> 30
                     fresh == null -> 20 // falhou a rede: tenta de novo logo
                     else -> break // encerrado ou longe de começar: não precisa ficar consultando

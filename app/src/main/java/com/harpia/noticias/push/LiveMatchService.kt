@@ -129,7 +129,8 @@ class LiveMatchService : Service() {
             }
             updateOngoing()
             ScoreWidgetProvider.refresh(applicationContext)
-            delay(20_000L)
+            val anyLive = synchronized(followed) { followed.values.any { it.state == "in" } }
+            delay(if (anyLive) 5_000L else 15_000L)
         }
         shutdown()
     }

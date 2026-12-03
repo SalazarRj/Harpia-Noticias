@@ -1084,7 +1084,7 @@ function standingsCatalogPublic() {
 // ---------------------------------------------------------------- Placar ao vivo turbo (v0.12)
 // Cada campeonato tem o próprio cache do scoreboard do ESPN. Quando há jogo rolando
 // (ou prestes a começar) o cache dura só LIVE_TTL_MS; sem jogo, IDLE_TTL_MS.
-const LIVE_TTL_MS = 15e3;
+const LIVE_TTL_MS = 5e3;
 const IDLE_TTL_MS = 3 * 60e3;
 // Se o ESPN deixar um jogo "travado" como ao vivo, depois desse tempo do início tratamos como encerrado.
 const STALE_LIVE_MS = 4 * 3600e3;
@@ -1343,7 +1343,7 @@ async function getMatchDetail(env, slug, eventId) {
     home_score: sb?.home_score ?? base.home_score ?? "",
     away_score: sb?.away_score ?? base.away_score ?? "",
     events: (events || []).slice(0, 30),
-    refresh_s: (sb?.state || base.state) === "in" ? 15 : 0,
+    refresh_s: (sb?.state || base.state) === "in" ? 5 : 0,
     updated_at: now(),
   };
 }
