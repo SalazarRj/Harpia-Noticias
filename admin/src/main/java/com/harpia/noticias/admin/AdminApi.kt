@@ -103,6 +103,8 @@ data class ReleaseChannels(
     val adminStable: ChannelRelease?,
     val adminBeta: ChannelRelease?,
     val adminAlpha: ChannelRelease?,
+    val appHistory: List<ChannelRelease> = emptyList(),
+    val adminHistory: List<ChannelRelease> = emptyList(),
 )
 
 data class TtsStatus(
@@ -462,6 +464,8 @@ object AdminApi {
         val ch = j.optJSONObject("channels")
         val app = ch?.optJSONObject("app")
         val adm = ch?.optJSONObject("admin")
+        val hist = j.optJSONObject("history")
+        fun parseHist(arr: JSONArray?) = (0 until (arr?.length() ?: 0)).mapNotNull { parseRel(arr?.optJSONObject(it)) }
         return ReleaseChannels(
             appStable = parseRel(app?.optJSONObject("stable") ?: j.optJSONObject("app")),
             appBeta = parseRel(app?.optJSONObject("beta")),
@@ -469,11 +473,17 @@ object AdminApi {
             adminStable = parseRel(adm?.optJSONObject("stable") ?: j.optJSONObject("admin")),
             adminBeta = parseRel(adm?.optJSONObject("beta")),
             adminAlpha = parseRel(adm?.optJSONObject("alpha")),
+            appHistory = parseHist(hist?.optJSONArray("app")),
+            adminHistory = parseHist(hist?.optJSONArray("admin")),
         )
     }
 
     suspend fun promoteRelease(target: String, from: String, to: String) {
         call("POST", "/admin/release/promote", JSONObject().put("target", target).put("from", from).put("to", to))
+    }
+
+    suspend fun serveRelease(target: String, channel: String, versionCode: Int) {
+        call("POST", "/admin/release/serve", JSONObject().put("target", target).put("channel", channel).put("version_code", versionCode))
     }
 
     suspend fun devices(): List<DeviceItem> {
