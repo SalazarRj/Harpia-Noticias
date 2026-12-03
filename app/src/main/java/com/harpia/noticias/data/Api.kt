@@ -680,6 +680,18 @@ object Api {
         }.getOrNull()
     }
 
+    suspend fun pingDevice() {
+        val lbl = "${Build.MANUFACTURER} ${Build.MODEL}".trim()
+        postJson(
+            "/api/device/ping",
+            JSONObject()
+                .put("device_id", Store.deviceId())
+                .put("label", lbl)
+                .put("v", BuildConfig.VERSION_NAME)
+                .put("name", Store.userName.value),
+        )
+    }
+
     suspend fun checkUpdate(target: String = "app"): UpdateInfo? {
         val lbl = "${Build.MANUFACTURER} ${Build.MODEL}".trim()
         val j = get("/api/update?target=${enc(target)}&device_id=${enc(Store.deviceId())}&label=${enc(lbl)}&v=${enc(BuildConfig.VERSION_NAME)}&name=${enc(Store.userName.value)}")

@@ -4,7 +4,7 @@
 
 import { parseFeed } from "./rss.js";
 
-const VERSION = "0.29";
+const VERSION = "0.30";
 const CATEGORIES = ["Brasil", "Economia", "Mercados", "Futebol", "F1", "Esportes", "Mundo", "Tecnologia", "Cinema", "Entretenimento", "Games", "Ciência & Saúde", "Carros", "Música", "Geral"];
 const SPORT_CATEGORIES = ["Futebol", "F1", "Esportes"];
 const FINANCE_CATEGORIES = ["Economia", "Mercados"];
@@ -319,7 +319,7 @@ async function fetchSource(env, src) {
 async function runRss(env, onlyId) {
   const q = onlyId
     ? env.DB.prepare("SELECT * FROM sources WHERE id=?").bind(onlyId)
-    : env.DB.prepare("SELECT * FROM sources WHERE enabled=1 ORDER BY last_fetch ASC LIMIT 28");
+    : env.DB.prepare("SELECT * FROM sources WHERE enabled=1 ORDER BY last_fetch ASC LIMIT 45");
   const { results: sources } = await q.all();
   let ok = 0, fail = 0, total = 0;
   const errors = [];
@@ -4129,6 +4129,25 @@ export default {
       if (path.startsWith("/api/pools")) {
         const poolRes = await handlePools(env, request, url, path);
         if (poolRes) return poolRes;
+      }
+      if (path === "/api/device/ping" && request.method === "POST") {
+        await ensureProSchema(env);
+        const b = await readBody(request);
+        const devId = String(b.device_id || "").trim().slice(0, 80);
+        if (!devId) return err("device_id obrigatório");
+        const devLabel = String(b.label || "").trim().slice(0, 60);
+        const devVer = String(b.v || "").trim().slice(0, 20);
+        const devName = String(b.name || "").replace(/[\u0000-\u001f<>]/g, "").trim().slice(0, 40);
+        await env.DB.prepare(
+          `INSERT INTO devices (device_id, label, app_version, channel, last_seen, name)
+           VALUES (?, ?, ?, 'stable', ?, ?)
+           ON CONFLICT(device_id) DO UPDATE SET
+             label = CASE WHEN excluded.label != '' THEN excluded.label ELSE devices.label END,
+             app_version = CASE WHEN excluded.app_version != '' THEN excluded.app_version ELSE devices.app_version END,
+             name = CASE WHEN excluded.name != '' THEN excluded.name ELSE devices.name END,
+             last_seen = excluded.last_seen`
+        ).bind(devId, devLabel, devVer, now(), devName).run();
+        return json({ ok: true });
       }
       if (path.startsWith("/api/pro/")) {
         const proRes = await handleProPublic(env, request, url, path);

@@ -3,8 +3,6 @@ package com.harpia.noticias.ui
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -18,9 +16,32 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.DirectionsCar
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.SportsEsports
+import androidx.compose.material.icons.filled.SportsSoccer
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.TrendingUp
+import androidx.compose.material.icons.filled.Tv
+import androidx.compose.material.icons.outlined.DirectionsCar
+import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.Memory
+import androidx.compose.material.icons.outlined.Movie
+import androidx.compose.material.icons.outlined.MusicNote
+import androidx.compose.material.icons.outlined.Public
+import androidx.compose.material.icons.outlined.SportsEsports
+import androidx.compose.material.icons.outlined.SportsSoccer
+import androidx.compose.material.icons.outlined.StarBorder
+import androidx.compose.material.icons.outlined.TrendingUp
+import androidx.compose.material.icons.outlined.Tv
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -28,6 +49,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -39,25 +62,27 @@ data class InterestOption(
     val label: String,
     val shortTab: String,
     val categories: List<String>,
+    val icon: ImageVector,
+    val selectedIcon: ImageVector,
 )
 
 val ALL_INTEREST_OPTIONS = listOf(
-    InterestOption("Esportes", "⚽", "Futebol & Esportes", "Esportes", listOf("Esportes", "Futebol", "F1")),
-    InterestOption("Finanças", "📈", "Finanças & Mercado", "Finanças", listOf("Economia", "Mercados", "Finanças")),
-    InterestOption("Novelas & TV", "📺", "Novelas, TV & Famosos", "Novelas", listOf("Novelas & TV", "Entretenimento")),
-    InterestOption("Cinema", "🎬", "Cinema & Séries", "Cinema", listOf("Cinema", "Entretenimento")),
-    InterestOption("Games", "🎮", "Games", "Games", listOf("Games", "Tecnologia")),
-    InterestOption("Tecnologia", "💻", "Tecnologia & IA", "Tech", listOf("Tecnologia")),
-    InterestOption("Saúde", "🏥", "Saúde & Ciência", "Saúde", listOf("Ciência & Saúde", "Saúde")),
-    InterestOption("Carros", "🚗", "Carros & Motos", "Carros", listOf("Carros")),
-    InterestOption("Música", "🎵", "Música & Cultura", "Música", listOf("Música", "Entretenimento")),
-    InterestOption("Brasil", "📰", "Brasil & Mundo", "Brasil", listOf("Brasil", "Mundo", "Política")),
+    InterestOption("Esportes", "⚽", "Futebol & Esportes", "Esportes", listOf("Esportes", "Futebol", "F1"), Icons.Outlined.SportsSoccer, Icons.Filled.SportsSoccer),
+    InterestOption("Finanças", "📈", "Finanças & Mercado", "Finanças", listOf("Economia", "Mercados", "Finanças"), Icons.Outlined.TrendingUp, Icons.Filled.TrendingUp),
+    InterestOption("Novelas & TV", "📺", "Novelas, TV & Famosos", "Novelas", listOf("Novelas & TV", "Entretenimento"), Icons.Outlined.Tv, Icons.Filled.Tv),
+    InterestOption("Cinema", "🎬", "Cinema & Séries", "Cinema", listOf("Cinema", "Entretenimento"), Icons.Outlined.Movie, Icons.Filled.Movie),
+    InterestOption("Games", "🎮", "Games", "Games", listOf("Games", "Tecnologia"), Icons.Outlined.SportsEsports, Icons.Filled.SportsEsports),
+    InterestOption("Tecnologia", "💻", "Tecnologia & IA", "Tech", listOf("Tecnologia"), Icons.Outlined.Memory, Icons.Filled.Memory),
+    InterestOption("Saúde", "🏥", "Saúde & Ciência", "Saúde", listOf("Ciência & Saúde", "Saúde"), Icons.Outlined.FavoriteBorder, Icons.Filled.Favorite),
+    InterestOption("Carros", "🚗", "Carros & Motos", "Carros", listOf("Carros"), Icons.Outlined.DirectionsCar, Icons.Filled.DirectionsCar),
+    InterestOption("Música", "🎵", "Música & Cultura", "Música", listOf("Música", "Entretenimento"), Icons.Outlined.MusicNote, Icons.Filled.MusicNote),
+    InterestOption("Brasil", "📰", "Brasil & Mundo", "Brasil", listOf("Brasil", "Mundo", "Política"), Icons.Outlined.Public, Icons.Filled.Public),
 )
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun InterestsPickerDialog(onDismiss: () -> Unit) {
     val selected = Store.userInterests.value
+    val favId = Store.favoriteInterest.value
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -71,43 +96,76 @@ fun InterestsPickerDialog(onDismiss: () -> Unit) {
         text = {
             Column(
                 Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Text(
-                    tl("Escolha o que você gosta de acompanhar. A Home e as abas se adaptam na hora — e você pode mudar quando quiser."),
+                    tl("Marque o que você acompanha na Home e toque na ⭐ para fixar 1 categoria favorita na barra inferior."),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    ALL_INTEREST_OPTIONS.forEach { opt ->
-                        val isSel = opt.id in selected
+                Spacer(Modifier.height(2.dp))
+                ALL_INTEREST_OPTIONS.forEach { opt ->
+                    val isSel = opt.id in selected
+                    val isFav = favId == opt.id
+                    val canStar = opt.id != "Esportes" && opt.id != "Finanças"
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         FilterChip(
                             selected = isSel,
                             onClick = { Store.toggleUserInterest(opt.id) },
-                            leadingIcon = if (isSel) {
-                                { Icon(Icons.Filled.Check, null, Modifier.size(16.dp)) }
-                            } else null,
-                            label = { Text("${opt.emoji} ${opt.label}", fontSize = 12.sp, fontWeight = if (isSel) FontWeight.SemiBold else FontWeight.Normal) },
+                            leadingIcon = {
+                                Icon(
+                                    if (isSel) Icons.Filled.Check else opt.icon,
+                                    null,
+                                    Modifier.size(16.dp),
+                                )
+                            },
+                            label = {
+                                Text(
+                                    "${opt.emoji} ${opt.label}",
+                                    fontSize = 12.sp,
+                                    fontWeight = if (isSel) FontWeight.SemiBold else FontWeight.Normal,
+                                )
+                            },
                             shape = RoundedCornerShape(50),
+                            modifier = Modifier.weight(1f),
                         )
+                        if (canStar) {
+                            IconButton(
+                                onClick = { Store.setFavoriteInterest(opt.id) },
+                                modifier = Modifier.size(36.dp),
+                            ) {
+                                Icon(
+                                    imageVector = if (isFav) Icons.Filled.Star else Icons.Outlined.StarBorder,
+                                    contentDescription = "Fixar na barra inferior",
+                                    tint = if (isFav) Color(0xFFF59E0B) else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        } else {
+                            Spacer(Modifier.width(36.dp))
+                        }
                     }
                 }
-                Spacer(Modifier.height(2.dp))
+                Spacer(Modifier.height(4.dp))
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = LocalNewsColors.current.card,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
+                    val favOpt = ALL_INTEREST_OPTIONS.firstOrNull { it.id == favId }
                     val info = buildString {
-                        if (!Store.hasSportsInterest()) append("• Futebol oculto da Home e da barra.\n")
-                        if (!Store.hasFinanceInterest()) append("• Finanças ocultas da Home e da barra.\n")
-                        append("• Suas categorias escolhidas ganham destaque nas abas e na Home.")
-                    }
+                        if (favOpt != null) append("⭐ Barra inferior: ${favOpt.emoji} ${favOpt.shortTab} fixada.
+")
+                        else append("⭐ Toque na estrela ao lado de uma categoria para criar 1 atalho na barra inferior.
+")
+                        if (!Store.hasSportsInterest()) append("• Futebol oculto da Home e da barra.
+")
+                        if (!Store.hasFinanceInterest()) append("• Finanças ocultas da Home e da barra.")
+                    }.trim()
                     Text(
                         info,
                         style = MaterialTheme.typography.labelSmall,
