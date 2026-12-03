@@ -29,8 +29,8 @@ object AdminColors {
     val panel = Color(0xFF131822)
     val tile = Color(0xFF1A2130)
     val border = Color(0xFF242D3F)
-    val gold = Color(0xFFE2B857)
-    val goldBg = Color(0x26E2B857)
+    val gold = Color(0xFF3B82F6)
+    val goldBg = Color(0x293B82F6)
     val ok = Color(0xFF22C55E)
     val okBg = Color(0x2422C55E)
     val warn = Color(0xFFF59E0B)
@@ -52,9 +52,9 @@ object AdminColors {
 
 private val Scheme = darkColorScheme(
     primary = AdminColors.gold,
-    onPrimary = Color(0xFF141007),
-    primaryContainer = Color(0xFF2C2516),
-    onPrimaryContainer = Color(0xFFFDE68A),
+    onPrimary = Color.White,
+    primaryContainer = Color(0xFF172554),
+    onPrimaryContainer = Color(0xFFDBEAFE),
     secondary = AdminColors.accent,
     onSecondary = Color(0xFF061630),
     secondaryContainer = Color(0xFF1B2B48),

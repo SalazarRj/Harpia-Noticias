@@ -4,7 +4,7 @@
 
 import { parseFeed } from "./rss.js";
 
-const VERSION = "0.24";
+const VERSION = "0.25";
 const CATEGORIES = ["Brasil", "Economia", "Mercados", "Futebol", "F1", "Esportes", "Mundo", "Tecnologia", "Cinema", "Entretenimento", "Games", "Ciência & Saúde", "Carros", "Música", "Geral"];
 const SPORT_CATEGORIES = ["Futebol", "F1", "Esportes"];
 const FINANCE_CATEGORIES = ["Economia", "Mercados"];
@@ -2587,6 +2587,7 @@ const DEFAULT_PRO_CONFIG = {
   free_max_teams: 1,
   free_max_offline: 5,
   free_max_cities: 1,
+  ads_enabled: false,
   pro_max_cities: 5,
   pro_long_periods: false,
   pro_extra_indices: false,

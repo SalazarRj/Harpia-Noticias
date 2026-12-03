@@ -86,7 +86,7 @@ fun HarpiaSplashScreen(onFinished: () -> Unit) {
                 .alpha(alpha * 0.55f)
                 .background(
                     Brush.radialGradient(
-                        colors = listOf(Color(0x662962FF), Color(0x2238BDF8), Color.Transparent),
+                        colors = listOf(Color(0x66FACC15), Color(0x22F59E0B), Color.Transparent),
                     ),
                     CircleShape,
                 ),
@@ -108,7 +108,7 @@ fun HarpiaSplashScreen(onFinished: () -> Unit) {
                     .background(Color(0xFF0F1B33))
                     .border(
                         width = 2.dp,
-                        brush = Brush.linearGradient(listOf(Color(0xFF38BDF8), Color(0xFF2962FF), Color(0xFFF59E0B))),
+                        brush = Brush.linearGradient(listOf(Color(0xFFFEF08A), Color(0xFFFACC15), Color(0xFFD97706))),
                         shape = CircleShape,
                     ),
                 contentAlignment = Alignment.Center,

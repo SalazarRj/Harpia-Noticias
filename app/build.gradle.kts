@@ -91,4 +91,5 @@ dependencies {
     implementation("io.coil-kt:coil-compose:2.7.0")
     implementation("androidx.work:work-runtime-ktx:2.10.0")
     implementation("androidx.browser:browser:1.8.0")
+    implementation("com.google.android.play:review-ktx:2.0.1")
 }

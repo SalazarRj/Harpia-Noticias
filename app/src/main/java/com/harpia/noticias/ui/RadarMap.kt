@@ -95,12 +95,14 @@ private fun httpGetText(u: String): String {
 /** Quadros do radar: primeiro pelo Worker (com cache), senão direto na RainViewer. */
 private suspend fun loadSatFrames(): RadarSource? = withContext(Dispatchers.IO) {
     runCatching {
-        val j = JSONObject(getText("https://api.rainviewer.com/public/weather-maps.json"))
+        val j = JSONObject(httpGetText("https://api.rainviewer.com/public/weather-maps.json"))
         val host = j.optString("host").ifBlank { "https://tilecache.rainviewer.com" }
-        val arr = j.optJSONObject("satellite")?.optJSONArray("infrared") ?: return@runCatching null
+        val arr = j.optJSONObject("satellite")?.optJSONArray("infrared")
+        if (arr == null) return@runCatching null
         val frames = (0 until arr.length()).mapNotNull { i ->
             val o = arr.optJSONObject(i) ?: return@mapNotNull null
-            val path = o.optString("path").ifBlank { return@mapNotNull null }
+            val path = o.optString("path")
+            if (path.isBlank()) return@mapNotNull null
             RadarFrame(o.optLong("time", 0L) * 1000L, path)
         }.takeLast(8)
         if (frames.isNotEmpty()) RadarSource(host, frames) else null

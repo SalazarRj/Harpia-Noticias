@@ -110,6 +110,7 @@ class MainActivity : ComponentActivity() {
             PushWorker.schedule(this)
         }
         pendingIntentState.value = intent
+        com.harpia.noticias.data.ReviewHelper.recordUsageAndMaybePrompt(this)
         enableEdgeToEdge()
         setContent { NewsTheme { NewsRoot(pendingIntentState.value) { pendingIntentState.value = null } } }
     }
