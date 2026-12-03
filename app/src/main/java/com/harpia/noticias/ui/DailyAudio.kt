@@ -95,6 +95,50 @@ fun DailyAudioCard(onOpen: () -> Unit, modifier: Modifier = Modifier) {
 }
 
 private const val DAILY_PREFS = "daily_audio"
+private val AUDIO_SPEEDS = listOf(1.0f, 1.25f, 1.5f, 1.75f, 2.0f)
+
+private fun formatSpeed(v: Float): String = when {
+    v <= 1.05f -> "1,0x"
+    v <= 1.30f -> "1,25x"
+    v <= 1.55f -> "1,5x"
+    v <= 1.80f -> "1,75x"
+    else -> "2,0x"
+}
+
+/** v0.38 — Remove emojis, notas musicais (ex.: 🎵 "colcheia") e símbolos decorativos para o TTS e cards. */
+private fun sanitizeForTts(raw: String): String {
+    if (raw.isBlank()) return ""
+    val sb = StringBuilder(raw.length)
+    var i = 0
+    while (i < raw.length) {
+        val cp = raw.codePointAt(i)
+        val step = Character.charCount(cp)
+        val isAllowedSymbol = cp == 0x00B0 || cp == 0x2103 || cp == 0x2109
+        val isEmojiOrSymbol = !isAllowedSymbol && (
+            cp in 0x1F000..0x1FAFF ||
+                cp in 0x2600..0x27BF ||
+                cp in 0x2300..0x23FF ||
+                cp in 0x2B00..0x2BFF ||
+                cp == 0xFE0E || cp == 0xFE0F || cp == 0x200D ||
+                Character.getType(cp) == Character.OTHER_SYMBOL.toInt()
+            )
+        if (isEmojiOrSymbol) {
+            sb.append(' ')
+        } else {
+            sb.appendCodePoint(cp)
+        }
+        i += step
+    }
+    return sb.toString()
+        .replace(Regex("""[•▪▸►▶★☆✦✧◆◇○●■□▲△▼▽|¦~^_]+"""), " ")
+        .replace(Regex("""(?<!\d)\s*[—–]\s*(?!\d)"""), ", ")
+        .replace(Regex("""^[,;:\s]+"""), "")
+        .replace(Regex("""\s+([.,!?;:])"""), "$1")
+        .replace(Regex("""\.{4,}"""), "...")
+        .replace(Regex("""([,!?;:])\1+"""), "$1")
+        .replace(Regex("""\s+"""), " ")
+        .trim()
+}
 
 private fun saveDailyCache(context: android.content.Context, a: DailyAudio) {
     val arr = org.json.JSONArray()
@@ -143,6 +187,8 @@ fun DailyAudioScreen(lat: Double?, lon: Double?, onBack: () -> Unit, onPro: () -
     val isPro = Store.isPro.value
     val freeCount = Store.proConfig.value.freeAudioParagraphs.coerceAtLeast(2)
     val voice = Store.ttsVoiceGender.value
+    val speed = Store.audioSpeed.value
+    LaunchedEffect(speed) { narrator.speed = speed }
 
     var reloadTick by remember { mutableIntStateOf(0) }
     var loadedTopics by remember { mutableStateOf(com.harpia.noticias.data.dailyTopicsKey()) }
@@ -187,7 +233,7 @@ fun DailyAudioScreen(lat: Double?, lon: Double?, onBack: () -> Unit, onPro: () -
 
     val all = audio?.paragraphs.orEmpty()
     val allowed = if (isPro) all else all.take(freeCount)
-    val texts = allowed.map { it.text }
+    val texts = remember(allowed) { allowed.map { sanitizeForTts(it.text) } }
     val playing = narrator.playing || localPlaying
     val shownIndex = if (narrator.index >= 0) narrator.index else current
 
@@ -199,11 +245,13 @@ fun DailyAudioScreen(lat: Double?, lon: Double?, onBack: () -> Unit, onPro: () -
     suspend fun speakLocal(text: String, id: String) {
         val engine = tts ?: return
         if (!ttsReady) return
+        val clean = sanitizeForTts(text)
+        if (clean.isBlank()) return
         val d = CompletableDeferred<Unit>()
         waits[id] = d
         applySavedOrBestVoice(engine)
-        engine.setSpeechRate(1.0f)
-        engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, id)
+        engine.setSpeechRate(Store.audioSpeed.value)
+        engine.speak(clean, TextToSpeech.QUEUE_FLUSH, null, id)
         d.await()
     }
 
@@ -218,12 +266,16 @@ fun DailyAudioScreen(lat: Double?, lon: Double?, onBack: () -> Unit, onPro: () -
     }
 
     fun playLocalFrom(start: Int) {
+        localJob?.cancel()
+        tts?.stop()
+        waits.values.forEach { it.complete(Unit) }
+        waits.clear()
         usingDeviceVoice = true
         localPlaying = true
         localJob = scope.launch {
             for (i in start.coerceAtLeast(0) until texts.size) {
                 current = i
-                speakLocal(texts[i], "daily_$i")
+                speakLocal(texts[i], "daily_${i}_${System.nanoTime()}")
             }
             localPlaying = false
             current = -1
@@ -234,6 +286,7 @@ fun DailyAudioScreen(lat: Double?, lon: Double?, onBack: () -> Unit, onPro: () -
         stop()
         if (texts.isEmpty()) return
         usingDeviceVoice = false
+        narrator.speed = Store.audioSpeed.value
         narrator.play(
             texts = texts,
             start = start,
@@ -301,6 +354,18 @@ fun DailyAudioScreen(lat: Double?, lon: Double?, onBack: () -> Unit, onPro: () -
                                     selected = Store.preferredVoiceName.value.isNotBlank(),
                                     onClick = { showVoicePicker = true },
                                     label = { Text("🎙️ " + tl("Voz"), fontSize = 12.sp, fontWeight = FontWeight.SemiBold) },
+                                    shape = RoundedCornerShape(50),
+                                )
+                                FilterChip(
+                                    selected = speed > 1.05f,
+                                    onClick = {
+                                        val curIdx = AUDIO_SPEEDS.indexOfFirst { kotlin.math.abs(it - speed) < 0.05f }
+                                        val next = AUDIO_SPEEDS[(curIdx + 1) % AUDIO_SPEEDS.size]
+                                        Store.setAudioSpeed(next)
+                                        narrator.speed = next
+                                        if (localPlaying) playLocalFrom(current.coerceAtLeast(0))
+                                    },
+                                    label = { Text("⚡ ${formatSpeed(speed)}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold) },
                                     shape = RoundedCornerShape(50),
                                 )
                             }
@@ -392,7 +457,7 @@ fun DailyAudioScreen(lat: Double?, lon: Double?, onBack: () -> Unit, onPro: () -
                         Column(Modifier.weight(1f)) {
                             if (p.title.isNotBlank()) Text(p.title, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                             Text(
-                                p.text,
+                                sanitizeForTts(p.text),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = if (locked) Color.Gray else MaterialTheme.colorScheme.onSurface,
                                 maxLines = if (locked) 2 else Int.MAX_VALUE,

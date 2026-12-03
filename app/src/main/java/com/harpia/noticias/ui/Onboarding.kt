@@ -46,6 +46,7 @@ object Onboarding {
     private fun prefs(ctx: Context) = ctx.getSharedPreferences("onboarding", Context.MODE_PRIVATE)
     fun needed(ctx: Context): Boolean = !prefs(ctx).getBoolean("done", false) && !Store.askedInitialPermissions()
     fun markDone(ctx: Context) = prefs(ctx).edit().putBoolean("done", true).apply()
+    fun reset(ctx: Context) = prefs(ctx).edit().clear().commit()
 }
 
 @Composable

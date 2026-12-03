@@ -76,9 +76,10 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.ln
+import kotlin.math.sin
 import kotlin.math.tan
 
-private data class RadarFrame(val timeMs: Long, val path: String)
+private data class RadarFrame(val timeMs: Long, val path: String, val forecastMin: Int = 0)
 private data class RadarSource(val host: String, val frames: List<RadarFrame>)
 
 private const val R_EARTH = 6378137.0
@@ -119,12 +120,18 @@ private suspend fun loadRainFrames(): RadarSource? = withContext(Dispatchers.IO)
             val j = JSONObject(httpGetText(u))
             val host = j.optString("host").ifBlank { "https://tilecache.rainviewer.com" }
             val arr = j.optJSONArray("frames") ?: j.optJSONObject("radar")?.optJSONArray("past")
-            val frames = (0 until (arr?.length() ?: 0)).mapNotNull { i ->
+            val past = (0 until (arr?.length() ?: 0)).mapNotNull { i ->
                 val o = arr!!.optJSONObject(i) ?: return@mapNotNull null
                 val p = o.optString("path")
-                if (p.isBlank()) null else RadarFrame(o.optLong("time") * 1000L, p)
-            }.takeLast(8)
-            RadarSource(host, frames)
+                if (p.isBlank()) null else RadarFrame(o.optLong("time") * 1000L, p, 0)
+            }.takeLast(6)
+            val future = if (past.isNotEmpty()) {
+                val last = past.last()
+                listOf(10, 20, 30, 40, 50, 60).map { min ->
+                    RadarFrame(last.timeMs + min * 60_000L, last.path, min)
+                }
+            } else emptyList()
+            RadarSource(host, past + future)
         }.getOrNull()
         if (src != null && src.frames.isNotEmpty()) return@withContext src
     }
@@ -149,7 +156,14 @@ private fun tileYToMeters(y: Double, n: Int) = PI * R_EARTH - y / n * 2 * PI * R
 private fun hhmm(ms: Long) = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(ms))
 
 @Composable
-fun NativeRadarMap(lat: Double, lon: Double, mode: String, modifier: Modifier = Modifier) {
+fun NativeRadarMap(
+    lat: Double,
+    lon: Double,
+    mode: String,
+    windSpeedKmh: Double = 0.0,
+    windDirDeg: Double = 0.0,
+    modifier: Modifier = Modifier,
+) {
     val satellite = mode == "satellite"
     var zoom by remember(mode) { mutableIntStateOf(if (satellite) 5 else 7) }
     var panX by remember(mode) { mutableFloatStateOf(0f) } // deslocamento em "tiles" no zoom atual
@@ -170,7 +184,8 @@ fun NativeRadarMap(lat: Double, lon: Double, mode: String, modifier: Modifier = 
             val src = loadRainFrames()
             rain = src
             rainFailed = src == null
-            frameIdx = (src?.frames?.size ?: 1) - 1
+            val lastReal = src?.frames?.indexOfLast { it.forecastMin == 0 } ?: 0
+            frameIdx = lastReal.coerceAtLeast(0)
         } else {
             val s = loadSatFrames()
             satSrc = s
@@ -238,19 +253,49 @@ fun NativeRadarMap(lat: Double, lon: Double, mode: String, modifier: Modifier = 
                 )
             }
 
-            // 2) Chuva ou satélite (todos os quadros ficam carregados; só o atual aparece → animação lisa)
+            // 2) Chuva ou satélite (quadros reais carregados; projeção futura desloca o último quadro real pelo vento)
             if (!satellite) {
                 val src = rain
-                if (src != null) {
-                    src.frames.forEachIndexed { i, f ->
-                        val a = if (i == frameIdx) 0.82f else 0f
-                        for (ty in ys) for (tx in xs) key("r", i, zoom, tx, ty) {
+                if (src != null && src.frames.isNotEmpty()) {
+                    val realFrames = src.frames.filter { it.forecastMin == 0 }
+                    val lastRealIdx = realFrames.lastIndex.coerceAtLeast(0)
+                    val curFrame = src.frames.getOrNull(frameIdx)
+                    val projMin = curFrame?.forecastMin ?: 0
+                    val shiftTiles = if (projMin > 0 && windSpeedKmh > 1.0) {
+                        // Vento em altitude (~700 hPa) desloca nuvens ~1.4x mais rápido que a 10m; direção meteorológica indica de onde vem
+                        val effKmh = (windSpeedKmh * 1.4).coerceIn(4.0, 75.0)
+                        val distMeters = effKmh * 1000.0 * (projMin / 60.0)
+                        val bearingRad = Math.toRadians((windDirDeg + 180.0) % 360.0)
+                        val dxMeters = distMeters * sin(bearingRad)
+                        val dyMeters = -distMeters * cos(bearingRad)
+                        val metersPerTile = (2.0 * PI * R_EARTH * cos(Math.toRadians(lat.coerceIn(-80.0, 80.0)))) / n
+                        (dxMeters / metersPerTile) to (dyMeters / metersPerTile)
+                    } else 0.0 to 0.0
+                    val shiftDp = ((shiftTiles.first * TILE_DP.value).toFloat().dp) to ((shiftTiles.second * TILE_DP.value).toFloat().dp)
+                    val xsProj = if (projMin > 0) {
+                        (floor(cx - halfW - shiftTiles.first).toInt()..floor(cx + halfW - shiftTiles.first).toInt()).toList()
+                    } else xs
+                    val ysProj = if (projMin > 0) {
+                        (floor(cy - halfH - shiftTiles.second).toInt()..floor(cy + halfH - shiftTiles.second).toInt()).filter { it in 0 until n }
+                    } else ys
+                    realFrames.forEachIndexed { i, f ->
+                        val isActive = if (projMin > 0) (i == lastRealIdx) else (i == frameIdx)
+                        val a = when {
+                            !isActive -> 0f
+                            projMin > 0 -> (0.80f - projMin * 0.0035f).coerceAtLeast(0.45f)
+                            else -> 0.82f
+                        }
+                        val ox = if (isActive && projMin > 0) shiftDp.first else 0.dp
+                        val oy = if (isActive && projMin > 0) shiftDp.second else 0.dp
+                        val useXs = if (isActive && projMin > 0) xsProj else xs
+                        val useYs = if (isActive && projMin > 0) ysProj else ys
+                        for (ty in useYs) for (tx in useXs) key("r", i, zoom, tx, ty) {
                             AsyncImage(
                                 model = "${src.host}${f.path}/256/$zoom/${wrap(tx)}/$ty/2/1_1.png",
                                 contentDescription = null,
                                 alpha = a,
                                 contentScale = ContentScale.FillBounds,
-                                modifier = Modifier.offset(tileOffsetX(tx), tileOffsetY(ty)).size(TILE_DP),
+                                modifier = Modifier.offset(tileOffsetX(tx) + ox, tileOffsetY(ty) + oy).size(TILE_DP),
                             )
                         }
                     }
@@ -318,9 +363,14 @@ fun NativeRadarMap(lat: Double, lon: Double, mode: String, modifier: Modifier = 
         }
 
         // Crédito obrigatório
+        val curRainFrame = if (!satellite) rain?.frames?.getOrNull(frameIdx) else null
         Text(
-            if (satellite) (if (satSrc != null) "Satélite: RainViewer · Mapa: Esri" else "Satélite: NOAA · Mapa: Esri") else "Radar: RainViewer.com · Mapa: Esri",
-            color = Color(0xFFCBD5E1),
+            when {
+                satellite -> if (satSrc != null) "Satélite: RainViewer · Mapa: Esri" else "Satélite: NOAA · Mapa: Esri"
+                (curRainFrame?.forecastMin ?: 0) > 0 -> "Projeção pelo vento (Open-Meteo) · RainViewer"
+                else -> "Radar: RainViewer.com · Mapa: Esri"
+            },
+            color = if ((curRainFrame?.forecastMin ?: 0) > 0) Color(0xFFFDE68A) else Color(0xFFCBD5E1),
             fontSize = 10.sp,
             modifier = Modifier
                 .align(Alignment.TopEnd)
@@ -365,7 +415,11 @@ fun NativeRadarMap(lat: Double, lon: Double, mode: String, modifier: Modifier = 
 
         // Barra de tempo
         if (frameCount > 0 && (!satellite || satCovered)) {
-            val times = if (satellite) satTimes else rain?.frames?.map { it.timeMs }.orEmpty()
+            val rainFrames = rain?.frames.orEmpty()
+            val times = if (satellite) (satSrc?.frames?.map { it.timeMs } ?: listOf(satTimes.last())) else rainFrames.map { it.timeMs }
+            val lastRealIdx = if (satellite) times.lastIndex else rainFrames.indexOfLast { it.forecastMin == 0 }.coerceAtLeast(0)
+            val curF = if (!satellite) rainFrames.getOrNull(frameIdx) else null
+            val isProj = (curF?.forecastMin ?: 0) > 0
             val t = times.getOrNull(frameIdx) ?: 0L
             Column(
                 Modifier
@@ -380,7 +434,7 @@ fun NativeRadarMap(lat: Double, lon: Double, mode: String, modifier: Modifier = 
                     Surface(
                         onClick = { playing = !playing },
                         shape = CircleShape,
-                        color = Color(0xFF2563EB),
+                        color = if (isProj) Color(0xFFD97706) else Color(0xFF2563EB),
                         modifier = Modifier.size(32.dp),
                     ) {
                         Box(contentAlignment = Alignment.Center) {
@@ -388,23 +442,34 @@ fun NativeRadarMap(lat: Double, lon: Double, mode: String, modifier: Modifier = 
                         }
                     }
                     Spacer(Modifier.width(10.dp))
-                    // pontinhos dos quadros (toque para ir direto)
-                    Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    // pontinhos dos quadros (azul = real, âmbar = projeção +10 a +60 min)
+                    Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
                         times.indices.forEach { i ->
+                            val dotProj = !satellite && (rainFrames.getOrNull(i)?.forecastMin ?: 0) > 0
+                            val dotColor = when {
+                                dotProj && i <= frameIdx -> Color(0xFFF59E0B)
+                                dotProj -> Color(0x55F59E0B)
+                                i <= frameIdx -> Color(0xFF38BDF8)
+                                else -> Color(0x55FFFFFF)
+                            }
                             Box(
                                 Modifier
                                     .weight(1f)
                                     .height(if (i == frameIdx) 8.dp else 5.dp)
                                     .clip(RoundedCornerShape(50))
-                                    .background(if (i <= frameIdx) Color(0xFF38BDF8) else Color(0x55FFFFFF))
+                                    .background(dotColor)
                                     .clickable { frameIdx = i; playing = false },
                             )
                         }
                     }
                     Spacer(Modifier.width(10.dp))
                     Text(
-                        (if (frameIdx == times.lastIndex) tl("Agora") + " · " else "") + hhmm(t),
-                        color = Color.White,
+                        when {
+                            isProj -> "+${curF!!.forecastMin}m · ${hhmm(t)}"
+                            frameIdx == lastRealIdx -> tl("Agora") + " · " + hhmm(t)
+                            else -> hhmm(t)
+                        },
+                        color = if (isProj) Color(0xFFFBBF24) else Color.White,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
                     )

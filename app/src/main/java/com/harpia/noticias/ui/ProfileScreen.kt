@@ -78,6 +78,7 @@ fun ProfileScreen(
     onServerChanged: () -> Unit,
     onJumpTab: (Int) -> Unit = {},
     onOpenSaved: () -> Unit = {},
+    onResetApp: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
@@ -86,6 +87,7 @@ fun ProfileScreen(
     var updateInfo by remember { mutableStateOf<UpdateInfo?>(null) }
     var updateMsg by remember { mutableStateOf("") }
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var showResetConfirm by remember { mutableStateOf(false) }
 
     val topics = Store.topics.value
     val notifOn = Store.notificationsOn.value
@@ -119,6 +121,26 @@ fun ProfileScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showDeleteConfirm = false }) { Text(tl("Cancelar")) }
+            },
+        )
+    }
+
+    if (showResetConfirm) {
+        AlertDialog(
+            onDismissRequest = { showResetConfirm = false },
+            title = { Text(tl("Redefinir app (voltar ao zero)")) },
+            text = {
+                Text(tl("Isso apaga todas as preferências locais, sessões, cache e reabre a tela inicial de boas-vindas para configurar tudo de novo."))
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showResetConfirm = false
+                    Store.resetAll(context)
+                    onResetApp()
+                }) { Text(tl("Redefinir agora"), color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showResetConfirm = false }) { Text(tl("Cancelar")) }
             },
         )
     }
@@ -502,6 +524,24 @@ fun ProfileScreen(
                     ) {
                         Row(Modifier.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text(tl("Excluir dados da conta"), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                            Icon(Icons.Filled.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Surface(
+                        onClick = { showResetConfirm = true },
+                        color = LocalNewsColors.current.card,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(Modifier.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(tl("Redefinir app (voltar ao zero)"), style = MaterialTheme.typography.bodyMedium)
+                                Text(
+                                    tl("Apaga preferências, sessões e reabre a tela inicial"),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                             Icon(Icons.Filled.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }

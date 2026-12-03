@@ -433,6 +433,9 @@ private fun NewsRoot(deepIntent: Intent?, onDeepIntentConsumed: () -> Unit) {
         val switchedServer = runCatching { Api.syncEndpointConfig() }.getOrDefault(false)
         if (switchedServer) reloadHome()
         launch { runCatching { Api.pingDevice() } }
+        launch(kotlinx.coroutines.Dispatchers.IO) {
+            com.harpia.noticias.data.AppUpdater.cleanupOldApks(context)
+        }
         if (BuildConfig.ENABLE_SELF_UPDATE) {
             launch {
                 val upd = runCatching { Api.checkUpdate("app") }.getOrNull()
@@ -533,6 +536,7 @@ private fun NewsRoot(deepIntent: Intent?, onDeepIntentConsumed: () -> Unit) {
             Onboarding.markDone(context)
             showOnboarding = false
             requestStartupPerms(askLocation)
+            reloadHome(forceGps = askLocation)
             ScoreWidgetProvider.refresh(context)
         })
         return
@@ -620,6 +624,16 @@ private fun NewsRoot(deepIntent: Intent?, onDeepIntentConsumed: () -> Unit) {
                     },
                     onJumpTab = { targetTab -> tab = targetTab },
                     onOpenSaved = { showProfile = false; tab = 4 },
+                    onResetApp = {
+                        LiveMatchService.stopAll(context)
+                        home.lat = null
+                        home.lon = null
+                        ScoreWidgetProvider.refresh(context)
+                        com.harpia.noticias.widget.HarpiaWidgetProvider.refresh(context)
+                        showProfile = false
+                        tab = 0
+                        showOnboarding = true
+                    },
                 )
             }
         }

@@ -43,6 +43,8 @@ data class Weather(
     val daily: List<DailyForecast> = emptyList(),
     val alert: WeatherAlert? = null,
     val city: String = "",
+    val windSpeed: Double = 0.0,
+    val windDir: Double = 0.0,
 )
 
 data class FinanceSearchItem(val symbol: String, val name: String, val exchange: String, val type: String)
@@ -851,6 +853,8 @@ object Api {
             daily = daily,
             alert = alert,
             city = it.optString("city"),
+            windSpeed = it.optDouble("wind_speed", 0.0).takeIf { v -> v.isFinite() } ?: 0.0,
+            windDir = it.optDouble("wind_dir", 0.0).takeIf { v -> v.isFinite() } ?: 0.0,
         )
     }
 

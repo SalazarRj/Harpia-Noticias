@@ -132,6 +132,7 @@ object Store {
     )
     val selectedLeagues = mutableStateOf<Set<String>>(ALL_LEAGUES.map { it.first }.toSet())
     val ttsVoiceGender = mutableStateOf("female")
+    val audioSpeed = mutableStateOf(1.0f)
     val alertHistory = mutableStateListOf<AlertHistoryItem>()
     val fontScale = mutableStateOf(0) // -1=A-, 0=Padrão, 1=A+
     val hideRead = mutableStateOf(false)
@@ -225,6 +226,7 @@ object Store {
         updateChannel.value = prefs.getString("update_channel", "stable").orEmpty().ifBlank { "stable" }
         selectedLeagues.value = prefs.getStringSet("selected_leagues", null)?.toSet()?.takeIf { it.isNotEmpty() } ?: ALL_LEAGUES.map { it.first }.toSet()
         ttsVoiceGender.value = prefs.getString("tts_voice_gender", "female").orEmpty().ifBlank { "female" }
+        audioSpeed.value = prefs.getFloat("audio_speed", 1.0f).coerceIn(0.75f, 2.0f)
         alertHistory.clear()
         runCatching {
             val arr = JSONArray(prefs.getString("alert_history", "[]"))
@@ -355,6 +357,64 @@ object Store {
         val norm = if (gender == "male") "male" else "female"
         ttsVoiceGender.value = norm
         prefs.edit().putString("tts_voice_gender", norm).apply()
+    }
+
+    fun setAudioSpeed(speed: Float) {
+        val clamped = speed.coerceIn(0.75f, 2.0f)
+        audioSpeed.value = clamped
+        prefs.edit().putFloat("audio_speed", clamped).apply()
+    }
+
+    /** v0.38 — Redefine todas as preferências, sessões locais e caches para testar/voltar ao zero. */
+    fun resetAll(context: Context) {
+        val appCtx = context.applicationContext
+        if (::prefs.isInitialized) {
+            prefs.edit().clear().commit()
+        } else {
+            appCtx.getSharedPreferences("harpia_noticias", Context.MODE_PRIVATE).edit().clear().commit()
+        }
+        listOf("onboarding", "daily_audio", "live_follow", "bolao", "vip_invite", "score_widget", "morning_summary", "harpia_review").forEach { name ->
+            runCatching { appCtx.getSharedPreferences(name, Context.MODE_PRIVATE).edit().clear().commit() }
+        }
+        runCatching { java.io.File(appCtx.cacheDir, "narration").deleteRecursively() }
+        AppUpdater.cleanupOldApks(appCtx)
+
+        saved.clear()
+        savedAt.value = emptyMap()
+        topics.value = ALL_TOPICS.toSet()
+        notificationsOn.value = true
+        selectedQuotes.value = DEFAULT_QUOTES
+        customQuoteSymbols.value = emptySet()
+        selectedCurrencies.value = DEFAULT_CURRENCIES
+        priceAlerts.clear()
+        favoriteTeams.value = emptySet()
+        jinxTeams.value = emptySet()
+        goalSoundMode.value = "cheer"
+        preferredVoiceName.value = ""
+        userInterests.value = DEFAULT_INTERESTS
+        favoriteInterest.value = ""
+        lastGpsCity.value = ""
+        teamBadges.value = emptyMap()
+        manualCity.value = ""
+        savedCities.clear()
+        isPro.value = false
+        proEmail.value = ""
+        proPlan.value = "free"
+        emailDigestOn.value = true
+        themeMode.value = "system"
+        appLang.value = "auto"
+        updateChannel.value = "stable"
+        selectedLeagues.value = ALL_LEAGUES.map { it.first }.toSet()
+        ttsVoiceGender.value = "female"
+        audioSpeed.value = 1.0f
+        alertHistory.clear()
+        fontScale.value = 0
+        hideRead.value = false
+        homeShelves.value = DEFAULT_HOME_SHELVES
+        proExpiresAt.value = 0L
+        readLinks.value = emptySet()
+        continueReading.clear()
+        userName.value = ""
     }
 
     private fun saveAlertHistory() {

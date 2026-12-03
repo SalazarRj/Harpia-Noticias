@@ -272,6 +272,8 @@ fun WeatherDetailScreen(
                             lat = effLat,
                             lon = effLon,
                             mode = radarMode,
+                            windSpeedKmh = weather?.windSpeed ?: 0.0,
+                            windDirDeg = weather?.windDir ?: 0.0,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(340.dp)

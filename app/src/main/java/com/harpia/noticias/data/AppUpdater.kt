@@ -35,12 +35,29 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 object AppUpdater {
+    /** v0.38 — Remove APKs antigos baixados pelo atualizador interno para não acumular arquivos. */
+    fun cleanupOldApks(context: Context) {
+        listOfNotNull(
+            File(context.cacheDir, "updates"),
+            context.externalCacheDir?.let { File(it, "updates") },
+        ).forEach { dir ->
+            runCatching {
+                dir.listFiles()?.forEach { f ->
+                    if (f.isFile && f.name.endsWith(".apk", ignoreCase = true)) {
+                        f.delete()
+                    }
+                }
+            }
+        }
+    }
+
     suspend fun downloadAndInstall(
         context: Context,
         downloadUrl: String,
         onProgress: (Float) -> Unit,
     ): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
+            cleanupOldApks(context)
             val dir = File(context.cacheDir, "updates").apply { mkdirs() }
             val file = File(dir, "harpia-noticias-update.apk")
             val conn = (URL(downloadUrl).openConnection() as HttpURLConnection).apply {
@@ -67,6 +84,9 @@ object AppUpdater {
                         }
                     }
                 }
+            } catch (e: Throwable) {
+                runCatching { file.delete() }
+                throw e
             } finally {
                 conn.disconnect()
             }

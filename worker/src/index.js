@@ -4,7 +4,7 @@
 
 import { parseFeed } from "./rss.js";
 
-const VERSION = "0.36";
+const VERSION = "0.38";
 const CATEGORIES = ["Brasil", "Economia", "Mercados", "Futebol", "F1", "Esportes", "Mundo", "Tecnologia", "Novelas & TV", "Cinema", "Entretenimento", "Games", "Ciência & Saúde", "Carros", "Música", "Geral"];
 const SPORT_CATEGORIES = ["Futebol", "F1", "Esportes"];
 const FINANCE_CATEGORIES = ["Economia", "Mercados"];
@@ -545,11 +545,11 @@ const WEATHER = {
 async function getWeather(env, lat, lon, force = false) {
   const la = Math.round(lat * 100) / 100;
   const lo = Math.round(lon * 100) / 100;
-  const key = `weather:v3:${la},${lo}`;
+  const key = `weather:v4:${la},${lo}`;
   const cached = await kvGet(env, key);
   if (!force && cached && now() - cached.updated_at < 10 * 60e3) return cached.value;
   const d = await getJson(
-    `https://api.open-meteo.com/v1/forecast?latitude=${la}&longitude=${lo}&current=temperature_2m,weather_code,is_day,relative_humidity_2m,apparent_temperature&hourly=temperature_2m,weather_code,precipitation_probability&daily=temperature_2m_max,temperature_2m_min,weather_code,precipitation_probability_max&forecast_days=7&timezone=auto`,
+    `https://api.open-meteo.com/v1/forecast?latitude=${la}&longitude=${lo}&current=temperature_2m,weather_code,is_day,relative_humidity_2m,apparent_temperature,wind_speed_10m,wind_direction_10m&hourly=temperature_2m,weather_code,precipitation_probability&daily=temperature_2m_max,temperature_2m_min,weather_code,precipitation_probability_max&forecast_days=7&timezone=auto`,
     10000
   );
   const c = d.current;
@@ -637,6 +637,8 @@ async function getWeather(env, lat, lon, force = false) {
     temp: Math.round(c.temperature_2m),
     feels: feelsRound,
     humidity: c.relative_humidity_2m,
+    wind_speed: Number.isFinite(Number(c.wind_speed_10m)) ? Number(c.wind_speed_10m) : 0,
+    wind_dir: Number.isFinite(Number(c.wind_direction_10m)) ? Number(c.wind_direction_10m) : 0,
     description: desc,
     icon,
     is_day: c.is_day === 1,
@@ -1944,10 +1946,52 @@ function stripHtml(s) {
   return decodeEntities(String(s || "").replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ").trim();
 }
 
+function cleanSpokenText(s) {
+  return stripHtml(s)
+    .replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{2300}-\u{23FF}\u{2B00}-\u{2BFF}\u{FE0E}\u{FE0F}\u{200D}]+/gu, " ")
+    .replace(/[•▪▸►▶★☆✦✧◆◇○●■□▲△▼▽|¦~^_]+/g, " ")
+    .replace(/\b(?:NOT[ÍI]CIA|V[ÍI]DEO|FOTO|V[ÍI]DEOS)\s*:\s*/gi, "")
+    .replace(/(?<!\d)\s*[—–]\s*(?!\d)/g, ", ")
+    .replace(/^[,;:\s]+/, "")
+    .replace(/\s+([.,!?;:])/g, "$1")
+    .replace(/\.{4,}/g, "...")
+    .replace(/([,!?;:])\1+/g, "$1")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function smartTruncate(text, max = 320) {
+  const t = String(text || "").trim();
+  if (t.length <= max) return t;
+  const probe = t.slice(0, max + 1);
+  // Tenta fechar no final de uma frase completa dentro do limite
+  const sentEnd = Math.max(probe.lastIndexOf(". "), probe.lastIndexOf("! "), probe.lastIndexOf("? "));
+  if (sentEnd >= Math.floor(max * 0.45) && sentEnd + 1 <= max) {
+    return probe.slice(0, sentEnd + 1).trim();
+  }
+  // Nunca corta no meio da palavra: recua até o último espaço
+  const sp = probe.lastIndexOf(" ");
+  const cut = (sp > 0 ? probe.slice(0, sp) : t.slice(0, max)).replace(/[,;:\-—–\s]+$/, "").trim();
+  return /[.!?]$/.test(cut) ? cut : cut + "...";
+}
+
 function firstSentences(text, n = 2, max = 320) {
-  const t = stripHtml(text);
-  const parts = t.match(/[^.!?]+[.!?]+/g) || [t];
-  return parts.slice(0, n).map((x) => x.trim()).join(" ").slice(0, max);
+  const t = cleanSpokenText(text);
+  if (!t) return "";
+  const parts = (t.match(/[^.!?]+(?:[.!?]+(?:\s|$)|$)/g) || [t]).map((x) => x.trim()).filter(Boolean);
+  let out = "";
+  for (let i = 0; i < Math.min(n, parts.length); i++) {
+    const candidate = out ? `${out} ${parts[i]}` : parts[i];
+    if (candidate.length <= max) {
+      out = candidate;
+    } else if (!out) {
+      out = smartTruncate(parts[i], max);
+      break;
+    } else {
+      break;
+    }
+  }
+  return smartTruncate(out || t, max);
 }
 
 async function aiSummarize(env, story) {
@@ -2135,17 +2179,24 @@ async function buildDailyAudio(env, url) {
   }
   let lastCat = "";
   heads.forEach((s, i) => {
-    const body = s.summary ? firstSentences(s.summary, 2, 280) : "";
+    const cleanTitle = cleanSpokenText(s.title || "").replace(/[.!?]+$/, "");
+    let rawSummary = s.summary ? cleanSpokenText(s.summary) : "";
+    // Evita repetir o título literal no início do resumo antes de aplicar o limite de frases
+    if (cleanTitle && rawSummary.toLowerCase().startsWith(cleanTitle.toLowerCase())) {
+      rawSummary = rawSummary.slice(cleanTitle.length).replace(/^[.:;\-,\s]+/, "").trim();
+    }
+    const body = rawSummary ? firstSentences(rawSummary, 2, 280) : "";
     const cat = String(s.category || "");
     const lead = personalized
       ? (cat && cat !== lastCat ? `Em ${topicLabel(cat)}. ` : "")
       : (i === 0 ? "Nas manchetes. " : "");
+    const fullText = `${lead}${cleanTitle}${cleanTitle ? "." : ""}${body ? " " + body : ""}`.replace(/\s+/g, " ").trim();
     paragraphs.push({
       kind: "news",
       title: personalized ? (cat !== lastCat ? topicLabel(cat) : "") : (i === 0 ? "Manchetes" : ""),
-      headline: String(s.title || "").trim(),
+      headline: cleanTitle,
       category: cat,
-      text: `${lead}${String(s.title).replace(/[.!?]+$/, "")}. ${body}`.replace(/\s+/g, " ").trim(),
+      text: fullText,
       link: s.link || s.items?.[0]?.link || "",
     });
     lastCat = cat;

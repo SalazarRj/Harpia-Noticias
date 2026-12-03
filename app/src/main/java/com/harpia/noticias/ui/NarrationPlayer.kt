@@ -33,8 +33,9 @@ class NarrationPlayer(private val context: Context, private val scope: Coroutine
         private set
     var speed: Float = 1.0f
         set(v) {
-            field = v
-            player?.let { mp -> runCatching { if (mp.isPlaying) mp.playbackParams = mp.playbackParams.setSpeed(v) } }
+            val clamped = v.coerceIn(0.5f, 2.5f)
+            field = clamped
+            player?.let { mp -> runCatching { if (mp.isPlaying) mp.playbackParams = mp.playbackParams.setSpeed(clamped) } }
         }
 
     private var job: Job? = null
@@ -90,8 +91,10 @@ class NarrationPlayer(private val context: Context, private val scope: Coroutine
             mp.setOnCompletionListener { p -> runCatching { p.release() }; if (player === p) player = null; if (cont.isActive) cont.resume(true) }
             mp.setOnErrorListener { p, _, _ -> runCatching { p.release() }; if (player === p) player = null; if (cont.isActive) cont.resume(false); true }
             mp.prepare()
-            mp.start()
-            if (speed != 1.0f) runCatching { mp.playbackParams = mp.playbackParams.setSpeed(speed) }
+            if (speed != 1.0f) {
+                runCatching { mp.playbackParams = mp.playbackParams.setSpeed(speed) }
+            }
+            if (!mp.isPlaying) mp.start()
         }.onFailure {
             runCatching { mp.release() }
             player = null
