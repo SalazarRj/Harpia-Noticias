@@ -4,7 +4,7 @@
 
 import { parseFeed } from "./rss.js";
 
-const VERSION = "0.30";
+const VERSION = "0.31";
 const CATEGORIES = ["Brasil", "Economia", "Mercados", "Futebol", "F1", "Esportes", "Mundo", "Tecnologia", "Cinema", "Entretenimento", "Games", "Ciência & Saúde", "Carros", "Música", "Geral"];
 const SPORT_CATEGORIES = ["Futebol", "F1", "Esportes"];
 const FINANCE_CATEGORIES = ["Economia", "Mercados"];
@@ -3991,9 +3991,15 @@ async function handleAdmin(env, request, url, path) {
       asset_api_url: String(b.asset_api_url || "").trim(),
       updated_at: now(),
     };
-    await kvSet(env, `release:${target}:${channel}`, info);
-    if (channel === "stable") await kvSet(env, `release:${target}`, info);
-    return json({ ok: true, release: info });
+    if (!info.version_code || info.version_code <= 0 || !info.download_url) {
+      return err("version_code e download_url são obrigatórios", 400);
+    }
+    const tNow = now();
+    await env.DB.prepare("INSERT OR REPLACE INTO kv (k, v, updated_at) VALUES (?, ?, ?)").bind(`release:${target}:${channel}`, JSON.stringify(info), tNow).run();
+    if (channel === "stable") {
+      await env.DB.prepare("INSERT OR REPLACE INTO kv (k, v, updated_at) VALUES (?, ?, ?)").bind(`release:${target}`, JSON.stringify(info), tNow).run();
+    }
+    return json({ ok: true, release: info }, 200, { "Cache-Control": "no-store" });
   }
 
   if (path === "/admin/devices" && m === "GET") {

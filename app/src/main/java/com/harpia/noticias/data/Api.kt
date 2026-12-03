@@ -274,10 +274,9 @@ object Api {
             conn.connectTimeout = 12_000
             conn.readTimeout = 20_000
             conn.setRequestProperty("Accept", "application/json")
-            if (path.startsWith("/api/sports/")) {
-                // Placar ao vivo: nunca aceitar resposta guardada em cache no caminho
+            if (path.startsWith("/api/sports/") || path.startsWith("/api/update") || path.startsWith("/api/endpoint")) {
                 conn.useCaches = false
-                conn.setRequestProperty("Cache-Control", "no-cache")
+                conn.setRequestProperty("Cache-Control", "no-cache, no-store")
             }
             if (proToken.isNotBlank()) conn.setRequestProperty("X-Pro-Token", proToken)
             val code = conn.responseCode
@@ -372,6 +371,14 @@ object Api {
                     Store.setWorkerUrl(candidate)
                     return true
                 }
+            }
+        }
+        val defUrl = BuildConfig.WORKER_URL.trim().trimEnd('/')
+        if (defUrl.startsWith("http") && !defUrl.equals(currentBase, ignoreCase = true)) {
+            val probe = fetchJsonAbsolute("$defUrl/api/endpoint")
+            if (probe != null && probe.optBoolean("ok", true)) {
+                Store.setWorkerUrl("")
+                return true
             }
         }
         return false
@@ -694,7 +701,8 @@ object Api {
 
     suspend fun checkUpdate(target: String = "app"): UpdateInfo? {
         val lbl = "${Build.MANUFACTURER} ${Build.MODEL}".trim()
-        val j = get("/api/update?target=${enc(target)}&device_id=${enc(Store.deviceId())}&label=${enc(lbl)}&v=${enc(BuildConfig.VERSION_NAME)}&name=${enc(Store.userName.value)}")
+        val ts = System.currentTimeMillis()
+        val j = get("/api/update?target=${enc(target)}&device_id=${enc(Store.deviceId())}&label=${enc(lbl)}&v=${enc(BuildConfig.VERSION_NAME)}&name=${enc(Store.userName.value)}&_t=$ts")
         val code = j.optInt("version_code", 0)
         val url = j.optString("download_url")
         if (code <= 0 || url.isBlank()) return null

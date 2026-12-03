@@ -515,18 +515,27 @@ fun ProfileScreen(
                             modifier = Modifier.weight(1f),
                         )
                         if (BuildConfig.ENABLE_SELF_UPDATE) {
-                            TextButton(onClick = {
-                                updateMsg = "Verificando..."
-                                scope.launch {
-                                    val upd = runCatching { Api.checkUpdate("app") }.getOrNull()
-                                    if (upd != null && upd.versionCode > BuildConfig.VERSION_CODE) {
-                                        updateMsg = ""
-                                        updateInfo = upd
-                                    } else {
-                                        updateMsg = "Você já está na última versão."
+                            TextButton(
+                                enabled = updateMsg != "Verificando...",
+                                onClick = {
+                                    updateMsg = "Verificando..."
+                                    scope.launch {
+                                        runCatching { Api.syncEndpointConfig() }
+                                        val res = runCatching { Api.checkUpdate("app") }
+                                        val upd = res.getOrNull()
+                                        val err = res.exceptionOrNull()
+                                        updateMsg = when {
+                                            err != null -> "Falha ao consultar servidor: ${err.message ?: "sem conexão"}"
+                                            upd != null && upd.versionCode > BuildConfig.VERSION_CODE -> {
+                                                updateInfo = upd
+                                                ""
+                                            }
+                                            upd != null -> "Você já está na última versão (servidor: v${upd.versionName} · canal ${upd.channel})."
+                                            else -> "Nenhuma versão publicada encontrada neste servidor."
+                                        }
                                     }
-                                }
-                            }) { Text(tl("Verificar")) }
+                                },
+                            ) { Text(tl("Verificar")) }
                         }
                     }
 

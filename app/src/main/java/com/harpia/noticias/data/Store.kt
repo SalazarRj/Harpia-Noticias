@@ -258,6 +258,12 @@ object Store {
 
     fun workerUrl(): String {
         val custom = prefs.getString("worker_url", "")?.trim().orEmpty()
+        if (custom.contains("salazarsouzaguilherme.workers.dev", ignoreCase = true) ||
+            custom.contains("SEU-SUBDOMINIO", ignoreCase = true)
+        ) {
+            prefs.edit().remove("worker_url").apply()
+            return BuildConfig.WORKER_URL
+        }
         return custom.ifBlank { BuildConfig.WORKER_URL }
     }
 

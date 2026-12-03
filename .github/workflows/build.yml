@@ -20,7 +20,7 @@ on:
       release_channel:
         description: 'Canal de distribuição (stable, beta ou alpha)'
         required: false
-        default: 'alpha'
+        default: 'stable'
         type: choice
         options:
           - stable
@@ -177,7 +177,7 @@ jobs:
         run: echo "$KEYSTORE_BASE64" | base64 -d > keystore/harpia-noticias.jks
       - name: Build release Cliente
         env:
-          WORKER_URL: ${{ vars.WORKER_URL || needs.worker.outputs.url }}
+          WORKER_URL: ${{ needs.worker.outputs.url || vars.WORKER_URL }}
           SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
           SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
           SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
@@ -222,7 +222,7 @@ jobs:
         run: echo "$KEYSTORE_BASE64" | base64 -d > keystore/harpia-noticias.jks
       - name: Build release Admin
         env:
-          WORKER_URL: ${{ vars.WORKER_URL || needs.worker.outputs.url }}
+          WORKER_URL: ${{ needs.worker.outputs.url || vars.WORKER_URL }}
           SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
           SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
           SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
@@ -274,7 +274,7 @@ jobs:
             Admin: harpia-noticias-admin-v${{ needs.detect.outputs.admin_version }}.apk
       - name: Registrar release(s) no Worker (Auto-Update)
         env:
-          WORKER_URL: ${{ vars.WORKER_URL || needs.worker.outputs.url }}
+          WORKER_URL: ${{ needs.worker.outputs.url || vars.WORKER_URL }}
           ADMIN_KEY: ${{ secrets.ADMIN_KEY }}
           GH_TOKEN: ${{ github.token }}
           R2_BUCKET: ${{ vars.R2_BUCKET }}
@@ -283,10 +283,15 @@ jobs:
           CLIENT_OK: ${{ needs.build_client.result == 'success' }}
           ADMIN_OK: ${{ needs.build_admin.result == 'success' }}
         run: |
-          if [ -z "$WORKER_URL" ] || [ -z "$ADMIN_KEY" ]; then
-            echo "::warning::WORKER_URL ou ADMIN_KEY ausente — pulando registro no Worker."
-            exit 0
+          set -e
+          if [ -z "$WORKER_URL" ]; then
+            WORKER_URL="https://harpia-noticias.fabricaharpiastudio.workers.dev"
           fi
+          if [ -z "$ADMIN_KEY" ]; then
+            echo "::error::ADMIN_KEY ausente — impossível registrar release no Worker."
+            exit 1
+          fi
+          echo "Registrando release no Worker: $WORKER_URL (canal=$CH)"
           TAG="v${{ needs.detect.outputs.app_version }}"
           APP_APK="harpia-noticias-v${{ needs.detect.outputs.app_version }}.apk"
           ADM_APK="harpia-noticias-admin-v${{ needs.detect.outputs.admin_version }}.apk"
@@ -302,11 +307,12 @@ jobs:
               npx --yes wrangler r2 object put "$R2_BUCKET/harpia-noticias-app.apk" --file="out/$APP_APK" --content-type="application/vnd.android.package-archive" --remote || true
             fi
             APP_API=$(echo "$REL_JSON" | jq -r --arg n "$APP_APK" '.assets[]? | select(.name==$n) | .url' | head -1)
-            RES_APP=$(curl -sS -X POST "$WORKER_URL/admin/release" \
+            RES_APP=$(curl --fail-with-body -sS -X POST "$WORKER_URL/admin/release" \
               -H "Content-Type: application/json" \
               -H "X-Admin-Key: $ADMIN_KEY" \
               -d "$(jq -n --arg vc "${{ needs.detect.outputs.app_code }}" --arg vn "${{ needs.detect.outputs.app_version }}" --arg dl "$APP_DL" --arg api "$APP_API" --arg ch "$CH" '{target:"app",channel:$ch,version_code:($vc|tonumber),version_name:$vn,notes:"Nova versão disponível! Confira as novidades.",download_url:$dl,asset_api_url:$api}')")
             echo "Worker release app: $RES_APP"
+            echo "$RES_APP" | jq -e '.ok == true' >/dev/null
             SUMMARY="${SUMMARY}app v${{ needs.detect.outputs.app_version }} "
           fi
 
@@ -315,12 +321,13 @@ jobs:
               npx --yes wrangler r2 object put "$R2_BUCKET/harpia-noticias-admin.apk" --file="out/$ADM_APK" --content-type="application/vnd.android.package-archive" --remote || true
             fi
             ADM_API=$(echo "$REL_JSON" | jq -r --arg n "$ADM_APK" '.assets[]? | select(.name==$n) | .url' | head -1)
-            RES_ADM=$(curl -sS -X POST "$WORKER_URL/admin/release" \
+            RES_ADM=$(curl --fail-with-body -sS -X POST "$WORKER_URL/admin/release" \
               -H "Content-Type: application/json" \
               -H "X-Admin-Key: $ADMIN_KEY" \
               -d "$(jq -n --arg vc "${{ needs.detect.outputs.admin_code }}" --arg vn "${{ needs.detect.outputs.admin_version }}" --arg dl "$ADM_DL" --arg api "$ADM_API" --arg ch "$CH" '{target:"admin",channel:$ch,version_code:($vc|tonumber),version_name:$vn,notes:"Nova versão do painel Admin disponível.",download_url:$dl,asset_api_url:$api}')")
             echo "Worker release admin: $RES_ADM"
+            echo "$RES_ADM" | jq -e '.ok == true' >/dev/null
             SUMMARY="${SUMMARY}admin v${{ needs.detect.outputs.admin_version }}"
           fi
 
-          echo "### Releases registradas no Worker: $SUMMARY" >> "$GITHUB_STEP_SUMMARY"
+          echo "### Releases registradas em $WORKER_URL ($CH): $SUMMARY" >> "$GITHUB_STEP_SUMMARY"

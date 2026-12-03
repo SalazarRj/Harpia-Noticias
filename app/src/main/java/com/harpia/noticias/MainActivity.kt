@@ -345,11 +345,13 @@ private fun NewsRoot(deepIntent: Intent?, onDeepIntentConsumed: () -> Unit) {
             requestStartupPerms(askLocation = true)
         }
         val switchedServer = runCatching { Api.syncEndpointConfig() }.getOrDefault(false)
-        runCatching { Api.pingDevice() }
         if (switchedServer) reloadHome()
+        launch { runCatching { Api.pingDevice() } }
         if (BuildConfig.ENABLE_SELF_UPDATE) {
-            val upd = runCatching { Api.checkUpdate("app") }.getOrNull()
-            if (upd != null && upd.versionCode > BuildConfig.VERSION_CODE) updateInfo = upd
+            launch {
+                val upd = runCatching { Api.checkUpdate("app") }.getOrNull()
+                if (upd != null && upd.versionCode > BuildConfig.VERSION_CODE) updateInfo = upd
+            }
         }
         runCatching { Store.proConfig.value = Api.proConfig() }
         runCatching { val cats = Api.activeCategories(); if (cats.isNotEmpty()) Store.dynamicCategories.value = cats }
