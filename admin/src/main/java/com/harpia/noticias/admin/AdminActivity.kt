@@ -583,7 +583,7 @@ private fun ServerRoutingPanel(snack: (String) -> Unit) {
         )
         Spacer(Modifier.height(6.dp))
         Text(
-            "Modelo do JSON público: {"worker_url": "https://seu-worker.workers.dev"}",
+            "Modelo do JSON público: {\"worker_url\": \"https://seu-worker.workers.dev\"}",
             color = AdminColors.muted,
             fontSize = 11.sp,
         )

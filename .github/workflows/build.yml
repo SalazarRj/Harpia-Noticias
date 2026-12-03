@@ -1,4 +1,4 @@
-name: Deploy Worker + Build APKs (Multipipe)
+name: Deploy Worker + Build APKs (Multipipe Inteligente)
 
 on:
   push:
@@ -6,6 +6,17 @@ on:
     paths-ignore: ["**.md"]
   workflow_dispatch:
     inputs:
+      target:
+        description: 'O que compilar/publicar'
+        required: false
+        default: 'all'
+        type: choice
+        options:
+          - all
+          - auto
+          - worker
+          - client
+          - admin
       release_channel:
         description: 'Canal de distribuição (stable, beta ou alpha)'
         required: false
@@ -20,9 +31,81 @@ permissions:
   contents: write
 
 jobs:
+  detect:
+    name: Pipe 0 · Detectar Alterações
+    runs-on: ubuntu-latest
+    outputs:
+      run_worker: ${{ steps.chg.outputs.run_worker }}
+      run_client: ${{ steps.chg.outputs.run_client }}
+      run_admin: ${{ steps.chg.outputs.run_admin }}
+      app_version: ${{ steps.chg.outputs.app_version }}
+      app_code: ${{ steps.chg.outputs.app_code }}
+      admin_version: ${{ steps.chg.outputs.admin_version }}
+      admin_code: ${{ steps.chg.outputs.admin_code }}
+      channel: ${{ steps.chg.outputs.channel }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: Identificar módulos alterados e versões
+        id: chg
+        env:
+          HAS_WORKER_VAR: ${{ vars.WORKER_URL != '' }}
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TARGET: ${{ github.event.inputs.target }}
+          INPUT_CHANNEL: ${{ github.event.inputs.release_channel }}
+        run: |
+          APP_V="$(grep '^APP_VERSION_NAME=' gradle.properties | cut -d= -f2 | tr -d '\r')"
+          APP_C="$(grep '^APP_VERSION_CODE=' gradle.properties | cut -d= -f2 | tr -d '\r')"
+          ADM_V="$(grep '^ADMIN_VERSION_NAME=' gradle.properties | cut -d= -f2 | tr -d '\r')"
+          ADM_C="$(grep '^ADMIN_VERSION_CODE=' gradle.properties | cut -d= -f2 | tr -d '\r')"
+          CH="$INPUT_CHANNEL"
+          if [ -z "$CH" ]; then CH="$(grep '^RELEASE_CHANNEL=' gradle.properties | cut -d= -f2 | tr -d '\r' || echo alpha)"; fi
+          echo "app_version=$APP_V" >> "$GITHUB_OUTPUT"
+          echo "app_code=$APP_C" >> "$GITHUB_OUTPUT"
+          echo "admin_version=$ADM_V" >> "$GITHUB_OUTPUT"
+          echo "admin_code=$ADM_C" >> "$GITHUB_OUTPUT"
+          echo "channel=${CH:-alpha}" >> "$GITHUB_OUTPUT"
+
+          RUN_W="false"
+          RUN_C="false"
+          RUN_A="false"
+
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$INPUT_TARGET" != "auto" ]; then
+            case "$INPUT_TARGET" in
+              worker) RUN_W="true" ;;
+              client) RUN_C="true" ;;
+              admin)  RUN_A="true" ;;
+              *)      RUN_W="true"; RUN_C="true"; RUN_A="true" ;;
+            esac
+          else
+            CHANGED="$(git diff --name-only HEAD~1 HEAD 2>/dev/null || echo 'ALL')"
+            echo "Arquivos alterados:"
+            echo "$CHANGED"
+            if echo "$CHANGED" | grep -qE '^ALL$'; then
+              RUN_W="true"; RUN_C="true"; RUN_A="true"
+            else
+              if echo "$CHANGED" | grep -qE '^worker/'; then RUN_W="true"; fi
+              if echo "$CHANGED" | grep -qE '^(app/|gradle\.properties$|build\.gradle\.kts$|settings\.gradle\.kts$|keystore/)'; then RUN_C="true"; fi
+              if echo "$CHANGED" | grep -qE '^(admin/|gradle\.properties$|build\.gradle\.kts$|settings\.gradle\.kts$|keystore/)'; then RUN_A="true"; fi
+            fi
+          fi
+
+          # Se WORKER_URL não estiver salvo em Repository Variables, roda Worker (15s) para fornecer a URL aos APKs
+          if [ "$HAS_WORKER_VAR" != "true" ] && { [ "$RUN_C" = "true" ] || [ "$RUN_A" = "true" ]; }; then
+            RUN_W="true"
+          fi
+
+          echo "run_worker=$RUN_W" >> "$GITHUB_OUTPUT"
+          echo "run_client=$RUN_C" >> "$GITHUB_OUTPUT"
+          echo "run_admin=$RUN_A" >> "$GITHUB_OUTPUT"
+          echo "### Plano do Build: Worker=$RUN_W | Cliente=$RUN_C (v$APP_V) | Admin=$RUN_A (v$ADM_V)" >> "$GITHUB_STEP_SUMMARY"
+
   worker:
     name: Pipe 1 · Worker (Cloudflare)
     runs-on: ubuntu-latest
+    needs: detect
+    if: needs.detect.outputs.run_worker == 'true'
     outputs:
       url: ${{ steps.deploy.outputs.url }}
     env:
@@ -78,12 +161,8 @@ jobs:
   build_client:
     name: Pipe 2 · APK Cliente
     runs-on: ubuntu-latest
-    needs: worker
-    if: always()
-    outputs:
-      version_name: ${{ steps.v.outputs.app }}
-      version_code: ${{ steps.v.outputs.app_code }}
-      channel: ${{ steps.v.outputs.channel }}
+    needs: [detect, worker]
+    if: always() && needs.detect.outputs.run_client == 'true'
     env:
       KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
     steps:
@@ -96,14 +175,6 @@ jobs:
       - name: Keystore do secret (opcional)
         if: env.KEYSTORE_BASE64 != ''
         run: echo "$KEYSTORE_BASE64" | base64 -d > keystore/harpia-noticias.jks
-      - name: Versão Cliente
-        id: v
-        run: |
-          echo "app=$(grep '^APP_VERSION_NAME=' gradle.properties | cut -d= -f2 | tr -d '\r')" >> "$GITHUB_OUTPUT"
-          echo "app_code=$(grep '^APP_VERSION_CODE=' gradle.properties | cut -d= -f2 | tr -d '\r')" >> "$GITHUB_OUTPUT"
-          CH="${{ github.event.inputs.release_channel }}"
-          if [ -z "$CH" ]; then CH="$(grep '^RELEASE_CHANNEL=' gradle.properties | cut -d= -f2 | tr -d '\r' || echo alpha)"; fi
-          echo "channel=${CH:-stable}" >> "$GITHUB_OUTPUT"
       - name: Build release Cliente
         env:
           WORKER_URL: ${{ vars.WORKER_URL || needs.worker.outputs.url }}
@@ -115,8 +186,8 @@ jobs:
           set -o pipefail
           ./gradlew --no-daemon --console=plain :app:assembleDirectApkRelease :app:bundlePlayStoreRelease 2>&1 | tee build-client.log
           mkdir -p out out-play
-          cp app/build/outputs/apk/directApk/release/app-directApk-release.apk "out/harpia-noticias-v${{ steps.v.outputs.app }}.apk"
-          cp app/build/outputs/bundle/playStoreRelease/app-playStore-release.aab "out-play/harpia-noticias-playstore-v${{ steps.v.outputs.app }}.aab"
+          cp app/build/outputs/apk/directApk/release/app-directApk-release.apk "out/harpia-noticias-v${{ needs.detect.outputs.app_version }}.apk"
+          cp app/build/outputs/bundle/playStoreRelease/app-playStore-release.aab "out-play/harpia-noticias-playstore-v${{ needs.detect.outputs.app_version }}.aab"
       - name: Upload log em caso de erro
         if: failure()
         uses: actions/upload-artifact@v4
@@ -135,11 +206,8 @@ jobs:
   build_admin:
     name: Pipe 3 · APK Admin
     runs-on: ubuntu-latest
-    needs: worker
-    if: always()
-    outputs:
-      version_name: ${{ steps.v.outputs.adm }}
-      version_code: ${{ steps.v.outputs.adm_code }}
+    needs: [detect, worker]
+    if: always() && needs.detect.outputs.run_admin == 'true'
     env:
       KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
     steps:
@@ -152,11 +220,6 @@ jobs:
       - name: Keystore do secret (opcional)
         if: env.KEYSTORE_BASE64 != ''
         run: echo "$KEYSTORE_BASE64" | base64 -d > keystore/harpia-noticias.jks
-      - name: Versão Admin
-        id: v
-        run: |
-          echo "adm=$(grep '^ADMIN_VERSION_NAME=' gradle.properties | cut -d= -f2 | tr -d '\r')" >> "$GITHUB_OUTPUT"
-          echo "adm_code=$(grep '^ADMIN_VERSION_CODE=' gradle.properties | cut -d= -f2 | tr -d '\r')" >> "$GITHUB_OUTPUT"
       - name: Build release Admin
         env:
           WORKER_URL: ${{ vars.WORKER_URL || needs.worker.outputs.url }}
@@ -168,7 +231,7 @@ jobs:
           set -o pipefail
           ./gradlew --no-daemon --console=plain :admin:assembleRelease 2>&1 | tee build-admin.log
           mkdir -p out
-          cp admin/build/outputs/apk/release/admin-release.apk "out/harpia-noticias-admin-v${{ steps.v.outputs.adm }}.apk"
+          cp admin/build/outputs/apk/release/admin-release.apk "out/harpia-noticias-admin-v${{ needs.detect.outputs.admin_version }}.apk"
       - name: Upload log em caso de erro
         if: failure()
         uses: actions/upload-artifact@v4
@@ -183,29 +246,33 @@ jobs:
   release:
     name: Pipe 4 · Release + Auto-Update Worker
     runs-on: ubuntu-latest
-    needs: [worker, build_client, build_admin]
-    if: needs.build_client.result == 'success' && needs.build_admin.result == 'success'
+    needs: [detect, worker, build_client, build_admin]
+    if: always() && (needs.build_client.result == 'success' || needs.build_admin.result == 'success')
     steps:
-      - uses: actions/download-artifact@v4
+      - name: Baixar APK Cliente (se compilado)
+        if: needs.build_client.result == 'success'
+        uses: actions/download-artifact@v4
         with:
           name: apk-cliente
           path: out
-      - uses: actions/download-artifact@v4
+      - name: Baixar APK Admin (se compilado)
+        if: needs.build_admin.result == 'success'
+        uses: actions/download-artifact@v4
         with:
           name: apk-admin
           path: out
-      - name: Publicar GitHub Release
+      - name: Publicar GitHub Release (incremental)
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v${{ needs.build_client.outputs.version_name }}
-          name: Harpia Notícias v${{ needs.build_client.outputs.version_name }} (admin v${{ needs.build_admin.outputs.version_name }})
+          tag_name: v${{ needs.detect.outputs.app_version }}
+          name: Harpia Notícias v${{ needs.detect.outputs.app_version }} (admin v${{ needs.detect.outputs.admin_version }})
           files: out/*.apk
-          make_latest: ${{ needs.build_client.outputs.channel == 'stable' }}
-          prerelease: ${{ needs.build_client.outputs.channel != 'stable' }}
+          make_latest: ${{ needs.detect.outputs.channel == 'stable' }}
+          prerelease: ${{ needs.detect.outputs.channel != 'stable' }}
           body: |
-            App: harpia-noticias-v${{ needs.build_client.outputs.version_name }}.apk
-            Admin: harpia-noticias-admin-v${{ needs.build_admin.outputs.version_name }}.apk
-      - name: Registrar release no Worker (Auto-Update)
+            App: harpia-noticias-v${{ needs.detect.outputs.app_version }}.apk
+            Admin: harpia-noticias-admin-v${{ needs.detect.outputs.admin_version }}.apk
+      - name: Registrar release(s) no Worker (Auto-Update)
         env:
           WORKER_URL: ${{ vars.WORKER_URL || needs.worker.outputs.url }}
           ADMIN_KEY: ${{ secrets.ADMIN_KEY }}
@@ -213,36 +280,47 @@ jobs:
           R2_BUCKET: ${{ vars.R2_BUCKET }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLIENT_OK: ${{ needs.build_client.result == 'success' }}
+          ADMIN_OK: ${{ needs.build_admin.result == 'success' }}
         run: |
           if [ -z "$WORKER_URL" ] || [ -z "$ADMIN_KEY" ]; then
             echo "::warning::WORKER_URL ou ADMIN_KEY ausente — pulando registro no Worker."
             exit 0
           fi
-          TAG="v${{ needs.build_client.outputs.version_name }}"
-          APP_APK="harpia-noticias-v${{ needs.build_client.outputs.version_name }}.apk"
-          ADM_APK="harpia-noticias-admin-v${{ needs.build_admin.outputs.version_name }}.apk"
+          TAG="v${{ needs.detect.outputs.app_version }}"
+          APP_APK="harpia-noticias-v${{ needs.detect.outputs.app_version }}.apk"
+          ADM_APK="harpia-noticias-admin-v${{ needs.detect.outputs.admin_version }}.apk"
           APP_DL="https://github.com/${{ github.repository }}/releases/download/$TAG/$APP_APK"
           ADM_DL="https://github.com/${{ github.repository }}/releases/download/$TAG/$ADM_APK"
 
-          if [ -n "$R2_BUCKET" ] && [ -n "$CLOUDFLARE_API_TOKEN" ]; then
-            npx --yes wrangler r2 object put "$R2_BUCKET/harpia-noticias-app.apk" --file="out/$APP_APK" --content-type="application/vnd.android.package-archive" --remote || true
-            npx --yes wrangler r2 object put "$R2_BUCKET/harpia-noticias-admin.apk" --file="out/$ADM_APK" --content-type="application/vnd.android.package-archive" --remote || true
+          REL_JSON=$(curl -s -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/${{ github.repository }}/releases/tags/$TAG" || true)
+          CH="${{ needs.detect.outputs.channel || 'alpha' }}"
+          SUMMARY=""
+
+          if [ "$CLIENT_OK" = "true" ]; then
+            if [ -n "$R2_BUCKET" ] && [ -n "$CLOUDFLARE_API_TOKEN" ]; then
+              npx --yes wrangler r2 object put "$R2_BUCKET/harpia-noticias-app.apk" --file="out/$APP_APK" --content-type="application/vnd.android.package-archive" --remote || true
+            fi
+            APP_API=$(echo "$REL_JSON" | jq -r --arg n "$APP_APK" '.assets[]? | select(.name==$n) | .url' | head -1)
+            RES_APP=$(curl -sS -X POST "$WORKER_URL/admin/release" \
+              -H "Content-Type: application/json" \
+              -H "X-Admin-Key: $ADMIN_KEY" \
+              -d "$(jq -n --arg vc "${{ needs.detect.outputs.app_code }}" --arg vn "${{ needs.detect.outputs.app_version }}" --arg dl "$APP_DL" --arg api "$APP_API" --arg ch "$CH" '{target:"app",channel:$ch,version_code:($vc|tonumber),version_name:$vn,notes:"Nova versão disponível! Confira as novidades.",download_url:$dl,asset_api_url:$api}')")
+            echo "Worker release app: $RES_APP"
+            SUMMARY="${SUMMARY}app v${{ needs.detect.outputs.app_version }} "
           fi
 
-          REL_JSON=$(curl -s -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/${{ github.repository }}/releases/tags/$TAG" || true)
-          APP_API=$(echo "$REL_JSON" | jq -r --arg n "$APP_APK" '.assets[]? | select(.name==$n) | .url' | head -1)
-          ADM_API=$(echo "$REL_JSON" | jq -r --arg n "$ADM_APK" '.assets[]? | select(.name==$n) | .url' | head -1)
+          if [ "$ADMIN_OK" = "true" ]; then
+            if [ -n "$R2_BUCKET" ] && [ -n "$CLOUDFLARE_API_TOKEN" ]; then
+              npx --yes wrangler r2 object put "$R2_BUCKET/harpia-noticias-admin.apk" --file="out/$ADM_APK" --content-type="application/vnd.android.package-archive" --remote || true
+            fi
+            ADM_API=$(echo "$REL_JSON" | jq -r --arg n "$ADM_APK" '.assets[]? | select(.name==$n) | .url' | head -1)
+            RES_ADM=$(curl -sS -X POST "$WORKER_URL/admin/release" \
+              -H "Content-Type: application/json" \
+              -H "X-Admin-Key: $ADMIN_KEY" \
+              -d "$(jq -n --arg vc "${{ needs.detect.outputs.admin_code }}" --arg vn "${{ needs.detect.outputs.admin_version }}" --arg dl "$ADM_DL" --arg api "$ADM_API" --arg ch "$CH" '{target:"admin",channel:$ch,version_code:($vc|tonumber),version_name:$vn,notes:"Nova versão do painel Admin disponível.",download_url:$dl,asset_api_url:$api}')")
+            echo "Worker release admin: $RES_ADM"
+            SUMMARY="${SUMMARY}admin v${{ needs.detect.outputs.admin_version }}"
+          fi
 
-          CH="${{ needs.build_client.outputs.channel || 'alpha' }}"
-          RES_APP=$(curl -sS -X POST "$WORKER_URL/admin/release" \
-            -H "Content-Type: application/json" \
-            -H "X-Admin-Key: $ADMIN_KEY" \
-            -d "$(jq -n --arg vc "${{ needs.build_client.outputs.version_code }}" --arg vn "${{ needs.build_client.outputs.version_name }}" --arg dl "$APP_DL" --arg api "$APP_API" --arg ch "$CH" '{target:"app",channel:$ch,version_code:($vc|tonumber),version_name:$vn,notes:"Nova versão disponível! Confira as novidades.",download_url:$dl,asset_api_url:$api}')")
-          echo "Worker release app: $RES_APP"
-
-          RES_ADM=$(curl -sS -X POST "$WORKER_URL/admin/release" \
-            -H "Content-Type: application/json" \
-            -H "X-Admin-Key: $ADMIN_KEY" \
-            -d "$(jq -n --arg vc "${{ needs.build_admin.outputs.version_code }}" --arg vn "${{ needs.build_admin.outputs.version_name }}" --arg dl "$ADM_DL" --arg api "$ADM_API" --arg ch "$CH" '{target:"admin",channel:$ch,version_code:($vc|tonumber),version_name:$vn,notes:"Nova versão do painel Admin disponível.",download_url:$dl,asset_api_url:$api}')")
-          echo "Worker release admin: $RES_ADM"
-          echo "### Releases registradas no Worker: app v${{ needs.build_client.outputs.version_name }} | admin v${{ needs.build_admin.outputs.version_name }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "### Releases registradas no Worker: $SUMMARY" >> "$GITHUB_STEP_SUMMARY"
