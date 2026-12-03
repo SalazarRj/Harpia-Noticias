@@ -109,6 +109,7 @@ fun ArticleReaderScreen(
     val speeds = listOf(1.0f, 1.25f, 1.5f, 2.0f)
 
     var ttsRef by remember { mutableStateOf<TextToSpeech?>(null) }
+    var showVoicePicker by remember { mutableStateOf(false) }
     var mediaPlayerRef by remember { mutableStateOf<MediaPlayer?>(null) }
     // v0.17 — voz natural trecho a trecho (com cache e pré-carregamento)
     val narrator = remember { NarrationPlayer(context, scope) }
@@ -121,22 +122,7 @@ fun ArticleReaderScreen(
     }
 
     fun selectBestGoogleVoice(engine: TextToSpeech, gender: String) {
-        runCatching {
-            val ptVoices = engine.voices.orEmpty().filter {
-                it.locale.language.equals(I18n.ttsLocale().language, true)
-            }
-            if (ptVoices.isEmpty()) return
-            // Prefer neural/network or highest quality voices; distinguish male/female hints in Google TTS names
-            val sorted = ptVoices.sortedByDescending { v ->
-                var score = v.quality
-                val n = v.name.lowercase()
-                if (!v.isNetworkConnectionRequired) score += 20
-                if (gender == "male" && (n.contains("-ptd-") || n.contains("-pte-") || n.contains("male") || n.contains("b-"))) score += 150
-                if (gender == "female" && (n.contains("-pta-") || n.contains("-ptc-") || n.contains("female") || n.contains("a-"))) score += 150
-                score
-            }
-            engine.voice = sorted.first()
-        }
+        applySavedOrBestVoice(engine, gender)
     }
 
     fun stopSpeech(hideBar: Boolean = false) {
@@ -251,6 +237,16 @@ fun ArticleReaderScreen(
             isOffline = cached != null
         }
         loading = false
+    }
+
+    if (showVoicePicker) {
+        VoicePickerDialog(
+            tts = ttsRef,
+            onDismiss = { showVoicePicker = false },
+            onSelected = {
+                if (speaking && !usingNeural) speakLocalFrom(currentChunk, speechRate, Store.ttsVoiceGender.value)
+            },
+        )
     }
 
     Scaffold(
@@ -368,13 +364,9 @@ fun ArticleReaderScreen(
                                 )
                             }
                             FilterChip(
-                                selected = voiceGender == "male",
-                                onClick = {
-                                    val nextG = if (voiceGender == "male") "female" else "male"
-                                    Store.setTtsVoiceGender(nextG)
-                                    if (speaking) speakFrom(currentChunk, speechRate, nextG)
-                                },
-                                label = { Text(if (voiceGender == "male") tl("Masc") else tl("Fem"), fontSize = 11.sp, fontWeight = FontWeight.SemiBold) },
+                                selected = Store.preferredVoiceName.value.isNotBlank(),
+                                onClick = { showVoicePicker = true },
+                                label = { Text("🎙️ " + tl("Voz"), fontSize = 11.sp, fontWeight = FontWeight.SemiBold) },
                                 shape = RoundedCornerShape(50),
                             )
                             Spacer(Modifier.width(4.dp))

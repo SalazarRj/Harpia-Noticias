@@ -105,6 +105,7 @@ object Store {
     // v0.21 — Modo Secador e som personalizado de gols
     val jinxTeams = mutableStateOf<Set<String>>(emptySet())
     val goalSoundMode = mutableStateOf("cheer")
+    val preferredVoiceName = mutableStateOf("")
     val teamBadges = mutableStateOf<Map<String, String>>(emptyMap())
     val manualCity = mutableStateOf("")
     val savedCities = mutableStateListOf<SavedCity>()
@@ -211,6 +212,7 @@ object Store {
         appLang.value = prefs.getString("app_lang", "auto").orEmpty().ifBlank { "auto" }
         jinxTeams.value = prefs.getStringSet("jinx_teams", emptySet())?.toSet().orEmpty()
         goalSoundMode.value = prefs.getString("goal_sound_mode", "cheer").orEmpty().ifBlank { "cheer" }
+        preferredVoiceName.value = prefs.getString("tts_voice_name", "").orEmpty()
         updateChannel.value = prefs.getString("update_channel", "stable").orEmpty().ifBlank { "stable" }
         selectedLeagues.value = prefs.getStringSet("selected_leagues", null)?.toSet()?.takeIf { it.isNotEmpty() } ?: ALL_LEAGUES.map { it.first }.toSet()
         ttsVoiceGender.value = prefs.getString("tts_voice_gender", "female").orEmpty().ifBlank { "female" }
@@ -690,6 +692,11 @@ object Store {
         val norm = if (mode in listOf("cheer", "whistle", "default")) mode else "cheer"
         goalSoundMode.value = norm
         prefs.edit().putString("goal_sound_mode", norm).apply()
+    }
+
+    fun setPreferredVoiceName(name: String) {
+        preferredVoiceName.value = name.trim()
+        prefs.edit().putString("tts_voice_name", name.trim()).apply()
     }
 
     fun saveTeamBadges(newBadges: Map<String, String>) {

@@ -99,6 +99,7 @@ fun RoundPanelScreen(
     val context = LocalContext.current
     var soundOn by remember { mutableStateOf(true) }
     var tableExpanded by remember { mutableStateOf(false) }
+    var showFinished by remember { mutableStateOf(false) }
     var showJinxDialog by remember { mutableStateOf(false) }
     var matches by remember { mutableStateOf<List<SportMatch>>(emptyList()) }
     var activeLeague by remember { mutableStateOf(initialLeague?.ifBlank { null } ?: "") }
@@ -221,9 +222,10 @@ fun RoundPanelScreen(
     }
     val leagueMatches = remember(matches, activeLeague) {
         val inLeague = matches.filter { it.leagueSlug == activeLeague }
-        val liveOnly = inLeague.filter { it.state == "in" }
-        if (liveOnly.isNotEmpty()) liveOnly else inLeague.ifEmpty { matches.filter { it.state == "in" }.ifEmpty { matches.take(8) } }
+        inLeague.ifEmpty { matches.filter { it.state == "in" }.ifEmpty { matches.take(10) } }
     }
+    val activeMatches = remember(leagueMatches) { leagueMatches.filter { it.state != "post" } }
+    val finishedMatches = remember(leagueMatches) { leagueMatches.filter { it.state == "post" } }
     val leagueTitle = standings?.label?.ifBlank { null }
         ?: liveLeagues.firstOrNull { it.first == activeLeague }?.second
         ?: tl("Painel da Rodada")
@@ -415,7 +417,7 @@ fun RoundPanelScreen(
                             }
                         }
                     } else {
-                        items(leagueMatches, key = { it.id }) { m ->
+                        items(activeMatches, key = { it.id }) { m ->
                             val fl = goalFlashes[m.id]?.takeIf { (nowMs - it.atMs) in 0..15_000L }
                             RoundPanelMatchCard(
                                 m = m,
@@ -426,6 +428,45 @@ fun RoundPanelScreen(
                                 onClick = { onOpenMatch(m) },
                                 modifier = Modifier.animateItem(),
                             )
+                        }
+                        if (finishedMatches.isNotEmpty()) {
+                            val expandedFin = showFinished || activeMatches.isEmpty()
+                            item(key = "finished_header") {
+                                Surface(
+                                    onClick = { showFinished = !expandedFin },
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = LocalNewsColors.current.card.copy(alpha = 0.75f),
+                                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Row(
+                                        Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            "Encerrados (${finishedMatches.size})",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        Text(if (expandedFin) "▴" else "▾", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                            if (expandedFin) {
+                                items(finishedMatches, key = { "fin_" + it.id }) { m ->
+                                    RoundPanelMatchCard(
+                                        m = m,
+                                        flash = null,
+                                        compact = tableExpanded,
+                                        homeJinxed = Store.isJinxing(m.home),
+                                        awayJinxed = Store.isJinxing(m.away),
+                                        onClick = { onOpenMatch(m) },
+                                        modifier = Modifier.alpha(0.82f).animateItem(),
+                                    )
+                                }
+                            }
                         }
                     }
                 }

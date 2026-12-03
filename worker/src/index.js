@@ -4,7 +4,7 @@
 
 import { parseFeed } from "./rss.js";
 
-const VERSION = "0.22";
+const VERSION = "0.23";
 const CATEGORIES = ["Brasil", "Economia", "Mercados", "Futebol", "F1", "Esportes", "Mundo", "Tecnologia", "Cinema", "Entretenimento", "Games", "Ciência & Saúde", "Carros", "Música", "Geral"];
 const SPORT_CATEGORIES = ["Futebol", "F1", "Esportes"];
 const FINANCE_CATEGORIES = ["Economia", "Mercados"];
@@ -990,8 +990,18 @@ async function getLeagueStandings(env, slug) {
   if (!info) return { league: slug, label: slug, rows: [], zones: [], rules: null };
   const key = `sports:standings:${slug}:v2`;
   const cached = await kvGet(env, key);
-  // tabela cheia: 30 min; campeonato sem tabela (mata-mata, entre temporadas): 6 h, para não consultar o ESPN a cada pedido
-  if (cached && now() - cached.updated_at < ((cached.value?.rows?.length || 0) > 0 ? 30 * 60e3 : 6 * 3600e3)) {
+  // tabela cheia: 30 min (ou 2 min se houve jogo recém-encerrado nas últimas 5h); sem tabela: 6 h
+  let hasRecentPost = false;
+  try {
+    const sbCheck = await kvGet(env, `sports:sb:${slug}:v1`);
+    hasRecentPost = (sbCheck?.value?.events || []).some((e) => {
+      if (e.state !== "post") return false;
+      const ms = Date.parse(e.date || "");
+      return !Number.isNaN(ms) && now() - ms < 5 * 3600e3;
+    });
+  } catch (_) {}
+  const stTtl = (cached?.value?.rows?.length || 0) > 0 ? (hasRecentPost ? 2 * 60e3 : 30 * 60e3) : 6 * 3600e3;
+  if (cached && now() - cached.updated_at < stTtl) {
     return await applyLiveStandings(env, slug, cached.value);
   }
 
@@ -1090,8 +1100,44 @@ async function applyLiveStandings(env, slug, base) {
   } catch (_) {
     return { ...base, live: false };
   }
-  const liveGames = (board?.events || []).filter((e) => e.state === "in");
-  if (!liveGames.length) {
+  const allEvents = board?.events || [];
+  const liveGames = allEvents.filter((e) => e.state === "in");
+  const recentPostGames = allEvents.filter((e) => {
+    if (e.state !== "post") return false;
+    const ms = Date.parse(e.date || "");
+    return !Number.isNaN(ms) && now() - ms < 5 * 3600e3;
+  });
+
+  const roundBaseKey = `sports:round_base:${slug}:v1`;
+  let roundBase = null;
+  try {
+    const rb = await kvGet(env, roundBaseKey);
+    if (rb && now() - rb.updated_at < 6 * 3600e3) roundBase = rb.value;
+  } catch (_) {}
+
+  if (liveGames.length && !roundBase) {
+    roundBase = {};
+    for (const r of base.rows) {
+      if (r.team_id) roundBase[String(r.team_id)] = Number(r.played || 0);
+    }
+    try { await kvSet(env, roundBaseKey, roundBase); } catch (_) {}
+  }
+
+  const pendingGames = [...liveGames];
+  if (roundBase && recentPostGames.length) {
+    for (const g of recentPostGames) {
+      const hBase = roundBase[String(g.home_id)];
+      const aBase = roundBase[String(g.away_id)];
+      const hRowBase = base.rows.find((r) => String(r.team_id) === String(g.home_id));
+      const aRowBase = base.rows.find((r) => String(r.team_id) === String(g.away_id));
+      const notCountedYet =
+        (hBase != null && hRowBase && Number(hRowBase.played || 0) <= hBase) ||
+        (aBase != null && aRowBase && Number(aRowBase.played || 0) <= aBase);
+      if (notCountedYet) pendingGames.push(g);
+    }
+  }
+
+  if (!pendingGames.length) {
     return { ...base, live: false, rows: base.rows.map((r) => ({ ...r, delta: 0, live: false, live_result: "" })) };
   }
 
@@ -1117,7 +1163,7 @@ async function applyLiveStandings(env, slug, base) {
   };
 
   let applied = 0;
-  for (const g of liveGames) {
+  for (const g of pendingGames) {
     const hRow = findRow(g.home_id, g.home);
     const aRow = findRow(g.away_id, g.away);
     if (!hRow && !aRow) continue;
@@ -1171,7 +1217,7 @@ async function applyLiveStandings(env, slug, base) {
       zone_color: z.zone_color,
     };
   });
-  return { ...base, live: true, rows, updated_at: now() };
+  return { ...base, live: liveGames.length > 0, rows, updated_at: now() };
 }
 
 function standingsCatalogPublic() {

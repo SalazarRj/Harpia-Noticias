@@ -133,6 +133,7 @@ fun DailyAudioScreen(lat: Double?, lon: Double?, onBack: () -> Unit, onPro: () -
     var tts by remember { mutableStateOf<TextToSpeech?>(null) }
     var ttsReady by remember { mutableStateOf(false) }
     var usingDeviceVoice by remember { mutableStateOf(false) }
+    var showVoicePicker by remember { mutableStateOf(false) }
     var downloading by remember { mutableStateOf(false) }
     var downloaded by remember { mutableIntStateOf(0) }
     val waits = remember { ConcurrentHashMap<String, CompletableDeferred<Unit>>() }
@@ -163,6 +164,7 @@ fun DailyAudioScreen(lat: Double?, lon: Double?, onBack: () -> Unit, onPro: () -
         val listener = TextToSpeech.OnInitListener { st ->
             if (st == TextToSpeech.SUCCESS) {
                 engine?.language = I18n.ttsLocale()
+                applySavedOrBestVoice(engine)
                 engine?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(utteranceId: String?) {}
                     override fun onDone(utteranceId: String?) { utteranceId?.let { waits.remove(it)?.complete(Unit) } }
@@ -198,6 +200,7 @@ fun DailyAudioScreen(lat: Double?, lon: Double?, onBack: () -> Unit, onPro: () -
         if (!ttsReady) return
         val d = CompletableDeferred<Unit>()
         waits[id] = d
+        applySavedOrBestVoice(engine)
         engine.setSpeechRate(1.0f)
         engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, id)
         d.await()
@@ -253,6 +256,16 @@ fun DailyAudioScreen(lat: Double?, lon: Double?, onBack: () -> Unit, onPro: () -
         }
     }
 
+    if (showVoicePicker) {
+        VoicePickerDialog(
+            tts = tts,
+            onDismiss = { showVoicePicker = false },
+            onSelected = {
+                if (localPlaying) playLocalFrom(current.coerceAtLeast(0))
+            },
+        )
+    }
+
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
@@ -275,12 +288,20 @@ fun DailyAudioScreen(lat: Double?, lon: Double?, onBack: () -> Unit, onPro: () -
                         if (loading) {
                             CircularProgressIndicator()
                         } else {
-                            FilledIconButton(
-                                onClick = { if (playing) stop() else playFrom(if (shownIndex in texts.indices) shownIndex else 0) },
-                                enabled = texts.isNotEmpty(),
-                                modifier = Modifier.size(68.dp),
-                            ) {
-                                Icon(if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (playing) "Pausar" else "Ouvir", Modifier.size(36.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                FilledIconButton(
+                                    onClick = { if (playing) stop() else playFrom(if (shownIndex in texts.indices) shownIndex else 0) },
+                                    enabled = texts.isNotEmpty(),
+                                    modifier = Modifier.size(68.dp),
+                                ) {
+                                    Icon(if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (playing) "Pausar" else "Ouvir", Modifier.size(36.dp))
+                                }
+                                FilterChip(
+                                    selected = Store.preferredVoiceName.value.isNotBlank(),
+                                    onClick = { showVoicePicker = true },
+                                    label = { Text("🎙️ " + tl("Voz"), fontSize = 12.sp, fontWeight = FontWeight.SemiBold) },
+                                    shape = RoundedCornerShape(50),
+                                )
                             }
                             Text(
                                 (if (usingDeviceVoice) "Voz do aparelho (voz natural indisponível agora)" else "Voz natural") +
