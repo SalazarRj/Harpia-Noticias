@@ -114,9 +114,15 @@ fun MatchDetailScreen(
     // v0.14 — classificação do campeonato no fim da tela
     var table by remember { mutableStateOf<StandingsData?>(null) }
     var showAllTables by remember { mutableStateOf(false) }
-    LaunchedEffect(match.leagueSlug) {
+    LaunchedEffect(match.leagueSlug, match.state) {
         val slug = match.leagueSlug.ifBlank { "bra.1" }
-        table = runCatching { Api.standings(slug) }.getOrNull()?.takeIf { it.rows.isNotEmpty() }
+        while (true) {
+            val fresh = runCatching { Api.standings(slug) }.getOrNull()?.takeIf { it.rows.isNotEmpty() }
+            if (fresh != null) table = fresh
+            val keepLive = fresh?.live == true || detail?.state == "in" || match.state == "in"
+            if (!keepLive) break
+            delay(15_000L)
+        }
     }
     if (showAllTables) {
         androidx.compose.ui.window.Dialog(

@@ -99,7 +99,7 @@ object TeamCache {
         val age = System.currentTimeMillis() - (loadedAt[name] ?: 0L)
         val cached = data[name]
         val hot = cached?.live != null
-        if (!force && cached != null && age < (if (hot) 30_000L else 5 * 60_000L)) return cached
+        if (!force && cached != null && age < (if (hot) 5_000L else 5 * 60_000L)) return cached
         val fresh = runCatching { ApiX.teamOverview(name) }.getOrNull() ?: return cached
         data[name] = fresh
         loadedAt[name] = System.currentTimeMillis()
@@ -248,15 +248,15 @@ fun MyTeamScreen(
     LaunchedEffect(selected) {
         if (selected.isBlank()) return@LaunchedEffect
         loading = TeamCache.data[selected] == null
-        TeamCache.get(selected)
+        TeamCache.get(selected, force = TeamCache.data[selected]?.live != null)
         loading = false
         news = runCatching { Api.news(null, "sports", selected, null) }.getOrDefault(emptyList()).take(8)
     }
-    // Atualiza sozinho enquanto o time está em campo
+    // Atualiza sozinho a cada 5 s enquanto o time está em campo
     LaunchedEffect(selected, TeamCache.data[selected]?.live?.id) {
         if (selected.isBlank()) return@LaunchedEffect
         while (TeamCache.data[selected]?.live != null) {
-            delay(30_000L)
+            delay(5_000L)
             TeamCache.get(selected, force = true)
         }
     }

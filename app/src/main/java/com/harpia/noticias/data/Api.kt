@@ -98,6 +98,10 @@ data class StandingRow(
     val goalsAgainst: Int = 0,
     val zoneLabel: String = "",
     val zoneColor: String = "",
+    // v0.20 — tabela em tempo real
+    val delta: Int = 0,
+    val live: Boolean = false,
+    val liveResult: String = "",
 )
 
 data class StandingZone(val label: String, val color: String)
@@ -116,6 +120,7 @@ data class StandingsData(
     val zones: List<StandingZone> = emptyList(),
     val rules: StandingsRules? = null,
     val catalog: List<StandingsCountry> = emptyList(),
+    val live: Boolean = false,
 )
 
 data class MatchEvent(val clock: String, val kind: String, val side: String, val player: String)
@@ -412,6 +417,9 @@ object Api {
                 goalsAgainst = o.optInt("goals_against", 0),
                 zoneLabel = o.optString("zone_label"),
                 zoneColor = o.optString("zone_color"),
+                delta = o.optInt("delta", 0),
+                live = o.optBoolean("live", false),
+                liveResult = o.optString("live_result"),
             )
         }
         val la = j.optJSONArray("leagues") ?: JSONArray()
@@ -444,6 +452,7 @@ object Api {
             zones = zones,
             rules = rules,
             catalog = parseCatalog(j.optJSONArray("catalog")),
+            live = j.optBoolean("live", false),
         )
     }
 

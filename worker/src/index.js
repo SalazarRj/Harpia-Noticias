@@ -991,7 +991,9 @@ async function getLeagueStandings(env, slug) {
   const key = `sports:standings:${slug}:v2`;
   const cached = await kvGet(env, key);
   // tabela cheia: 30 min; campeonato sem tabela (mata-mata, entre temporadas): 6 h, para não consultar o ESPN a cada pedido
-  if (cached && now() - cached.updated_at < ((cached.value?.rows?.length || 0) > 0 ? 30 * 60e3 : 6 * 3600e3)) return cached.value;
+  if (cached && now() - cached.updated_at < ((cached.value?.rows?.length || 0) > 0 ? 30 * 60e3 : 6 * 3600e3)) {
+    return await applyLiveStandings(env, slug, cached.value);
+  }
 
   try {
     const data = await getJson(`https://site.api.espn.com/apis/v2/sports/soccer/${slug}/standings?lang=pt`, 8000);
@@ -1070,11 +1072,106 @@ async function getLeagueStandings(env, slug) {
       rules,
     };
     if (rows.length || !cached?.value?.rows?.length) await kvSet(env, key, out);
-    return rows.length ? out : (cached?.value?.rows?.length ? cached.value : out);
+    const chosen = rows.length ? out : (cached?.value?.rows?.length ? cached.value : out);
+    return await applyLiveStandings(env, slug, chosen);
   } catch (_) {
-    if (cached) return cached.value;
-    return { league: slug, label: info.label, country: info.country, flag: info.flag, rows: [], zones: [], rules: null };
+    if (cached) return await applyLiveStandings(env, slug, cached.value);
+    return { league: slug, label: info.label, country: info.country, flag: info.flag, rows: [], zones: [], rules: null, live: false };
   }
+}
+
+async function applyLiveStandings(env, slug, base) {
+  if (!base || !Array.isArray(base.rows) || !base.rows.length) return { ...(base || {}), live: false };
+  const multiGroup = base.rows.some((r) => r.group);
+  if (multiGroup) return { ...base, live: false };
+  let board = null;
+  try {
+    board = await getLeagueScoreboard(env, { slug, label: base.label || slug });
+  } catch (_) {
+    return { ...base, live: false };
+  }
+  const liveGames = (board?.events || []).filter((e) => e.state === "in");
+  if (!liveGames.length) {
+    return { ...base, live: false, rows: base.rows.map((r) => ({ ...r, delta: 0, live: false, live_result: "" })) };
+  }
+
+  const zoneByRank = new Map();
+  const cloned = base.rows.map((r, i) => {
+    const rk = Number(r.rank) || (i + 1);
+    zoneByRank.set(rk, { zone: r.zone || "", zone_label: r.zone_label || "", zone_color: r.zone_color || "" });
+    return { ...r, base_rank: rk, delta: 0, live: false, live_result: "" };
+  });
+
+  const norm = (s) => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().trim();
+  const findRow = (teamId, teamName) => {
+    if (teamId) {
+      const byId = cloned.find((r) => String(r.team_id) === String(teamId));
+      if (byId) return byId;
+    }
+    const q = norm(teamName);
+    if (!q) return null;
+    return cloned.find((r) => {
+      const t = norm(r.team);
+      return t === q || (q.length >= 4 && t.includes(q)) || (t.length >= 4 && q.includes(t));
+    }) || null;
+  };
+
+  let applied = 0;
+  for (const g of liveGames) {
+    const hRow = findRow(g.home_id, g.home);
+    const aRow = findRow(g.away_id, g.away);
+    if (!hRow && !aRow) continue;
+    const hs = Number.parseInt(g.home_score, 10) || 0;
+    const as = Number.parseInt(g.away_score, 10) || 0;
+    if (hRow) {
+      hRow.played += 1;
+      hRow.goals_for = (Number(hRow.goals_for) || 0) + hs;
+      hRow.goals_against = (Number(hRow.goals_against) || 0) + as;
+      hRow.gd = (Number(hRow.gd) || 0) + (hs - as);
+      if (hs > as) { hRow.points += 3; hRow.wins += 1; hRow.live_result = "W"; }
+      else if (hs === as) { hRow.points += 1; hRow.draws += 1; hRow.live_result = "D"; }
+      else { hRow.losses += 1; hRow.live_result = "L"; }
+      hRow.live = true;
+      applied++;
+    }
+    if (aRow) {
+      aRow.played += 1;
+      aRow.goals_for = (Number(aRow.goals_for) || 0) + as;
+      aRow.goals_against = (Number(aRow.goals_against) || 0) + hs;
+      aRow.gd = (Number(aRow.gd) || 0) + (as - hs);
+      if (as > hs) { aRow.points += 3; aRow.wins += 1; aRow.live_result = "W"; }
+      else if (as === hs) { aRow.points += 1; aRow.draws += 1; aRow.live_result = "D"; }
+      else { aRow.losses += 1; aRow.live_result = "L"; }
+      aRow.live = true;
+      applied++;
+    }
+  }
+
+  if (!applied) return { ...base, live: false, rows: cloned };
+
+  const winsFirst = slug === "bra.1" || slug === "bra.2";
+  cloned.sort((a, b) => {
+    if (b.points !== a.points) return b.points - a.points;
+    if (winsFirst && b.wins !== a.wins) return b.wins - a.wins;
+    if (b.gd !== a.gd) return b.gd - a.gd;
+    if (b.goals_for !== a.goals_for) return b.goals_for - a.goals_for;
+    if (!winsFirst && b.wins !== a.wins) return b.wins - a.wins;
+    return a.base_rank - b.base_rank;
+  });
+
+  const rows = cloned.map((r, i) => {
+    const newRank = i + 1;
+    const z = zoneByRank.get(newRank) || { zone: "", zone_label: "", zone_color: "" };
+    return {
+      ...r,
+      rank: newRank,
+      delta: r.base_rank - newRank,
+      zone: z.zone,
+      zone_label: z.zone_label,
+      zone_color: z.zone_color,
+    };
+  });
+  return { ...base, live: true, rows, updated_at: now() };
 }
 
 function standingsCatalogPublic() {
@@ -1293,7 +1390,7 @@ async function getMatchDetail(env, slug, eventId) {
   } catch (_) {}
 
   // 2) Estatísticas/estádio pelo summary — cache curto se ao vivo, longo se encerrado
-  const key = `sports:match:${slug}:${eventId}:v4`;
+  const key = `sports:match:${slug}:${eventId}:v5`;
   const cached = await kvGet(env, key);
   // Jogo de outro dia não está no scoreboard de hoje: decide pelo último summary guardado
   const live = sb ? sb.state === "in" : (cached?.value?.state ? cached.value.state === "in" : true);
@@ -1366,6 +1463,18 @@ async function fetchMatchSummary(slug, eventId) {
   const city = data?.gameInfo?.venue?.address?.city || "";
   const stInfo = matchStatus(comp?.status, comp?.date || "");
 
+  const isRealGoalPlay = (playType, playText, scoringPlay) => {
+    const pt = String(playType || "").trim().toLowerCase();
+    const tx = String(playText || "").trim().toLowerCase();
+    const both = pt + " " + tx;
+    if (/anulado|disallowed|overturned|no goal|não valeu|sem gol/.test(both)) return false;
+    if (scoringPlay === true) return true;
+    if (/shot|chute|finaliza|save|defend|kick|tiro de meta|miss|fora|post|trave|block|bloque|attempt|chance|offside|impedimento/.test(pt)) return false;
+    if (/finalização defendida|chute defendido|defesa|para fora|na trave|tiro de meta|bloquead/.test(tx)) return false;
+    return /^(goal|gol|own goal|gol contra|penalty\s*[-–]\s*scored|pênalti convertido)\b/.test(pt)
+      || /^(gol!|gool|goool|goal!)/.test(tx);
+  };
+
   // v0.17 — lance a lance (vem no idioma que o ESPN mandar; com lang=pt costuma ser português)
   const commentary = [];
   for (const c of data?.commentary || []) {
@@ -1376,7 +1485,7 @@ async function fetchMatchSummary(slug, eventId) {
       clock: String(c?.time?.displayValue || ""),
       text: text.slice(0, 280),
       type: String(c?.play?.type?.text || ""),
-      goal: /gol|goal/i.test(String(c?.play?.type?.text || "")) && !/anulado|disallowed/i.test(text),
+      goal: isRealGoalPlay(c?.play?.type?.text, text, c?.play?.scoringPlay),
     });
   }
   commentary.sort((a, b) => b.seq - a.seq);
@@ -1384,7 +1493,7 @@ async function fetchMatchSummary(slug, eventId) {
   const events = [];
   for (const ev of data?.keyEvents || []) {
     const t = String(ev?.type?.text || "").toLowerCase();
-    const isGoal = ev?.scoringPlay || t.includes("goal") || t.includes("gol");
+    const isGoal = isRealGoalPlay(ev?.type?.text, ev?.shortText || ev?.text, ev?.scoringPlay);
     const isYellow = t.includes("yellow") || t.includes("amarelo");
     const isRed = t.includes("red") || t.includes("vermelho");
     if (!isGoal && !isYellow && !isRed) continue;
@@ -1580,21 +1689,51 @@ async function getTeamOverview(env, query) {
   const index = await getTeamIndex(env);
   const t = findTeam(index, query);
   if (!t) return { found: false, query };
-  const key = `sports:team:${t.slug}:${t.id}:v1`;
+  const key = `sports:team:${t.slug}:${t.id}:v2`;
   const cached = await kvGet(env, key);
   if (cached) {
     const hot = cached.value?.live || (cached.value?.next?.[0] && Date.parse(cached.value.next[0].date_iso) - now() < 15 * 60e3);
-    if (now() - cached.updated_at < (hot ? 30e3 : 10 * 60e3)) return cached.value;
+    if (now() - cached.updated_at < (hot ? LIVE_TTL_MS : 10 * 60e3)) return cached.value;
   }
   const base = `https://site.api.espn.com/apis/site/v2/sports/soccer/${t.slug}/teams/${t.id}/schedule`;
-  const [fx, past, table] = await Promise.allSettled([
+  const [fx, past, table, sbRes] = await Promise.allSettled([
     getJson(`${base}?fixture=true&lang=pt`, 9000),
     getJson(`${base}?lang=pt`, 9000),
     getLeagueStandings(env, t.slug),
+    getLeagueScoreboard(env, { slug: t.slug, label: standingsLeagueInfo(t.slug)?.label || t.slug }),
   ]);
   const fixtures = fx.status === "fulfilled" ? (fx.value?.events || []).map((e) => shapeTeamEvent(e, t.id)) : [];
   const played = past.status === "fulfilled" ? (past.value?.events || []).map((e) => shapeTeamEvent(e, t.id)) : [];
-  const live = fixtures.find((m) => m.state === "in") || null;
+  let live = fixtures.find((m) => m.state === "in") || null;
+  // O endpoint /teams/{id}/schedule da ESPN congela placar/relógio durante o jogo; sobrepõe com o scoreboard ao vivo (5s)
+  const sbEvents = sbRes.status === "fulfilled" ? (sbRes.value?.events || []) : [];
+  let sbLive = sbEvents.find((e) => e.state === "in" && (String(e.home_id) === String(t.id) || String(e.away_id) === String(t.id))) || null;
+  if (!sbLive && live && live.league_slug && live.league_slug !== t.slug) {
+    try {
+      const extraSb = await getLeagueScoreboard(env, { slug: live.league_slug, label: live.league || live.league_slug });
+      sbLive = (extraSb?.events || []).find((e) => String(e.id) === String(live.id)) || null;
+    } catch (_) {}
+  }
+  if (sbLive) {
+    live = {
+      ...(live || {
+        id: sbLive.id,
+        league_slug: t.slug,
+        league: standingsLeagueInfo(t.slug)?.label || t.slug,
+        date_iso: sbLive.date || "",
+        home: sbLive.home,
+        home_logo: sbLive.home_logo,
+        away: sbLive.away,
+        away_logo: sbLive.away_logo,
+        broadcast: "",
+        result: "",
+      }),
+      state: sbLive.state,
+      status_text: sbLive.status_text || sbLive.clock || live?.status_text || "",
+      home_score: String(sbLive.home_score ?? live?.home_score ?? "0"),
+      away_score: String(sbLive.away_score ?? live?.away_score ?? "0"),
+    };
+  }
   const next = fixtures
     .filter((m) => m.state === "pre" && Date.parse(m.date_iso) > now() - 3 * 3600e3)
     .sort((a, b) => Date.parse(a.date_iso) - Date.parse(b.date_iso))
@@ -3074,7 +3213,7 @@ async function handlePublic(env, url, path) {
     const legacy = SOCCER_LEAGUES.map((x) => ({ slug: x.slug, label: x.label }));
     try {
       const data = await getLeagueStandings(env, slug);
-      return json({ ...data, leagues: legacy, catalog: standingsCatalogPublic() }, 200, { "Cache-Control": "public, max-age=300" });
+      return json({ ...data, leagues: legacy, catalog: standingsCatalogPublic() }, 200, { "Cache-Control": data.live ? "no-store" : "public, max-age=300" });
     } catch (_) {
       return json({ league: slug, label: "", rows: [], zones: [], leagues: legacy, catalog: standingsCatalogPublic() });
     }

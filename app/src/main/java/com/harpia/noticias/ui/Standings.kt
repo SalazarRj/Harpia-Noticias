@@ -1,6 +1,14 @@
 package com.harpia.noticias.ui
 
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.draw.alpha
+import kotlinx.coroutines.delay
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -89,7 +97,11 @@ fun StandingsCard(
 ) {
     Surface(shape = RoundedCornerShape(22.dp), color = LocalNewsColors.current.card, modifier = modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp)) {
-            Text(title ?: tl("Classificação"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            val isLiveTable = data.live || data.rows.any { it.live }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(title ?: tl("Classificação"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                if (isLiveTable) LiveTablePill()
+            }
             val sub = listOf(listOf(data.flag, data.label).filter { it.isNotBlank() }.joinToString(" "), data.season)
                 .filter { it.isNotBlank() }.joinToString(" · ")
             if (sub.isNotBlank()) {
@@ -132,7 +144,10 @@ fun StandingsTable(rows: List<StandingRow>, highlight: Set<String> = emptySet())
         ) {
             Box(Modifier.width(3.dp).height(20.dp).background(zone, RoundedCornerShape(2.dp)))
             Spacer(Modifier.width(4.dp))
-            Text("${row.rank}", Modifier.width(22.dp), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+            Row(Modifier.width(34.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("${row.rank}", Modifier.width(19.dp), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                RankTrendIndicator(delta = row.delta, live = row.live)
+            }
             Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
                 if (row.logo.isNotBlank()) {
                     AsyncImage(model = row.logo, contentDescription = null, modifier = Modifier.size(18.dp), contentScale = ContentScale.Fit)
@@ -146,7 +161,7 @@ fun StandingsTable(rows: List<StandingRow>, highlight: Set<String> = emptySet())
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            Cell("${row.points}", 28.dp, bold = true)
+            Cell("${row.points}", 28.dp, bold = true, color = if (row.live) MaterialTheme.colorScheme.primary else Color.Unspecified)
             Cell("${row.played}", 24.dp, color = muted)
             Cell("${row.wins}", 22.dp, color = muted)
             Cell("${row.draws}", 22.dp, color = muted)
@@ -166,7 +181,7 @@ fun StandingsTable(rows: List<StandingRow>, highlight: Set<String> = emptySet())
 private fun StandingsHeader(muted: Color) {
     Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         Spacer(Modifier.width(7.dp))
-        Text("#", Modifier.width(22.dp), style = MaterialTheme.typography.labelSmall, color = muted)
+        Text("#", Modifier.width(34.dp), style = MaterialTheme.typography.labelSmall, color = muted)
         Text(tl("Clube"), Modifier.weight(1f), style = MaterialTheme.typography.labelSmall, color = muted)
         Cell("P", 28.dp, bold = true)
         Cell("J", 24.dp, color = muted)
@@ -174,6 +189,66 @@ private fun StandingsHeader(muted: Color) {
         Cell("E", 22.dp, color = muted)
         Cell("D", 22.dp, color = muted)
         Cell("SG", 32.dp, color = muted)
+    }
+}
+
+@Composable
+private fun LiveTablePill() {
+    val tr = rememberInfiniteTransition(label = "liveTablePill")
+    val pulse by tr.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse),
+        label = "pulse",
+    )
+    Surface(shape = RoundedCornerShape(50), color = Color(0x22E53935)) {
+        Row(Modifier.padding(horizontal = 8.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(6.dp).alpha(pulse).background(Color(0xFFE53935), CircleShape))
+            Spacer(Modifier.width(5.dp))
+            Text(tl("AO VIVO"), fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFFE53935))
+        }
+    }
+}
+
+@Composable
+private fun RankTrendIndicator(delta: Int, live: Boolean) {
+    if (delta == 0 && !live) {
+        Spacer(Modifier.width(12.dp))
+        return
+    }
+    val tr = rememberInfiniteTransition(label = "rankTrend")
+    val bob by tr.animateFloat(
+        initialValue = -1.2f,
+        targetValue = 1.2f,
+        animationSpec = infiniteRepeatable(tween(850), RepeatMode.Reverse),
+        label = "bob",
+    )
+    val pulse by tr.animateFloat(
+        initialValue = 0.45f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(1100), RepeatMode.Reverse),
+        label = "dotPulse",
+    )
+    Box(Modifier.width(12.dp), contentAlignment = Alignment.Center) {
+        when {
+            delta > 0 -> Text(
+                "▲",
+                fontSize = 8.sp,
+                lineHeight = 8.sp,
+                color = Color(0xFF22C55E),
+                modifier = Modifier.offset(y = bob.dp),
+            )
+            delta < 0 -> Text(
+                "▼",
+                fontSize = 8.sp,
+                lineHeight = 8.sp,
+                color = Color(0xFFEF4444),
+                modifier = Modifier.offset(y = (-bob).dp),
+            )
+            else -> Box(
+                Modifier.size(5.dp).alpha(pulse).background(Color(0xFF94A3B8), CircleShape),
+            )
+        }
     }
 }
 
@@ -266,8 +341,13 @@ fun StandingsScreen(initialLeague: String? = null, highlight: Set<String> = empt
     }
     LaunchedEffect(league) {
         loading = true
-        data = runCatching { Api.standings(league) }.getOrNull()
-        loading = false
+        while (true) {
+            val fresh = runCatching { Api.standings(league) }.getOrNull()
+            if (fresh != null) data = fresh
+            loading = false
+            if (fresh?.live != true) break
+            delay(15_000L)
+        }
     }
 
     val current = catalog.firstOrNull { it.country == country }

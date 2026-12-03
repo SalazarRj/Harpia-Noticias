@@ -203,6 +203,7 @@ object ApiX {
                         points = o.optInt("points"), played = o.optInt("played"), wins = o.optInt("wins"),
                         draws = o.optInt("draws"), losses = o.optInt("losses"), gd = o.optInt("gd"),
                         teamId = o.optString("team_id"), zoneLabel = o.optString("zone_label"), zoneColor = o.optString("zone_color"),
+                        delta = o.optInt("delta", 0), live = o.optBoolean("live", false), liveResult = o.optString("live_result"),
                     )
                 },
             )
