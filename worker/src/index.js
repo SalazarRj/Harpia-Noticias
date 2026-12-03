@@ -4,7 +4,7 @@
 
 import { parseFeed } from "./rss.js";
 
-const VERSION = "0.27";
+const VERSION = "0.28";
 const CATEGORIES = ["Brasil", "Economia", "Mercados", "Futebol", "F1", "Esportes", "Mundo", "Tecnologia", "Cinema", "Entretenimento", "Games", "Ciência & Saúde", "Carros", "Música", "Geral"];
 const SPORT_CATEGORIES = ["Futebol", "F1", "Esportes"];
 const FINANCE_CATEGORIES = ["Economia", "Mercados"];
@@ -147,28 +147,28 @@ async function ensureSchema(env) {
     if (!seeded) {
       const t = now();
       const NICHE_SOURCES = [
-        ["Omelete · Filmes", "https://www.omelete.com.br/rss/filmes", "Cinema", 0, "pt"],
-        ["Jovem Nerd", "https://jovemnerd.com.br/feed/", "Cinema", 0, "pt"],
+        ["Omelete · Filmes", "https://www.omelete.com.br/rss/filmes", "Cinema", 1, "pt"],
+        ["Jovem Nerd", "https://jovemnerd.com.br/feed/", "Cinema", 1, "pt"],
         ["Variety", "https://variety.com/feed/", "Cinema", 0, "en"],
         ["Espinof", "https://www.espinof.com/feedburner.xml", "Cinema", 0, "es"],
-        ["G1 · Pop & Arte", "https://g1.globo.com/rss/g1/pop-arte/", "Entretenimento", 0, "pt"],
+        ["G1 · Pop & Arte", "https://g1.globo.com/rss/g1/pop-arte/", "Entretenimento", 1, "pt"],
         ["Papelpop", "https://www.papelpop.com/feed/", "Entretenimento", 0, "pt"],
-        ["Metrópoles · Entretenimento", "https://www.metropoles.com/entretenimento/feed", "Entretenimento", 0, "pt"],
+        ["Metrópoles · Entretenimento", "https://www.metropoles.com/entretenimento/feed", "Entretenimento", 1, "pt"],
         ["BBC Entertainment", "https://feeds.bbci.co.uk/news/entertainment_and_arts/rss.xml", "Entretenimento", 0, "en"],
-        ["The Enemy", "https://www.theenemy.com.br/rss", "Games", 0, "pt"],
-        ["IGN Brasil", "https://br.ign.com/feed.xml", "Games", 0, "pt"],
+        ["The Enemy", "https://www.theenemy.com.br/rss", "Games", 1, "pt"],
+        ["IGN Brasil", "https://br.ign.com/feed.xml", "Games", 1, "pt"],
         ["Voxel · TecMundo", "https://www.tecmundo.com.br/rss/voxel", "Games", 0, "pt"],
         ["IGN US", "https://feeds.feedburner.com/ign/all", "Games", 0, "en"],
         ["3DJuegos", "https://www.3djuegos.com/universo/rss/rss.php", "Games", 0, "es"],
-        ["G1 · Ciência e Saúde", "https://g1.globo.com/rss/g1/ciencia-e-saude/", "Ciência & Saúde", 0, "pt"],
-        ["Canaltech · Ciência", "https://canaltech.com.br/rss/ciencia/", "Ciência & Saúde", 0, "pt"],
+        ["G1 · Ciência e Saúde", "https://g1.globo.com/rss/g1/ciencia-e-saude/", "Ciência & Saúde", 1, "pt"],
+        ["Canaltech · Ciência", "https://canaltech.com.br/rss/ciencia/", "Ciência & Saúde", 1, "pt"],
         ["BBC Health", "https://feeds.bbci.co.uk/news/health/rss.xml", "Ciência & Saúde", 0, "en"],
         ["Agencia SINC", "https://www.agenciasinc.es/rss/noticias", "Ciência & Saúde", 0, "es"],
-        ["AutoEsporte", "https://autoesporte.globo.com/rss/autoesporte/", "Carros", 0, "pt"],
-        ["Motor1 Brasil", "https://motor1.uol.com.br/rss/news/all/", "Carros", 0, "pt"],
+        ["AutoEsporte", "https://autoesporte.globo.com/rss/autoesporte/", "Carros", 1, "pt"],
+        ["Motor1 Brasil", "https://motor1.uol.com.br/rss/news/all/", "Carros", 1, "pt"],
         ["Quatro Rodas", "https://quatrorodas.abril.com.br/feed/", "Carros", 0, "pt"],
-        ["TMDQA · Música", "https://www.tenhomaisdiscosqueamigos.com/feed/", "Música", 0, "pt"],
-        ["Rolling Stone Brasil", "https://rollingstone.com.br/feed/", "Música", 0, "pt"],
+        ["TMDQA · Música", "https://www.tenhomaisdiscosqueamigos.com/feed/", "Música", 1, "pt"],
+        ["Rolling Stone Brasil", "https://rollingstone.com.br/feed/", "Música", 1, "pt"],
   ["Notícias da TV", "https://noticiasdatv.uol.com.br/feed/ultimas-noticias.xml", "Novelas & TV", 1, "pt"],
   ["NaTelinha", "https://natelinha.uol.com.br/rss.php", "Novelas & TV", 1, "pt"],
   ["F5 Folha", "https://feeds.folha.uol.com.br/f5/rss091.xml", "Novelas & TV", 1, "pt"],
@@ -181,6 +181,45 @@ async function ensureSchema(env) {
         )
       );
       await kvSet(env, "niche_catalog_seeded:v1", true);
+    }
+  } catch (_) {}
+  try {
+    const mig28 = await kvGet(env, "niche_defaults_enabled:v28");
+    if (!mig28) {
+      const t = now();
+      const NOVELAS_DEFAULT = [
+        ["Notícias da TV", "https://noticiasdatv.uol.com.br/feed/ultimas-noticias.xml", "Novelas & TV", 1, "pt"],
+        ["NaTelinha", "https://natelinha.uol.com.br/rss.php", "Novelas & TV", 1, "pt"],
+        ["F5 Folha", "https://feeds.folha.uol.com.br/f5/rss091.xml", "Novelas & TV", 1, "pt"],
+        ["Purepeople", "https://www.purepeople.com.br/rss/noticias.xml", "Novelas & TV", 1, "pt"],
+      ];
+      const ENABLE_BY_DEFAULT = [
+        "https://www.omelete.com.br/rss/filmes",
+        "https://jovemnerd.com.br/feed/",
+        "https://g1.globo.com/rss/g1/pop-arte/",
+        "https://www.metropoles.com/entretenimento/feed",
+        "https://www.theenemy.com.br/rss",
+        "https://br.ign.com/feed.xml",
+        "https://g1.globo.com/rss/g1/ciencia-e-saude/",
+        "https://canaltech.com.br/rss/ciencia/",
+        "https://autoesporte.globo.com/rss/autoesporte/",
+        "https://motor1.uol.com.br/rss/news/all/",
+        "https://www.tenhomaisdiscosqueamigos.com/feed/",
+        "https://rollingstone.com.br/feed/",
+        "https://noticiasdatv.uol.com.br/feed/ultimas-noticias.xml",
+        "https://natelinha.uol.com.br/rss.php",
+        "https://feeds.folha.uol.com.br/f5/rss091.xml",
+        "https://www.purepeople.com.br/rss/noticias.xml",
+      ];
+      await db.batch([
+        ...NOVELAS_DEFAULT.map(([name, url, cat, en, lang]) =>
+          db.prepare("INSERT OR IGNORE INTO sources (name,url,category,enabled,lang,created_at) VALUES (?,?,?,?,?,?)").bind(name, url, cat, en, lang, t)
+        ),
+        ...ENABLE_BY_DEFAULT.map((u) =>
+          db.prepare("UPDATE sources SET enabled=1 WHERE url=?").bind(u)
+        ),
+      ]);
+      await kvSet(env, "niche_defaults_enabled:v28", true);
     }
   } catch (_) {}
   schemaReady = true;

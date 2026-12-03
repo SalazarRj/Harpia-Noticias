@@ -104,24 +104,31 @@ fun HomeScreen(
     val d = state.data
     val homeMatches = rememberLiveMatches()
     var shelfArticles by remember { mutableStateOf<Map<String, List<Article>>>(emptyMap()) }
-    var showCustomizeShelves by remember { mutableStateOf(false) }
     var showAlertsCenter by remember { mutableStateOf(false) }
     var showInterestsPicker by remember { mutableStateOf(false) }
-    val selectedShelves = Store.homeShelves.value
+    val selectedInterestIds = Store.userInterests.value
+    val activeInterests = remember(selectedInterestIds) {
+        ALL_INTEREST_OPTIONS.filter { it.id in selectedInterestIds }
+    }
 
-    LaunchedEffect(selectedShelves) {
+    LaunchedEffect(selectedInterestIds) {
         val map = mutableMapOf<String, List<Article>>()
-        selectedShelves.forEach { shelf ->
+        // Mantém em tela apenas fileiras ainda selecionadas enquanto recarrega
+        shelfArticles = shelfArticles.filterKeys { it in selectedInterestIds }
+        activeInterests.forEach { opt ->
             val items = runCatching {
-                when (shelf) {
+                when (opt.id) {
                     "Esportes" -> Api.news(null, "sports", null, null)
                     "Finanças" -> Api.news(null, "finance", null, null)
-                    else -> Api.news(shelf, null, null, null)
+                    else -> Api.news(opt.categories.joinToString(","), null, null, null)
                 }
             }.getOrDefault(emptyList())
-            if (items.isNotEmpty()) map[shelf] = items.take(8)
+            if (items.isNotEmpty()) {
+                map[opt.id] = items.take(8)
+                shelfArticles = map.toMap()
+            }
         }
-        shelfArticles = map
+        shelfArticles = map.toMap()
     }
 
     if (showAlertsCenter) {
@@ -189,37 +196,7 @@ fun HomeScreen(
         )
     }
 
-    if (showCustomizeShelves) {
-        AlertDialog(
-            onDismissRequest = { showCustomizeShelves = false },
-            title = { Text(tl("Personalizar Início")) },
-            text = {
-                Column {
-                    Text(
-                        tl("Escolha quais fileiras de categorias aparecem na tela inicial:"),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        (Store.HOME_SHELF_OPTIONS + Store.dynamicCategories.value).distinct().forEach { cat ->
-                            val sel = cat in selectedShelves
-                            FilterChip(
-                                selected = sel,
-                                onClick = { Store.toggleHomeShelf(cat) },
-                                label = { Text(tl(cat)) },
-                                leadingIcon = if (sel) { { Icon(Icons.Filled.Check, null) } } else null,
-                                shape = RoundedCornerShape(50),
-                            )
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showCustomizeShelves = false }) { Text(tl("Pronto")) }
-            },
-        )
-    }
+
     if (showInterestsPicker) {
         InterestsPickerDialog(onDismiss = { showInterestsPicker = false })
     }
@@ -387,43 +364,43 @@ fun HomeScreen(
                     }
                 }
             }
-            if (!d?.featured.isNullOrEmpty()) {
+            val filteredFeatured = d?.featured?.filter { Store.matchesUserInterests(it) }.orEmpty()
+                .ifEmpty { d?.featured.orEmpty() }
+            if (filteredFeatured.isNotEmpty()) {
                 item(key = "featured") {
                     Column(Modifier.padding(top = 8.dp)) {
                         SectionTitle(tr("featured"))
-                        FeaturedPager(d!!.featured, onOpen)
+                        FeaturedPager(filteredFeatured, onOpen)
                     }
                 }
             }
             item(key = "stories") {
                 StoriesShelf(onOpenStory = onOpenStory, modifier = Modifier.padding(top = 14.dp, bottom = 4.dp))
             }
-            item(key = "shelves_header") {
-                Row(
-                    Modifier.fillMaxWidth().padding(start = 20.dp, end = 16.dp, top = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(tr("your_sections"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                    FilterChip(
-                        selected = false,
-                        onClick = { showCustomizeShelves = true },
-                        label = { Text(tr("customize")) },
-                        leadingIcon = { Icon(Icons.Outlined.Tune, null, Modifier.size(16.dp)) },
-                        shape = RoundedCornerShape(50),
-                    )
+            if (activeInterests.any { shelfArticles[it.id]?.isNotEmpty() == true }) {
+                item(key = "shelves_header") {
+                    Row(
+                        Modifier.fillMaxWidth().padding(start = 20.dp, end = 16.dp, top = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(tr("your_sections"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                        TextButton(onClick = { showInterestsPicker = true }) {
+                            Text(tl("Alterar"), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
                 }
             }
-            selectedShelves.forEach { shelf ->
-                val list = shelfArticles[shelf].orEmpty()
+            activeInterests.forEach { opt ->
+                val list = shelfArticles[opt.id].orEmpty()
                 if (list.isNotEmpty()) {
-                    item(key = "shelf_$shelf") {
+                    item(key = "shelf_${opt.id}") {
                         Column(Modifier.padding(top = 6.dp, bottom = 6.dp)) {
-                            SectionTitle(shelf)
+                            SectionTitle("${opt.emoji} ${opt.label}")
                             LazyRow(
                                 contentPadding = PaddingValues(horizontal = 16.dp),
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
-                                items(list, key = { "sh_${shelf}_${it.id}" }) { art ->
+                                items(list, key = { "sh_${opt.id}_${it.id}" }) { art ->
                                     ShelfNewsCard(art, onOpen)
                                 }
                             }
@@ -431,9 +408,11 @@ fun HomeScreen(
                     }
                 }
             }
-            if (!d?.latest.isNullOrEmpty()) {
+            val filteredLatest = d?.latest?.filter { Store.matchesUserInterests(it) }.orEmpty()
+                .ifEmpty { d?.latest.orEmpty() }
+            if (filteredLatest.isNotEmpty()) {
                 item(key = "latest-title") { SectionTitle(tr("latest"), Modifier.padding(top = 12.dp)) }
-                items(d!!.latest, key = { "l" + it.id }) { a ->
+                items(filteredLatest, key = { "l" + it.id }) { a ->
                     ArticleCard(a, onOpen, Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
                 }
             }

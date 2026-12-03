@@ -713,6 +713,21 @@ object Store {
     fun hasSportsInterest(): Boolean = "Esportes" in userInterests.value
     fun hasFinanceInterest(): Boolean = "Finanças" in userInterests.value
 
+    fun matchesUserInterests(article: Article): Boolean {
+        val cat = article.category.trim().lowercase()
+        val src = (article.brand.ifBlank { article.source }).trim().lowercase()
+        if (!hasSportsInterest()) {
+            val isSportCat = cat in setOf("esportes", "futebol", "f1", "sports")
+            val isSportSrc = src == "ge" || src.contains("globoesporte") || src.contains("lance") || src.contains("espn")
+            if (isSportCat || isSportSrc) return false
+        }
+        if (!hasFinanceInterest()) {
+            val isFinCat = cat in setOf("economia", "mercados", "finanças", "financas", "finance")
+            if (isFinCat) return false
+        }
+        return true
+    }
+
     fun toggleUserInterest(id: String) {
         val cur = userInterests.value.toMutableSet()
         if (id in cur) {
