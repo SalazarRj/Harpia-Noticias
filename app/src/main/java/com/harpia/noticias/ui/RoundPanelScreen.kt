@@ -4,6 +4,7 @@ import android.app.Activity
 import android.media.MediaPlayer
 import android.view.WindowManager
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -38,10 +39,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
-import androidx.compose.material.icons.filled.Lightbulb
 import androidx.compose.material.icons.filled.VolumeOff
 import androidx.compose.material.icons.filled.VolumeUp
-import androidx.compose.material.icons.outlined.Lightbulb
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
@@ -66,6 +65,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -78,6 +80,7 @@ import com.harpia.noticias.data.SportMatch
 import com.harpia.noticias.data.StandingRow
 import com.harpia.noticias.data.StandingsData
 import com.harpia.noticias.data.Store
+import com.harpia.noticias.push.LiveMatchService
 import kotlinx.coroutines.delay
 
 private data class GoalFlash(val atMs: Long, val badge: String, val isSad: Boolean)
@@ -94,8 +97,8 @@ fun RoundPanelScreen(
     onOpenMatch: (SportMatch) -> Unit = {},
 ) {
     val context = LocalContext.current
-    var keepScreenOn by remember { mutableStateOf(true) }
     var soundOn by remember { mutableStateOf(true) }
+    var tableExpanded by remember { mutableStateOf(false) }
     var showJinxDialog by remember { mutableStateOf(false) }
     var matches by remember { mutableStateOf<List<SportMatch>>(emptyList()) }
     var activeLeague by remember { mutableStateOf(initialLeague?.ifBlank { null } ?: "") }
@@ -105,6 +108,15 @@ fun RoundPanelScreen(
     val prevScores = remember { mutableStateMapOf<String, Pair<Int, Int>>() }
     val goalFlashes = remember { mutableStateMapOf<String, GoalFlash>() }
     var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
+    var resumeTick by remember { mutableStateOf(0) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val obs = LifecycleEventObserver { _, ev ->
+            if (ev == Lifecycle.Event.ON_RESUME) resumeTick++
+        }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+    }
 
     fun playRawSound(resId: Int) {
         if (!soundOn || resId == 0) return
@@ -116,17 +128,16 @@ fun RoundPanelScreen(
         }
     }
 
-    DisposableEffect(keepScreenOn) {
+    DisposableEffect(Unit) {
         val window = (context as? Activity)?.window
-        if (keepScreenOn) window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        else window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         onDispose {
             window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
     }
 
-    // Atualiza placares a cada 5 s
-    LaunchedEffect(Unit) {
+    // Atualiza placares imediatamente ao voltar do segundo plano e a cada 5 s
+    LaunchedEffect(resumeTick) {
         while (true) {
             val fresh = runCatching { Api.sportsFeed(force = true).items }.getOrNull()
             if (fresh != null) {
@@ -188,8 +199,8 @@ fun RoundPanelScreen(
         }
     }
 
-    // Atualiza tabela ao vivo a cada 10 s
-    LaunchedEffect(activeLeague) {
+    // Atualiza tabela ao vivo imediatamente ao voltar do segundo plano e a cada 10 s
+    LaunchedEffect(activeLeague, resumeTick) {
         if (activeLeague.isBlank()) return@LaunchedEffect
         while (true) {
             val freshTable = runCatching { Api.standings(activeLeague) }.getOrNull()
@@ -242,7 +253,16 @@ fun RoundPanelScreen(
                             val sel = Store.isJinxing(tm)
                             FilterChip(
                                 selected = sel,
-                                onClick = { Store.toggleJinxTeam(tm) },
+                                onClick = {
+                                    val wasJinx = Store.isJinxing(tm)
+                                    Store.toggleJinxTeam(tm)
+                                    if (!wasJinx) {
+                                        val liveMatch = leagueMatches.firstOrNull {
+                                            it.state == "in" && (it.home.equals(tm, ignoreCase = true) || it.away.equals(tm, ignoreCase = true))
+                                        }
+                                        if (liveMatch != null) LiveMatchService.follow(context, liveMatch)
+                                    }
+                                },
                                 label = { Text(if (sel) "🧂 $tm" else tm, fontSize = 12.sp) },
                                 shape = RoundedCornerShape(50),
                             )
@@ -269,10 +289,14 @@ fun RoundPanelScreen(
         label = "pulse",
     )
 
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = MaterialTheme.colorScheme.background,
+        contentColor = MaterialTheme.colorScheme.onBackground,
+    ) {
     Column(
         Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
             .statusBarsPadding(),
     ) {
         // Topo limpo com Voltar, título, Secar, som e manter tela acesa
@@ -323,14 +347,7 @@ fun RoundPanelScreen(
                     modifier = Modifier.size(20.dp),
                 )
             }
-            IconButton(onClick = { keepScreenOn = !keepScreenOn }, modifier = Modifier.size(38.dp)) {
-                Icon(
-                    if (keepScreenOn) Icons.Filled.Lightbulb else Icons.Outlined.Lightbulb,
-                    tl("Manter tela acesa"),
-                    tint = if (keepScreenOn) Color(0xFFFACC15) else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp),
-                )
-            }
+
         }
 
         // Chips se houver mais de um campeonato rolando ao mesmo tempo
@@ -357,23 +374,38 @@ fun RoundPanelScreen(
             }
         } else {
             val tableRows = standings?.rows.orEmpty()
+            val leftWeight by animateFloatAsState(
+                targetValue = if (tableRows.isEmpty()) 1f else if (tableExpanded) 0.34f else 0.58f,
+                animationSpec = tween(260),
+                label = "leftW",
+            )
+            val rightWeight by animateFloatAsState(
+                targetValue = if (tableExpanded) 0.66f else 0.42f,
+                animationSpec = tween(260),
+                label = "rightW",
+            )
             Row(
                 Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 10.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                // COLUNA ESQUERDA: Jogos ao vivo (tela limpa)
+                // COLUNA ESQUERDA: Jogos ao vivo (normal ou compacto só escudos + placar)
                 LazyColumn(
                     Modifier
-                        .weight(if (tableRows.isNotEmpty()) 0.60f else 1f)
+                        .weight(leftWeight)
                         .fillMaxHeight(),
                     contentPadding = PaddingValues(bottom = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     if (leagueMatches.isEmpty()) {
                         item {
-                            Surface(shape = RoundedCornerShape(16.dp), color = LocalNewsColors.current.card, modifier = Modifier.fillMaxWidth()) {
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = LocalNewsColors.current.card,
+                                contentColor = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
                                 Text(
                                     tl("Nenhum jogo ao vivo no momento."),
                                     style = MaterialTheme.typography.bodySmall,
@@ -388,6 +420,7 @@ fun RoundPanelScreen(
                             RoundPanelMatchCard(
                                 m = m,
                                 flash = fl,
+                                compact = tableExpanded,
                                 homeJinxed = Store.isJinxing(m.home),
                                 awayJinxed = Store.isJinxing(m.away),
                                 onClick = { onOpenMatch(m) },
@@ -397,13 +430,46 @@ fun RoundPanelScreen(
                     }
                 }
 
-                // COLUNA DIREITA: Elevador da Tabela em tempo real
+                // BOTÃO DIVISOR CENTRAL ENTRE JOGOS E TABELA (‹ expande tabela / › volta aos jogos)
                 if (tableRows.isNotEmpty()) {
+                    Box(
+                        Modifier
+                            .width(20.dp)
+                            .fillMaxHeight()
+                            .padding(bottom = 12.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(
+                            Modifier
+                                .width(1.dp)
+                                .fillMaxHeight(0.88f)
+                                .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                        )
+                        Surface(
+                            onClick = { tableExpanded = !tableExpanded },
+                            shape = RoundedCornerShape(50),
+                            color = if (tableExpanded) MaterialTheme.colorScheme.primaryContainer else LocalNewsColors.current.card,
+                            contentColor = if (tableExpanded) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+                            modifier = Modifier.width(18.dp).height(44.dp),
+                        ) {
+                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Text(
+                                    if (tableExpanded) "›" else "‹",
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                )
+                            }
+                        }
+                    }
+
+                    // COLUNA DIREITA: Elevador da Tabela em tempo real (compacto ou detalhado)
                     Surface(
                         shape = RoundedCornerShape(18.dp),
                         color = LocalNewsColors.current.card,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier
-                            .weight(0.40f)
+                            .weight(rightWeight)
                             .fillMaxHeight()
                             .padding(bottom = 12.dp),
                     ) {
@@ -414,8 +480,23 @@ fun RoundPanelScreen(
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center,
-                                modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                                modifier = Modifier.fillMaxWidth().padding(bottom = if (tableExpanded) 4.dp else 6.dp),
                             )
+                            if (tableExpanded) {
+                                Row(
+                                    Modifier.fillMaxWidth().padding(horizontal = 3.dp, vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Spacer(Modifier.width(5.dp))
+                                    Text("#", fontSize = 9.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(17.dp), textAlign = TextAlign.Center)
+                                    Text("Clube", fontSize = 9.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f).padding(start = 18.dp))
+                                    Text("P", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.width(22.dp), textAlign = TextAlign.Center)
+                                    Text("J", fontSize = 9.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(19.dp), textAlign = TextAlign.Center)
+                                    Text("V", fontSize = 9.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(19.dp), textAlign = TextAlign.Center)
+                                    Text("SG", fontSize = 9.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(24.dp), textAlign = TextAlign.Center)
+                                    Spacer(Modifier.width(10.dp))
+                                }
+                            }
                             LazyColumn(
                                 Modifier.fillMaxSize(),
                                 verticalArrangement = Arrangement.spacedBy(3.dp),
@@ -429,6 +510,7 @@ fun RoundPanelScreen(
                                         row = row,
                                         isFav = isFav,
                                         isJinx = isJinx,
+                                        expanded = tableExpanded,
                                         modifier = Modifier.animateItem(),
                                     )
                                 }
@@ -439,12 +521,14 @@ fun RoundPanelScreen(
             }
         }
     }
+    }
 }
 
 @Composable
 private fun RoundPanelMatchCard(
     m: SportMatch,
     flash: GoalFlash?,
+    compact: Boolean,
     homeJinxed: Boolean,
     awayJinxed: Boolean,
     onClick: () -> Unit,
@@ -469,13 +553,14 @@ private fun RoundPanelMatchCard(
         onClick = onClick,
         shape = RoundedCornerShape(16.dp),
         color = bgColor,
+        contentColor = MaterialTheme.colorScheme.onSurface,
         border = if (flash != null) BorderStroke(1.5.dp, borderColor) else null,
         modifier = modifier.fillMaxWidth(),
     ) {
-        Column(Modifier.padding(horizontal = 10.dp, vertical = 10.dp)) {
+        Column(Modifier.padding(horizontal = if (compact) 7.dp else 10.dp, vertical = 9.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
                 if (homeJinxed || awayJinxed) {
-                    Text("🧂 secando", fontSize = 9.sp, color = Color(0xFFFBBF24), fontWeight = FontWeight.Bold)
+                    Text(if (compact) "🧂" else "🧂 secando", fontSize = 9.sp, color = Color(0xFFFBBF24), fontWeight = FontWeight.Bold)
                     Spacer(Modifier.weight(1f))
                 }
                 if (live) {
@@ -490,38 +575,63 @@ private fun RoundPanelMatchCard(
                     maxLines = 1,
                 )
             }
-            Spacer(Modifier.height(4.dp))
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                if (m.homeLogo.isNotBlank()) {
-                    AsyncImage(model = m.homeLogo, contentDescription = m.home, modifier = Modifier.size(22.dp), contentScale = ContentScale.Fit)
-                    Spacer(Modifier.width(5.dp))
+            Spacer(Modifier.height(5.dp))
+            if (compact) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (m.homeLogo.isNotBlank()) {
+                        AsyncImage(model = m.homeLogo, contentDescription = m.home, modifier = Modifier.size(24.dp), contentScale = ContentScale.Fit)
+                    } else {
+                        Text(teamAbbr3(m.home), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Text(
+                        if (m.state == "pre") "x" else "${m.homeScore.ifBlank { "0" }} - ${m.awayScore.ifBlank { "0" }}",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1,
+                    )
+                    if (m.awayLogo.isNotBlank()) {
+                        AsyncImage(model = m.awayLogo, contentDescription = m.away, modifier = Modifier.size(24.dp), contentScale = ContentScale.Fit)
+                    } else {
+                        Text(teamAbbr3(m.away), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    }
                 }
-                Text(
-                    (if (homeJinxed) "🧂" else "") + m.home,
-                    style = MaterialTheme.typography.bodySmall,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                Text(
-                    if (m.state == "pre") "x" else "${m.homeScore.ifBlank { "0" }} - ${m.awayScore.ifBlank { "0" }}",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.ExtraBold,
-                    modifier = Modifier.padding(horizontal = 6.dp),
-                )
-                Text(
-                    m.away + (if (awayJinxed) "🧂" else ""),
-                    style = MaterialTheme.typography.bodySmall,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.End,
-                    modifier = Modifier.weight(1f),
-                )
-                if (m.awayLogo.isNotBlank()) {
-                    Spacer(Modifier.width(5.dp))
-                    AsyncImage(model = m.awayLogo, contentDescription = m.away, modifier = Modifier.size(22.dp), contentScale = ContentScale.Fit)
+            } else {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    if (m.homeLogo.isNotBlank()) {
+                        AsyncImage(model = m.homeLogo, contentDescription = m.home, modifier = Modifier.size(22.dp), contentScale = ContentScale.Fit)
+                        Spacer(Modifier.width(5.dp))
+                    }
+                    Text(
+                        (if (homeJinxed) "🧂" else "") + m.home,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        if (m.state == "pre") "x" else "${m.homeScore.ifBlank { "0" }} - ${m.awayScore.ifBlank { "0" }}",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.ExtraBold,
+                        modifier = Modifier.padding(horizontal = 6.dp),
+                    )
+                    Text(
+                        m.away + (if (awayJinxed) "🧂" else ""),
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.End,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (m.awayLogo.isNotBlank()) {
+                        Spacer(Modifier.width(5.dp))
+                        AsyncImage(model = m.awayLogo, contentDescription = m.away, modifier = Modifier.size(22.dp), contentScale = ContentScale.Fit)
+                    }
                 }
             }
             if (flash != null) {
@@ -543,7 +653,7 @@ private fun RoundPanelMatchCard(
 }
 
 @Composable
-private fun ElevatorRow(row: StandingRow, isFav: Boolean, isJinx: Boolean, modifier: Modifier = Modifier) {
+private fun ElevatorRow(row: StandingRow, isFav: Boolean, isJinx: Boolean, expanded: Boolean = false, modifier: Modifier = Modifier) {
     val zoneColor = if (row.zoneColor.isBlank()) Color.Transparent
     else runCatching { Color(android.graphics.Color.parseColor(row.zoneColor)) }.getOrDefault(Color.Transparent)
 
@@ -580,6 +690,7 @@ private fun ElevatorRow(row: StandingRow, isFav: Boolean, isJinx: Boolean, modif
             "${row.rank}",
             fontSize = 11.sp,
             fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.width(17.dp),
             textAlign = TextAlign.Center,
         )
@@ -590,17 +701,50 @@ private fun ElevatorRow(row: StandingRow, isFav: Boolean, isJinx: Boolean, modif
         Text(
             teamAbbr3(row.team) + (if (isJinx) "🧂" else ""),
             fontSize = 11.sp,
+            color = MaterialTheme.colorScheme.onSurface,
             fontWeight = if (isFav || isJinx) FontWeight.ExtraBold else FontWeight.SemiBold,
             maxLines = 1,
             modifier = Modifier.weight(1f),
         )
-        Text(
-            "${row.points}",
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Bold,
-            color = if (row.live) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.padding(end = 3.dp),
-        )
+        if (expanded) {
+            Text(
+                "${row.points}",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                color = if (row.live) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.width(22.dp),
+                textAlign = TextAlign.Center,
+            )
+            Text(
+                "${row.played}",
+                fontSize = 10.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.width(19.dp),
+                textAlign = TextAlign.Center,
+            )
+            Text(
+                "${row.wins}",
+                fontSize = 10.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.width(19.dp),
+                textAlign = TextAlign.Center,
+            )
+            Text(
+                if (row.gd > 0) "+${row.gd}" else "${row.gd}",
+                fontSize = 10.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.width(24.dp),
+                textAlign = TextAlign.Center,
+            )
+        } else {
+            Text(
+                "${row.points}",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                color = if (row.live) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.padding(end = 3.dp),
+            )
+        }
         Box(Modifier.width(10.dp), contentAlignment = Alignment.Center) {
             when {
                 row.delta > 0 -> Text("▲", fontSize = 8.sp, color = Color(0xFF22C55E), modifier = Modifier.offset(y = bob.dp))

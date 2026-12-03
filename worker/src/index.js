@@ -1267,7 +1267,7 @@ async function getLeagueScoreboard(env, lg, opts = {}) {
     const hot = !!cached.value?.hot;
     const past = date && date < brtDateKey();
     // "force" (puxar para atualizar no app) ainda respeita 5 s para não martelar o ESPN
-    const maxAge = opts.force ? 5e3 : hot ? LIVE_TTL_MS : past ? 6 * 3600e3 : IDLE_TTL_MS;
+    const maxAge = opts.force ? 2e3 : hot ? LIVE_TTL_MS : past ? 6 * 3600e3 : IDLE_TTL_MS;
     if (age < maxAge) return cached.value;
   }
   try {
