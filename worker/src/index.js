@@ -4,7 +4,7 @@
 
 import { parseFeed } from "./rss.js";
 
-const VERSION = "0.35";
+const VERSION = "0.36";
 const CATEGORIES = ["Brasil", "Economia", "Mercados", "Futebol", "F1", "Esportes", "Mundo", "Tecnologia", "Novelas & TV", "Cinema", "Entretenimento", "Games", "Ciência & Saúde", "Carros", "Música", "Geral"];
 const SPORT_CATEGORIES = ["Futebol", "F1", "Esportes"];
 const FINANCE_CATEGORIES = ["Economia", "Mercados"];
@@ -2893,13 +2893,13 @@ async function handleProPublic(env, request, url, path) {
     if (!allowed) return json({ ok: false, error: "Muitas tentativas. Aguarde alguns minutos." }, 429, privateHeaders);
 
     const b = await readBody(request);
-    const identifier = String(b.identifier || "").trim();
+    const identifier = String(b.identifier || "").replace(/[\s\u200B-\u200D\uFEFF]+/g, "").trim();
     const deviceId = String(b.device_id || "").trim();
     const deviceLabel = String(b.device_label || "Android").trim().slice(0, 80);
     if (!identifier || !deviceId) return json({ ok: false, error: "Informe o e-mail ou código de acesso." }, 400, privateHeaders);
 
     const sub = await env.DB.prepare(
-      "SELECT * FROM subscribers WHERE LOWER(email) = LOWER(?) OR UPPER(access_code) = UPPER(?) LIMIT 1"
+      "SELECT * FROM subscribers WHERE TRIM(LOWER(email)) = LOWER(?) OR TRIM(UPPER(access_code)) = UPPER(?) LIMIT 1"
     ).bind(identifier, identifier).first();
 
     if (!sub) return json({ ok: false, error: "E-mail ou código inválido." }, 401, privateHeaders);
@@ -3707,7 +3707,9 @@ async function handlePublic(env, url, path) {
         });
       }
     }
-    const rel = (await kvGet(env, `release:${target}:${ch}`))?.value || (await kvGet(env, `release:${target}`))?.value;
+    const chRel = (await kvGet(env, `release:${target}:${ch}`))?.value || null;
+    const stRel = (await kvGet(env, `release:${target}:stable`))?.value || (await kvGet(env, `release:${target}`))?.value || null;
+    const rel = (chRel && (!stRel || Number(chRel.version_code || 0) >= Number(stRel.version_code || 0))) ? chRel : (stRel || chRel);
     if (!rel || (!rel.asset_api_url && !rel.download_url)) return err("Release não encontrada", 404);
     if (env.GITHUB_TOKEN && rel.asset_api_url) {
       const gh = await fetch(rel.asset_api_url, {
@@ -4073,8 +4075,17 @@ async function handleAdmin(env, request, url, path) {
     const toCh = b.channel === "alpha" || b.channel === "beta" ? b.channel : "stable";
     const vc = Number(b.version_code || 0);
     const hKey = `release:history:${target}`;
-    const hist = Array.isArray((await kvGet(env, hKey))?.value) ? (await kvGet(env, hKey)).value : [];
-    const found = hist.find((r) => Number(r?.version_code) === vc);
+    const [hEntry, aEntry, bEntry, sEntry] = await Promise.all([
+      kvGet(env, hKey),
+      kvGet(env, `release:${target}:alpha`),
+      kvGet(env, `release:${target}:beta`),
+      kvGet(env, `release:${target}:stable`),
+    ]);
+    const pool = [
+      ...(Array.isArray(hEntry?.value) ? hEntry.value : []),
+      aEntry?.value, bEntry?.value, sEntry?.value,
+    ].filter(Boolean);
+    const found = pool.find((r) => Number(r?.version_code) === vc);
     if (!found) return err(`Versão ${vc} não encontrada no histórico de ${target}`, 404);
     const tNow = now();
     const updated = { ...found, channel: toCh, updated_at: tNow };

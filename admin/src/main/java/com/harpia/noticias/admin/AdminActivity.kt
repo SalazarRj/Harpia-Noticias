@@ -218,6 +218,8 @@ private fun ReleasesScreen(snack: (String) -> Unit) {
     var renaming by remember { mutableStateOf<DeviceItem?>(null) }
     var loading by remember { mutableStateOf(true) }
     var busy by remember { mutableStateOf(false) }
+    var selectedTarget by rememberSaveable { mutableIntStateOf(0) } // 0=app, 1=admin
+    var confirmServe by remember { mutableStateOf<Triple<String, String, ChannelRelease>?>(null) }
 
     fun load() = scope.launch {
         loading = true
@@ -227,6 +229,45 @@ private fun ReleasesScreen(snack: (String) -> Unit) {
     }
     LaunchedEffect(Unit) { load() }
 
+    confirmServe?.let { (target, toCh, rel) ->
+        val chName = when (toCh) {
+            "alpha" -> "Alpha"
+            "beta" -> "Beta"
+            else -> "Lançamento"
+        }
+        val appName = if (target == "admin") "App Admin" else "App Cliente"
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { confirmServe = null },
+            title = { Text("Liberar versão") },
+            text = {
+                Text(
+                    "Liberar $appName v${rel.versionName} (${rel.versionCode}) no canal $chName?",
+                    color = Color(0xFFE2E8F0),
+                )
+            },
+            confirmButton = {
+                Button(
+                    enabled = !busy,
+                    onClick = {
+                        confirmServe = null
+                        scope.launch {
+                            busy = true
+                            runCatching {
+                                AdminApi.serveRelease(target, toCh, rel.versionCode)
+                                snack("$appName v${rel.versionName} liberada em $chName!")
+                                load()
+                            }.onFailure { snack("Erro: ${it.message}") }
+                            busy = false
+                        }
+                    },
+                ) { Text("Confirmar") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmServe = null }) { Text("Cancelar") }
+            },
+        )
+    }
+
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -235,36 +276,171 @@ private fun ReleasesScreen(snack: (String) -> Unit) {
             Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
         } else {
             val ch = channels
-            ReleaseTargetCard(
-                title = "App Cliente",
-                alpha = ch?.appAlpha,
-                beta = ch?.appBeta,
-                stable = ch?.appStable,
-                busy = busy,
-                onPromote = { from, to ->
-                    scope.launch {
-                        busy = true
-                        runCatching { AdminApi.promoteRelease("app", from, to); snack("Cliente promovido: $from → $to!"); load() }
-                            .onFailure { snack("Erro: ${it.message}") }
-                        busy = false
+            val isAdm = selectedTarget == 1
+            val targetKey = if (isAdm) "admin" else "app"
+            val alpha = if (isAdm) ch?.adminAlpha else ch?.appAlpha
+            val beta = if (isAdm) ch?.adminBeta else ch?.appBeta
+            val stable = if (isAdm) ch?.adminStable else ch?.appStable
+            val rawHist = if (isAdm) ch?.adminHistory.orEmpty() else ch?.appHistory.orEmpty()
+            val allVersions = remember(alpha, beta, stable, rawHist) {
+                (rawHist + listOfNotNull(stable, beta, alpha))
+                    .distinctBy { it.versionCode }
+                    .sortedByDescending { it.versionCode }
+            }
+
+            // Seletor compacto App Cliente | App Admin
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                listOf("App Cliente", "App Admin").forEachIndexed { idx, lbl ->
+                    val sel = selectedTarget == idx
+                    Surface(
+                        onClick = { selectedTarget = idx },
+                        shape = RoundedCornerShape(50),
+                        color = if (sel) AdminColors.gold else AdminColors.tile,
+                        border = BorderStroke(1.dp, if (sel) AdminColors.gold else AdminColors.border),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Box(Modifier.padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
+                            Text(
+                                lbl,
+                                color = if (sel) Color(0xFF161207) else Color(0xFFE2E8F0),
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
                     }
-                },
-            )
-            ReleaseTargetCard(
-                title = "App Admin",
-                alpha = ch?.adminAlpha,
-                beta = ch?.adminBeta,
-                stable = ch?.adminStable,
-                busy = busy,
-                onPromote = { from, to ->
-                    scope.launch {
-                        busy = true
-                        runCatching { AdminApi.promoteRelease("admin", from, to); snack("Admin promovido: $from → $to!"); load() }
-                            .onFailure { snack("Erro: ${it.message}") }
-                        busy = false
+                }
+            }
+
+            // Resumo "Ativo agora" em uma única linha
+            Panel {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Ativo agora", style = MaterialTheme.typography.titleSmall, color = AdminColors.gold, modifier = Modifier.weight(1f))
+                    TextButton(onClick = { load() }) { Text("Atualizar", fontSize = 11.sp) }
+                }
+                Spacer(Modifier.height(6.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(
+                        Triple("Alpha", alpha, Color(0xFF14B8A6)),
+                        Triple("Beta", beta, AdminColors.gold),
+                        Triple("Lanç.", stable, AdminColors.accent),
+                    ).forEach { (name, rel, col) ->
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = col.copy(alpha = 0.16f),
+                            border = BorderStroke(1.dp, col.copy(alpha = 0.45f)),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text(
+                                "$name · ${rel?.let { "v${it.versionName}" } ?: "—"}",
+                                color = col,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                            )
+                        }
                     }
-                },
+                }
+            }
+
+            // Lista "Versões publicadas"
+            Text(
+                "Versões publicadas",
+                style = MaterialTheme.typography.titleSmall,
+                color = AdminColors.gold,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(top = 4.dp, start = 2.dp),
             )
+            if (allVersions.isEmpty()) {
+                Panel {
+                    Text("Nenhuma versão publicada ainda.", color = AdminColors.muted, fontSize = 13.sp)
+                }
+            } else {
+                allVersions.forEachIndexed { idx, rel ->
+                    val onAlpha = alpha?.versionCode == rel.versionCode
+                    val onBeta = beta?.versionCode == rel.versionCode
+                    val onStable = stable?.versionCode == rel.versionCode
+                    Panel {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                "v${rel.versionName} (${rel.versionCode})",
+                                color = Color(0xFFF8FAFC),
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            if (idx == 0) {
+                                Spacer(Modifier.width(8.dp))
+                                Surface(shape = RoundedCornerShape(50), color = AdminColors.okBg) {
+                                    Text(
+                                        "Mais recente",
+                                        color = AdminColors.ok,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.weight(1f))
+                            if (rel.updatedAt > 0L) {
+                                val fmt = remember(rel.updatedAt) {
+                                    java.text.SimpleDateFormat("dd/MM · HH:mm", java.util.Locale("pt", "BR"))
+                                        .format(java.util.Date(rel.updatedAt))
+                                }
+                                Text(fmt, color = AdminColors.muted, fontSize = 11.sp)
+                            }
+                        }
+                        if (onAlpha || onBeta || onStable) {
+                            Spacer(Modifier.height(6.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                if (onAlpha) {
+                                    Surface(shape = RoundedCornerShape(50), color = Color(0xFF14B8A6).copy(alpha = 0.2f)) {
+                                        Text("Alpha ✓", color = Color(0xFF14B8A6), fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp))
+                                    }
+                                }
+                                if (onBeta) {
+                                    Surface(shape = RoundedCornerShape(50), color = AdminColors.goldBg) {
+                                        Text("Beta ✓", color = AdminColors.gold, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp))
+                                    }
+                                }
+                                if (onStable) {
+                                    Surface(shape = RoundedCornerShape(50), color = AdminColors.accent.copy(alpha = 0.2f)) {
+                                        Text("Lançamento ✓", color = AdminColors.accent, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp))
+                                    }
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf(
+                                Triple("alpha", if (onAlpha) "Alpha ✓" else "→ Alpha", onAlpha),
+                                Triple("beta", if (onBeta) "Beta ✓" else "→ Beta", onBeta),
+                                Triple("stable", if (onStable) "Lançado ✓" else "→ Lançar", onStable),
+                            ).forEach { (chKey, btnLbl, isActive) ->
+                                Surface(
+                                    onClick = { if (!isActive && !busy) confirmServe = Triple(targetKey, chKey, rel) },
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = if (isActive) AdminColors.gold.copy(alpha = 0.2f) else AdminColors.tile,
+                                    border = BorderStroke(1.dp, if (isActive) AdminColors.gold else AdminColors.border),
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Box(Modifier.padding(vertical = 9.dp), contentAlignment = Alignment.Center) {
+                                        Text(
+                                            btnLbl,
+                                            color = if (isActive) AdminColors.gold else Color(0xFFE2E8F0),
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
 
             Panel {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -273,7 +449,7 @@ private fun ReleasesScreen(snack: (String) -> Unit) {
                 }
                 if (devices.isEmpty()) {
                     Text(
-                        "Assim que um celular abrir o Harpia Notícias v0.10.1+, ele aparece aqui (como Lançamento por padrão) para você marcar quem é Alpha ou Beta.",
+                        "Assim que um celular abrir o Harpia Notícias, ele aparece aqui (como Lançamento por padrão) para você marcar quem é Alpha ou Beta.",
                         color = AdminColors.muted,
                         fontSize = 12.sp,
                     )
@@ -316,27 +492,21 @@ private fun ReleasesScreen(snack: (String) -> Unit) {
                             modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
                         ) {
                             Column(Modifier.padding(12.dp)) {
-                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                    Text(d.displayName, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, modifier = Modifier.weight(1f))
-                                    if (d.appVersion.isNotBlank()) {
-                                        Text("v${d.appVersion}", color = AdminColors.muted, fontSize = 12.sp)
-                                    }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(d.displayName, fontWeight = FontWeight.SemiBold, color = Color(0xFFF1F5F9), modifier = Modifier.weight(1f))
+                                    Text("v${d.appVersion.ifBlank { "?" }}", color = AdminColors.muted, fontSize = 11.sp)
                                     TextButton(onClick = { renaming = d }) { Text("Renomear", fontSize = 11.sp) }
                                 }
-                                val extra = listOf(
-                                    d.model,
-                                    if (d.name.isNotBlank() && d.name != d.displayName) "nome no app: ${d.name}" else "",
-                                    if (d.nickname.isNotBlank() && d.nickname != d.displayName) "bolão: ${d.nickname}" else "",
-                                ).filter { it.isNotBlank() }.joinToString(" · ")
-                                if (extra.isNotBlank()) {
-                                    Text(extra, color = AdminColors.muted, fontSize = 11.sp)
+                                val subLine = listOfNotNull(
+                                    d.email.takeIf { it.isNotBlank() },
+                                    d.model.takeIf { it.isNotBlank() && it != d.displayName },
+                                ).joinToString(" · ")
+                                if (subLine.isNotBlank()) {
+                                    Text(subLine, color = AdminColors.muted, fontSize = 11.sp)
                                 }
-                                if (d.email.isNotBlank()) {
-                                    Text(d.email, color = AdminColors.gold, fontSize = 11.sp)
-                                }
-                                Text("Visto ${ago(d.lastSeen)} · ID ${d.deviceId.take(8)}", color = AdminColors.muted, fontSize = 11.sp)
-                                Spacer(Modifier.height(6.dp))
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("ID ${d.deviceId.take(8)}", color = AdminColors.muted, fontSize = 11.sp)
+                                Spacer(Modifier.height(8.dp))
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     listOf("stable" to "Lançamento", "beta" to "Beta", "alpha" to "Alpha").forEach { (key, lbl) ->
                                         FilterChip(
                                             selected = d.channel == key,
@@ -355,66 +525,6 @@ private fun ReleasesScreen(snack: (String) -> Unit) {
                         }
                     }
                 }
-            }
-
-            Panel {
-                Text("Fluxo de publicação", style = MaterialTheme.typography.titleMedium)
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    "Todo push no GitHub cai automaticamente em Alpha. Só os celulares marcados como Alpha recebem o teste. Quando aprovar, use Promover acima para liberar em Beta ou Lançamento.",
-                    color = AdminColors.muted,
-                    fontSize = 13.sp,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun ReleaseTargetCard(
-    title: String,
-    alpha: ChannelRelease?,
-    beta: ChannelRelease?,
-    stable: ChannelRelease?,
-    busy: Boolean,
-    onPromote: (String, String) -> Unit,
-) {
-    Panel {
-        Text(title, style = MaterialTheme.typography.titleMedium)
-        Spacer(Modifier.height(10.dp))
-        listOf(
-            Triple("Alpha", alpha, Color(0xFF14B8A6)),
-            Triple("Beta", beta, AdminColors.gold),
-            Triple("Lançamento", stable, AdminColors.accent),
-        ).forEach { (name, rel, col) ->
-            Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Surface(shape = RoundedCornerShape(50), color = col.copy(alpha = 0.18f)) {
-                    Text(name, color = col, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp))
-                }
-                Spacer(Modifier.width(10.dp))
-                Text(
-                    rel?.let { "v${it.versionName} (${it.versionCode})" } ?: "Nenhuma versão",
-                    color = if (rel != null) Color(0xFFF1F5F9) else AdminColors.muted,
-                    fontSize = 13.sp,
-                    modifier = Modifier.weight(1f),
-                )
-            }
-        }
-        Spacer(Modifier.height(10.dp))
-        if (alpha != null) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(enabled = !busy, onClick = { onPromote("alpha", "beta") }, modifier = Modifier.weight(1f)) {
-                    Text("Promover p/ Beta", fontSize = 11.sp)
-                }
-                Button(enabled = !busy, onClick = { onPromote("alpha", "stable") }, modifier = Modifier.weight(1f)) {
-                    Text("Promover p/ Lançar", fontSize = 11.sp)
-                }
-            }
-        }
-        if (beta != null) {
-            Spacer(Modifier.height(6.dp))
-            Button(enabled = !busy, onClick = { onPromote("beta", "stable") }, modifier = Modifier.fillMaxWidth()) {
-                Text("Promover Beta → Lançamento", fontSize = 12.sp)
             }
         }
     }
