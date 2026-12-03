@@ -369,7 +369,7 @@ fun ProfileScreen(
                     if (notifOn) {
                         Spacer(Modifier.height(10.dp))
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            ALL_INTEREST_OPTIONS.forEach { opt ->
+                            dynamicInterestOptions().forEach { opt ->
                                 val sel = opt.id in Store.userInterests.value
                                 FilterChip(
                                     selected = sel,

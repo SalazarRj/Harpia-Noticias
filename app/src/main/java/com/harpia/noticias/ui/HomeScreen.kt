@@ -108,8 +108,8 @@ fun HomeScreen(
     var showAlertsCenter by remember { mutableStateOf(false) }
     var showInterestsPicker by remember { mutableStateOf(false) }
     val selectedInterestIds = Store.userInterests.value
-    val activeInterests = remember(selectedInterestIds) {
-        ALL_INTEREST_OPTIONS.filter { it.id in selectedInterestIds }
+    val activeInterests = remember(selectedInterestIds, Store.dynamicCategories.value) {
+        dynamicInterestOptions().filter { it.id in selectedInterestIds }
     }
 
     LaunchedEffect(selectedInterestIds) {

@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.SportsSoccer
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.TrendingUp
 import androidx.compose.material.icons.filled.Tv
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.DirectionsCar
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Memory
@@ -79,11 +80,107 @@ val ALL_INTEREST_OPTIONS = listOf(
     InterestOption("Brasil", "📰", "Brasil & Mundo", "Brasil", listOf("Brasil", "Mundo", "Política"), Icons.Outlined.Public, Icons.Filled.Public),
 )
 
+/**
+ * Combina os 10 temas base com qualquer categoria extra criada/ativada pelo Admin no Worker (/api/categories).
+ */
+fun dynamicInterestOptions(): List<InterestOption> {
+    val covered = ALL_INTEREST_OPTIONS.flatMap { it.categories + it.id }.map { it.lowercase() }.toSet()
+    val extras = Store.dynamicCategories.value
+        .map { it.trim() }
+        .filter { it.isNotBlank() && !it.equals("Geral", true) && it.lowercase() !in covered }
+        .distinctBy { it.lowercase() }
+        .map { cat ->
+            InterestOption(
+                id = cat,
+                emoji = "🏷️",
+                label = cat,
+                shortTab = cat.take(10),
+                categories = listOf(cat),
+                icon = Icons.Outlined.AutoAwesome,
+                selectedIcon = Icons.Filled.AutoAwesome,
+            )
+        }
+    return ALL_INTEREST_OPTIONS + extras
+}
+
 @Composable
-fun InterestsPickerDialog(onDismiss: () -> Unit) {
+fun InterestsSelectorList() {
     val selected = Store.userInterests.value
     val favId = Store.favoriteInterest.value
+    val options = dynamicInterestOptions()
 
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        options.forEach { opt ->
+            val isSel = opt.id in selected
+            val isFav = favId == opt.id
+            val canStar = opt.id != "Esportes" && opt.id != "Finanças"
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                FilterChip(
+                    selected = isSel,
+                    onClick = { Store.toggleUserInterest(opt.id) },
+                    leadingIcon = {
+                        Icon(
+                            if (isSel) Icons.Filled.Check else opt.icon,
+                            null,
+                            Modifier.size(16.dp),
+                        )
+                    },
+                    label = {
+                        Text(
+                            "${opt.emoji} ${opt.label}",
+                            fontSize = 12.sp,
+                            fontWeight = if (isSel) FontWeight.SemiBold else FontWeight.Normal,
+                        )
+                    },
+                    shape = RoundedCornerShape(50),
+                    modifier = Modifier.weight(1f),
+                )
+                if (canStar) {
+                    IconButton(
+                        onClick = { Store.setFavoriteInterest(opt.id) },
+                        modifier = Modifier.size(36.dp),
+                    ) {
+                        Icon(
+                            imageVector = if (isFav) Icons.Filled.Star else Icons.Outlined.StarBorder,
+                            contentDescription = "Fixar na barra inferior",
+                            tint = if (isFav) Color(0xFFF59E0B) else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                } else {
+                    Spacer(Modifier.width(36.dp))
+                }
+            }
+        }
+        Spacer(Modifier.height(4.dp))
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = LocalNewsColors.current.card,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            val favOpt = options.firstOrNull { it.id == favId }
+            val info = buildString {
+                if (favOpt != null) appendLine("⭐ Barra inferior: ${favOpt.emoji} ${favOpt.shortTab} fixada.")
+                else appendLine("⭐ Toque na estrela ao lado de uma categoria para criar 1 atalho na barra inferior.")
+                if (!Store.hasSportsInterest()) appendLine("• Futebol oculto da Home e da barra.")
+                if (!Store.hasFinanceInterest()) appendLine("• Finanças ocultas da Home e da barra.")
+            }.trim()
+            Text(
+                info,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(10.dp),
+            )
+        }
+    }
+}
+
+@Composable
+fun InterestsPickerDialog(onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
@@ -96,80 +193,14 @@ fun InterestsPickerDialog(onDismiss: () -> Unit) {
         text = {
             Column(
                 Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
                     tl("Marque o que você acompanha na Home e toque na ⭐ para fixar 1 categoria favorita na barra inferior."),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Spacer(Modifier.height(2.dp))
-                ALL_INTEREST_OPTIONS.forEach { opt ->
-                    val isSel = opt.id in selected
-                    val isFav = favId == opt.id
-                    val canStar = opt.id != "Esportes" && opt.id != "Finanças"
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        FilterChip(
-                            selected = isSel,
-                            onClick = { Store.toggleUserInterest(opt.id) },
-                            leadingIcon = {
-                                Icon(
-                                    if (isSel) Icons.Filled.Check else opt.icon,
-                                    null,
-                                    Modifier.size(16.dp),
-                                )
-                            },
-                            label = {
-                                Text(
-                                    "${opt.emoji} ${opt.label}",
-                                    fontSize = 12.sp,
-                                    fontWeight = if (isSel) FontWeight.SemiBold else FontWeight.Normal,
-                                )
-                            },
-                            shape = RoundedCornerShape(50),
-                            modifier = Modifier.weight(1f),
-                        )
-                        if (canStar) {
-                            IconButton(
-                                onClick = { Store.setFavoriteInterest(opt.id) },
-                                modifier = Modifier.size(36.dp),
-                            ) {
-                                Icon(
-                                    imageVector = if (isFav) Icons.Filled.Star else Icons.Outlined.StarBorder,
-                                    contentDescription = "Fixar na barra inferior",
-                                    tint = if (isFav) Color(0xFFF59E0B) else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
-                                    modifier = Modifier.size(20.dp),
-                                )
-                            }
-                        } else {
-                            Spacer(Modifier.width(36.dp))
-                        }
-                    }
-                }
-                Spacer(Modifier.height(4.dp))
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = LocalNewsColors.current.card,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    val favOpt = ALL_INTEREST_OPTIONS.firstOrNull { it.id == favId }
-                    val info = buildString {
-                        if (favOpt != null) appendLine("⭐ Barra inferior: ${favOpt.emoji} ${favOpt.shortTab} fixada.")
-                        else appendLine("⭐ Toque na estrela ao lado de uma categoria para criar 1 atalho na barra inferior.")
-                        if (!Store.hasSportsInterest()) appendLine("• Futebol oculto da Home e da barra.")
-                        if (!Store.hasFinanceInterest()) appendLine("• Finanças ocultas da Home e da barra.")
-                    }.trim()
-                    Text(
-                        info,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(10.dp),
-                    )
-                }
+                InterestsSelectorList()
             }
         },
         confirmButton = {

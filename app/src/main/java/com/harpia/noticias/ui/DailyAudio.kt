@@ -351,7 +351,7 @@ fun DailyAudioScreen(lat: Double?, lon: Double?, onBack: () -> Unit, onPro: () -
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            ALL_INTEREST_OPTIONS.forEach { opt ->
+                            dynamicInterestOptions().forEach { opt ->
                                 val sel = opt.id in Store.userInterests.value
                                 FilterChip(
                                     selected = sel,

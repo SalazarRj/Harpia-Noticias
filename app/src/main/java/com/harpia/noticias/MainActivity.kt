@@ -90,6 +90,7 @@ import com.harpia.noticias.ui.BolaoScreen
 import com.harpia.noticias.ui.DailyAudioScreen
 import com.harpia.noticias.ui.MyTeamScreen
 import com.harpia.noticias.ui.ALL_INTEREST_OPTIONS
+import com.harpia.noticias.ui.dynamicInterestOptions
 import com.harpia.noticias.ui.HarpiaSplashScreen
 import com.harpia.noticias.ui.RoundPanelScreen
 import com.harpia.noticias.ui.Onboarding
@@ -227,7 +228,7 @@ private fun NewsRoot(deepIntent: Intent?, onDeepIntentConsumed: () -> Unit) {
     var bolaoJoinCode by remember { mutableStateOf<String?>(null) }
 
     val home = remember { HomeState(scope) }
-    val news = remember(Store.userInterests.value) {
+    val news = remember(Store.userInterests.value, Store.dynamicCategories.value) {
         val dynChips = buildList {
             add(Chip("Tudo", null))
             ALL_INTEREST_OPTIONS
@@ -627,12 +628,12 @@ private fun NewsRoot(deepIntent: Intent?, onDeepIntentConsumed: () -> Unit) {
 
     val showSportsTab = Store.hasSportsInterest()
     val showFinanceTab = Store.hasFinanceInterest()
-    val favCustom = remember(Store.favoriteInterest.value, Store.userInterests.value) {
-        val explicit = ALL_INTEREST_OPTIONS.firstOrNull {
+    val favCustom = remember(Store.favoriteInterest.value, Store.userInterests.value, Store.dynamicCategories.value) {
+        val explicit = dynamicInterestOptions().firstOrNull {
             it.id == Store.favoriteInterest.value && it.id in Store.userInterests.value && it.id != "Esportes" && it.id != "Finanças"
         }
         explicit ?: if (!showSportsTab && !showFinanceTab) {
-            ALL_INTEREST_OPTIONS.firstOrNull { it.id in Store.userInterests.value && it.id != "Esportes" && it.id != "Finanças" }
+            dynamicInterestOptions().firstOrNull { it.id in Store.userInterests.value && it.id != "Esportes" && it.id != "Finanças" }
         } else null
     }
     val favTabState = remember(favCustom?.id) {
