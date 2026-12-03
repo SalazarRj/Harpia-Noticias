@@ -106,6 +106,7 @@ fun HomeScreen(
     var shelfArticles by remember { mutableStateOf<Map<String, List<Article>>>(emptyMap()) }
     var showCustomizeShelves by remember { mutableStateOf(false) }
     var showAlertsCenter by remember { mutableStateOf(false) }
+    var showInterestsPicker by remember { mutableStateOf(false) }
     val selectedShelves = Store.homeShelves.value
 
     LaunchedEffect(selectedShelves) {
@@ -219,6 +220,10 @@ fun HomeScreen(
             },
         )
     }
+    if (showInterestsPicker) {
+        InterestsPickerDialog(onDismiss = { showInterestsPicker = false })
+    }
+
     PullToRefreshBox(
         isRefreshing = state.loading && d != null,
         onRefresh = { state.load() },
@@ -248,6 +253,7 @@ fun HomeScreen(
                                 )
                             }
                         }
+                        RoundIconButton(Icons.Outlined.Tune, "Personalizar app") { showInterestsPicker = true }
                         RoundIconButton(Icons.Outlined.AccountCircle, "Perfil", onProfile)
                     }
                 }
@@ -264,17 +270,21 @@ fun HomeScreen(
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                 )
             }
+            val showSports = Store.hasSportsInterest()
+            val showFinance = Store.hasFinanceInterest()
             // v0.15 — Meu time (contagem regressiva / ao vivo) e "Harpia em 5 minutos"
-            item(key = "myteam_banner") {
-                MyTeamBanner(onOpenMyTeam = onOpenMyTeam, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+            if (showSports) {
+                item(key = "myteam_banner") {
+                    MyTeamBanner(onOpenMyTeam = onOpenMyTeam, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+                }
             }
             item(key = "daily_audio") {
                 DailyAudioCard(onOpen = onOpenAudio, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
             }
-            if (!d?.ticker.isNullOrEmpty()) {
+            if (showFinance && !d?.ticker.isNullOrEmpty()) {
                 item(key = "ticker") { TickerStrip(d!!.ticker, Modifier.padding(start = 16.dp, top = 8.dp, bottom = 12.dp)) }
             }
-            if (homeMatches.isNotEmpty()) {
+            if (showSports && homeMatches.isNotEmpty()) {
                 item(key = "home_matches") {
                     val (ordered, focusIdx) = remember(homeMatches, Store.selectedLeagues.value, Store.favoriteTeams.value) {
                         orderMatchesWithFocus(homeMatches, Store.selectedLeagues.value, Store.favoriteTeams.value)
@@ -332,7 +342,7 @@ fun HomeScreen(
                 }
             }
             val favTeamsList = Store.favoriteTeams.value.toList()
-            if (favTeamsList.isNotEmpty()) {
+            if (showSports && favTeamsList.isNotEmpty()) {
                 item(key = "fav_team_news") {
                     TeamNewsHomeStrip(
                         teams = favTeamsList,

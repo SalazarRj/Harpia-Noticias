@@ -106,6 +106,9 @@ object Store {
     val jinxTeams = mutableStateOf<Set<String>>(emptySet())
     val goalSoundMode = mutableStateOf("cheer")
     val preferredVoiceName = mutableStateOf("")
+    // v0.24 — App Dinâmico por Interesses (Home e abas se montam conforme escolha do usuário)
+    val DEFAULT_INTERESTS = setOf("Esportes", "Finanças", "Brasil", "Tecnologia")
+    val userInterests = mutableStateOf<Set<String>>(DEFAULT_INTERESTS)
     val teamBadges = mutableStateOf<Map<String, String>>(emptyMap())
     val manualCity = mutableStateOf("")
     val savedCities = mutableStateListOf<SavedCity>()
@@ -213,6 +216,8 @@ object Store {
         jinxTeams.value = prefs.getStringSet("jinx_teams", emptySet())?.toSet().orEmpty()
         goalSoundMode.value = prefs.getString("goal_sound_mode", "cheer").orEmpty().ifBlank { "cheer" }
         preferredVoiceName.value = prefs.getString("tts_voice_name", "").orEmpty()
+        val savedInt = prefs.getStringSet("user_interests", null)
+        userInterests.value = if (savedInt != null && savedInt.isNotEmpty()) savedInt.toSet() else DEFAULT_INTERESTS
         updateChannel.value = prefs.getString("update_channel", "stable").orEmpty().ifBlank { "stable" }
         selectedLeagues.value = prefs.getStringSet("selected_leagues", null)?.toSet()?.takeIf { it.isNotEmpty() } ?: ALL_LEAGUES.map { it.first }.toSet()
         ttsVoiceGender.value = prefs.getString("tts_voice_gender", "female").orEmpty().ifBlank { "female" }
@@ -697,6 +702,24 @@ object Store {
     fun setPreferredVoiceName(name: String) {
         preferredVoiceName.value = name.trim()
         prefs.edit().putString("tts_voice_name", name.trim()).apply()
+    }
+
+    fun hasSportsInterest(): Boolean = "Esportes" in userInterests.value
+    fun hasFinanceInterest(): Boolean = "Finanças" in userInterests.value
+
+    fun toggleUserInterest(id: String) {
+        val cur = userInterests.value.toMutableSet()
+        if (id in cur) {
+            if (cur.size > 1) cur.remove(id)
+        } else {
+            cur.add(id)
+        }
+        userInterests.value = cur
+        prefs.edit().putStringSet("user_interests", cur).apply()
+        // Sincroniza fileiras da Home com as categorias escolhidas
+        val shelfKeys = cur.filter { it !in setOf("Esportes", "Finanças") }.ifEmpty { listOf("Brasil", "Tecnologia") }
+        homeShelves.value = shelfKeys
+        prefs.edit().putString("home_shelves", shelfKeys.joinToString(",")).apply()
     }
 
     fun saveTeamBadges(newBadges: Map<String, String>) {

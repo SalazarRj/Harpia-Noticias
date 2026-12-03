@@ -93,6 +93,20 @@ private fun httpGetText(u: String): String {
 }
 
 /** Quadros do radar: primeiro pelo Worker (com cache), senão direto na RainViewer. */
+private suspend fun loadSatFrames(): RadarSource? = withContext(Dispatchers.IO) {
+    runCatching {
+        val j = JSONObject(getText("https://api.rainviewer.com/public/weather-maps.json"))
+        val host = j.optString("host").ifBlank { "https://tilecache.rainviewer.com" }
+        val arr = j.optJSONObject("satellite")?.optJSONArray("infrared") ?: return@runCatching null
+        val frames = (0 until arr.length()).mapNotNull { i ->
+            val o = arr.optJSONObject(i) ?: return@mapNotNull null
+            val path = o.optString("path").ifBlank { return@mapNotNull null }
+            RadarFrame(o.optLong("time", 0L) * 1000L, path)
+        }.takeLast(8)
+        if (frames.isNotEmpty()) RadarSource(host, frames) else null
+    }.getOrNull()
+}
+
 private suspend fun loadRainFrames(): RadarSource? = withContext(Dispatchers.IO) {
     val urls = listOf(
         Store.workerUrl().trimEnd('/') + "/api/radar",
@@ -142,25 +156,29 @@ fun NativeRadarMap(lat: Double, lon: Double, mode: String, modifier: Modifier = 
     var playing by remember(mode) { mutableStateOf(true) }
     var frameIdx by remember(mode) { mutableIntStateOf(0) }
     var rain by remember { mutableStateOf<RadarSource?>(null) }
+    var satSrc by remember { mutableStateOf<RadarSource?>(null) }
     var loadingRain by remember { mutableStateOf(false) }
     var rainFailed by remember { mutableStateOf(false) }
     var retry by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(mode, retry) {
+        loadingRain = true
+        rainFailed = false
         if (!satellite) {
-            loadingRain = true
-            rainFailed = false
             val src = loadRainFrames()
             rain = src
             rainFailed = src == null
-            loadingRain = false
             frameIdx = (src?.frames?.size ?: 1) - 1
+        } else {
+            val s = loadSatFrames()
+            satSrc = s
+            frameIdx = if (s != null && s.frames.isNotEmpty()) s.frames.lastIndex else 0
         }
+        loadingRain = false
     }
     val satTimes = remember(mode, retry) { satelliteTimes() }
-    LaunchedEffect(mode, retry) { if (satellite) frameIdx = satTimes.lastIndex }
 
-    val frameCount = if (satellite) satTimes.size else rain?.frames?.size ?: 0
+    val frameCount = if (satellite) (satSrc?.frames?.size ?: 1) else (rain?.frames?.size ?: 0)
     LaunchedEffect(playing, frameCount, mode) {
         while (playing && frameCount > 1) {
             delay(if (frameIdx >= frameCount - 1) 1600L else 700L)
@@ -235,26 +253,39 @@ fun NativeRadarMap(lat: Double, lon: Double, mode: String, modifier: Modifier = 
                         }
                     }
                 }
-            } else if (satCovered) {
-                // Uma imagem por quadro cobrindo a área visível (refeita quando você solta o mapa ou muda o zoom)
-                val box = remember(settleTick, zoom, wDp, hDp) {
-                    val sx = cx; val sy = cy
-                    val x0 = tileXToMeters(sx - halfW, n); val x1 = tileXToMeters(sx + halfW, n)
-                    val y0 = tileYToMeters(sy + halfH, n); val y1 = tileYToMeters(sy - halfH, n)
-                    val pxW = (wDp.value * density.density).toInt().coerceIn(256, 1024)
-                    val pxH = (pxW * hDp.value / wDp.value).toInt().coerceAtLeast(128)
-                    Triple(String.format(Locale.US, "%.0f,%.0f,%.0f,%.0f", x0, y0, x1, y1), "$pxW,$pxH", Pair(sx, sy))
-                }
-                val (bbox, size, center) = box
-                val dx = ((center.first - cx) * TILE_DP.value).toFloat().dp
-                val dy = ((center.second - cy) * TILE_DP.value).toFloat().dp
-                satTimes.forEachIndexed { i, t ->
+            } else {
+                val sSrc = satSrc
+                if (sSrc != null && sSrc.frames.isNotEmpty()) {
+                    sSrc.frames.forEachIndexed { i, f ->
+                        val a = if (i == frameIdx) 0.78f else 0f
+                        for (ty in ys) for (tx in xs) key("sat", i, zoom, tx, ty) {
+                            AsyncImage(
+                                model = "${sSrc.host}${f.path}/256/$zoom/${wrap(tx)}/$ty/0/0_0.png",
+                                contentDescription = null,
+                                alpha = a,
+                                contentScale = ContentScale.FillBounds,
+                                modifier = Modifier.offset(tileOffsetX(tx), tileOffsetY(ty)).size(TILE_DP),
+                            )
+                        }
+                    }
+                } else if (satCovered) {
+                    // Fallback direto para a última imagem GOES-East da NOAA (sem janela fixa de horário)
+                    val box = remember(settleTick, zoom, wDp, hDp) {
+                        val sx = cx; val sy = cy
+                        val x0 = tileXToMeters(sx - halfW, n); val x1 = tileXToMeters(sx + halfW, n)
+                        val y0 = tileYToMeters(sy + halfH, n); val y1 = tileYToMeters(sy - halfH, n)
+                        val pxW = (wDp.value * density.density).toInt().coerceIn(256, 1024)
+                        val pxH = (pxW * hDp.value / wDp.value).toInt().coerceAtLeast(128)
+                        Triple(String.format(Locale.US, "%.0f,%.0f,%.0f,%.0f", x0, y0, x1, y1), "$pxW,$pxH", Pair(sx, sy))
+                    }
+                    val (bbox, size, center) = box
+                    val dx = ((center.first - cx) * TILE_DP.value).toFloat().dp
+                    val dy = ((center.second - cy) * TILE_DP.value).toFloat().dp
                     AsyncImage(
-                        model = "https://satellitemaps.nesdis.noaa.gov/arcgis/rest/services/ABI13_Last_24hr/ImageServer/exportImage" +
-                            "?bbox=$bbox&bboxSR=3857&imageSR=3857&size=$size&format=png&transparent=true&f=image" +
-                            "&time=${t - 5 * 60_000L},${t + 5 * 60_000L}",
+                        model = "https://satellitemaps.nesdis.noaa.gov/arcgis/rest/services/Most_Recent_ABI13/ImageServer/exportImage" +
+                            "?bbox=$bbox&bboxSR=3857&imageSR=3857&size=$size&format=png&transparent=true&f=image",
                         contentDescription = null,
-                        alpha = if (i == frameIdx) 0.9f else 0f,
+                        alpha = 0.85f,
                         contentScale = ContentScale.FillBounds,
                         modifier = Modifier.offset(dx, dy).size(wDp, hDp),
                     )
@@ -286,7 +317,7 @@ fun NativeRadarMap(lat: Double, lon: Double, mode: String, modifier: Modifier = 
 
         // Crédito obrigatório
         Text(
-            if (satellite) "Satélite: NOAA / NESDIS · Mapa: Esri" else "Radar: RainViewer.com · Mapa: Esri",
+            if (satellite) (if (satSrc != null) "Satélite: RainViewer · Mapa: Esri" else "Satélite: NOAA · Mapa: Esri") else "Radar: RainViewer.com · Mapa: Esri",
             color = Color(0xFFCBD5E1),
             fontSize = 10.sp,
             modifier = Modifier

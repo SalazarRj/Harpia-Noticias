@@ -23,6 +23,7 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Article as ArticleFilled
 import androidx.compose.material.icons.filled.SportsSoccer
 import androidx.compose.material.icons.filled.TrendingUp
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Article as ArticleOutlined
 import androidx.compose.material.icons.outlined.SportsSoccer
@@ -88,6 +89,8 @@ import com.harpia.noticias.widget.ScoreWidgetProvider
 import com.harpia.noticias.ui.BolaoScreen
 import com.harpia.noticias.ui.DailyAudioScreen
 import com.harpia.noticias.ui.MyTeamScreen
+import com.harpia.noticias.ui.ALL_INTEREST_OPTIONS
+import com.harpia.noticias.ui.HarpiaSplashScreen
 import com.harpia.noticias.ui.RoundPanelScreen
 import com.harpia.noticias.ui.Onboarding
 import com.harpia.noticias.ui.OnboardingScreen
@@ -164,6 +167,7 @@ private fun NewsRoot(deepIntent: Intent?, onDeepIntentConsumed: () -> Unit) {
     var showAudio by rememberSaveable { mutableStateOf(false) }
     var showBolao by rememberSaveable { mutableStateOf(false) }
     var openStory by remember { mutableStateOf<Story?>(null) }
+    var showSplash by rememberSaveable { mutableStateOf(true) }
     var showOnboarding by remember { mutableStateOf(Onboarding.needed(context)) }
     var showExitDialog by remember { mutableStateOf(false) }
     var vipCode by remember { mutableStateOf<String?>(null) }
@@ -414,6 +418,11 @@ private fun NewsRoot(deepIntent: Intent?, onDeepIntentConsumed: () -> Unit) {
         VipActivationDialog(code = code, askFirst = vipAskFirst, onClose = { vipCode = null })
     }
 
+    if (showSplash) {
+        HarpiaSplashScreen(onFinished = { showSplash = false })
+        return
+    }
+
     if (showOnboarding) {
         OnboardingScreen(onFinish = { askLocation ->
             Onboarding.markDone(context)
@@ -517,26 +526,52 @@ private fun NewsRoot(deepIntent: Intent?, onDeepIntentConsumed: () -> Unit) {
         return
     }
 
+    val customInterests = remember(Store.userInterests.value) {
+        ALL_INTEREST_OPTIONS.filter { it.id in Store.userInterests.value && it.id != "Esportes" && it.id != "Finanças" }
+    }
+    val tab2Custom = if (Store.hasSportsInterest()) null else customInterests.getOrNull(0)
+    val tab3Custom = if (Store.hasFinanceInterest()) null else customInterests.getOrNull(if (tab2Custom != null) 1 else 0)
+    val customTab2State = remember(tab2Custom?.id) {
+        tab2Custom?.let { opt ->
+            NewsState(scope, null, listOf(Chip("Tudo", opt.categories.first())) + opt.categories.drop(1).map { Chip(it, it) })
+        }
+    }
+    val customTab3State = remember(tab3Custom?.id) {
+        tab3Custom?.let { opt ->
+            NewsState(scope, null, listOf(Chip("Tudo", opt.categories.first())) + opt.categories.drop(1).map { Chip(it, it) })
+        }
+    }
+
     Scaffold(
         bottomBar = {
             NavigationBar(containerColor = LocalNewsColors.current.card, tonalElevation = 0.dp) {
                 TABS.forEachIndexed { i, t ->
                     val sel = tab == i
+                    val dynLabel = when {
+                        i == 2 && tab2Custom != null -> tab2Custom.shortTab
+                        i == 3 && tab3Custom != null -> tab3Custom.shortTab
+                        else -> tr(TAB_KEYS[i])
+                    }
+                    val dynIcon = when {
+                        i == 2 && tab2Custom != null -> Icons.Outlined.AutoAwesome
+                        i == 3 && tab3Custom != null -> Icons.Outlined.AutoAwesome
+                        sel -> t.selectedIcon
+                        else -> t.icon
+                    }
                     NavigationBarItem(
                         selected = sel,
                         onClick = { tab = i },
                         icon = {
-                            // v0.17 — aba Salvas mostra quantas ainda faltam ler
                             val pending = if (i == 4) Store.saved.count { !Store.isRead(it.link) } else 0
                             if (pending > 0) {
                                 BadgedBox(badge = { Badge { Text(if (pending > 99) "99+" else pending.toString()) } }) {
-                                    Icon(if (sel) t.selectedIcon else t.icon, t.label)
+                                    Icon(dynIcon, dynLabel)
                                 }
                             } else {
-                                Icon(if (sel) t.selectedIcon else t.icon, t.label)
+                                Icon(dynIcon, dynLabel)
                             }
                         },
-                        label = { Text(tr(TAB_KEYS[i]), fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1, softWrap = false) },
+                        label = { Text(dynLabel, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1, softWrap = false) },
                         colors = NavigationBarItemDefaults.colors(indicatorColor = MaterialTheme.colorScheme.secondaryContainer),
                     )
                 }
@@ -579,14 +614,22 @@ private fun NewsRoot(deepIntent: Intent?, onDeepIntentConsumed: () -> Unit) {
                     locationLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
                 })
                 1 -> NewsScreen(tr("news_and_sports"), news, onOpen)
-                2 -> NewsScreen(
-                    tr("tab_sports"), sports, onOpen,
-                    onOpenMatch = { selectedMatch = it },
-                    onOpenMyTeam = { showMyTeam = true },
-                    onOpenBolao = { showBolao = true },
-                    onOpenRoundPanel = { slug -> roundPanelLeague = slug; showRoundPanel = true },
-                )
-                3 -> FinanceScreen(finance, onOpen)
+                2 -> if (tab2Custom != null && customTab2State != null) {
+                    NewsScreen("${tab2Custom.emoji} ${tab2Custom.label}", customTab2State, onOpen)
+                } else {
+                    NewsScreen(
+                        tr("tab_sports"), sports, onOpen,
+                        onOpenMatch = { selectedMatch = it },
+                        onOpenMyTeam = { showMyTeam = true },
+                        onOpenBolao = { showBolao = true },
+                        onOpenRoundPanel = { slug -> roundPanelLeague = slug; showRoundPanel = true },
+                    )
+                }
+                3 -> if (tab3Custom != null && customTab3State != null) {
+                    NewsScreen("${tab3Custom.emoji} ${tab3Custom.label}", customTab3State, onOpen)
+                } else {
+                    FinanceScreen(finance, onOpen)
+                }
                 else -> SavedScreen(onBack = { tab = 0 }, onOpen = onOpen, showBack = false)
             }
         }

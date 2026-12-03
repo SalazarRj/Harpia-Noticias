@@ -4,7 +4,7 @@
 
 import { parseFeed } from "./rss.js";
 
-const VERSION = "0.23";
+const VERSION = "0.24";
 const CATEGORIES = ["Brasil", "Economia", "Mercados", "Futebol", "F1", "Esportes", "Mundo", "Tecnologia", "Cinema", "Entretenimento", "Games", "Ciência & Saúde", "Carros", "Música", "Geral"];
 const SPORT_CATEGORIES = ["Futebol", "F1", "Esportes"];
 const FINANCE_CATEGORIES = ["Economia", "Mercados"];
@@ -169,6 +169,10 @@ async function ensureSchema(env) {
         ["Quatro Rodas", "https://quatrorodas.abril.com.br/feed/", "Carros", 0, "pt"],
         ["TMDQA · Música", "https://www.tenhomaisdiscosqueamigos.com/feed/", "Música", 0, "pt"],
         ["Rolling Stone Brasil", "https://rollingstone.com.br/feed/", "Música", 0, "pt"],
+  ["Notícias da TV", "https://noticiasdatv.uol.com.br/feed/ultimas-noticias.xml", "Novelas & TV", 1, "pt"],
+  ["NaTelinha", "https://natelinha.uol.com.br/rss.php", "Novelas & TV", 1, "pt"],
+  ["F5 Folha", "https://feeds.folha.uol.com.br/f5/rss091.xml", "Novelas & TV", 1, "pt"],
+  ["Purepeople", "https://www.purepeople.com.br/rss/noticias.xml", "Novelas & TV", 1, "pt"],
         ["Pitchfork", "https://pitchfork.com/feed/feed-news/rss", "Música", 0, "en"],
       ];
       await db.batch(
