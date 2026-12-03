@@ -158,13 +158,10 @@ fun InterestsPickerDialog(onDismiss: () -> Unit) {
                 ) {
                     val favOpt = ALL_INTEREST_OPTIONS.firstOrNull { it.id == favId }
                     val info = buildString {
-                        if (favOpt != null) append("⭐ Barra inferior: ${favOpt.emoji} ${favOpt.shortTab} fixada.
-")
-                        else append("⭐ Toque na estrela ao lado de uma categoria para criar 1 atalho na barra inferior.
-")
-                        if (!Store.hasSportsInterest()) append("• Futebol oculto da Home e da barra.
-")
-                        if (!Store.hasFinanceInterest()) append("• Finanças ocultas da Home e da barra.")
+                        if (favOpt != null) appendLine("⭐ Barra inferior: ${favOpt.emoji} ${favOpt.shortTab} fixada.")
+                        else appendLine("⭐ Toque na estrela ao lado de uma categoria para criar 1 atalho na barra inferior.")
+                        if (!Store.hasSportsInterest()) appendLine("• Futebol oculto da Home e da barra.")
+                        if (!Store.hasFinanceInterest()) appendLine("• Finanças ocultas da Home e da barra.")
                     }.trim()
                     Text(
                         info,
