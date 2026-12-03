@@ -4,7 +4,7 @@
 
 import { parseFeed } from "./rss.js";
 
-const VERSION = "0.34";
+const VERSION = "0.35";
 const CATEGORIES = ["Brasil", "Economia", "Mercados", "Futebol", "F1", "Esportes", "Mundo", "Tecnologia", "Novelas & TV", "Cinema", "Entretenimento", "Games", "Ciência & Saúde", "Carros", "Música", "Geral"];
 const SPORT_CATEGORIES = ["Futebol", "F1", "Esportes"];
 const FINANCE_CATEGORIES = ["Economia", "Mercados"];
@@ -611,14 +611,23 @@ async function getWeather(env, lat, lon, force = false) {
   }
   let cityName = "";
   try {
-    const gKey = `revgeo:${Number(lat).toFixed(2)},${Number(lon).toFixed(2)}`;
+    const gKey = `revgeo:v2:${Number(lat).toFixed(3)},${Number(lon).toFixed(3)}`;
     const gCached = await kvGet(env, gKey);
-    if (gCached && now() - gCached.updated_at < 24 * 3600e3) {
+    const isGenericRegion = (s) => /regi[aã]o\s+metropolitana|mesorregi[aã]o|microrregi[aã]o|grande\s+rio/i.test(String(s || ""));
+    if (gCached && now() - gCached.updated_at < 24 * 3600e3 && !isGenericRegion(gCached.value)) {
       cityName = gCached.value || "";
     } else {
-      const rg = await getJson(`https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lon}&localityLanguage=pt`, 5000);
-      const city = rg?.city || rg?.locality || "";
+      const rg = await getJson(`https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lon}&localityLanguage=pt`, 5000).catch(() => null);
       const uf = (rg?.principalSubdivisionCode || "").split("-").pop() || "";
+      const admins = (rg?.localityInfo?.administrative || [])
+        .filter((a) => a && a.name && !isGenericRegion(a.name) && Number(a.adminLevel || 0) >= 7 && Number(a.adminLevel || 0) <= 10)
+        .sort((a, b) => Number(b.adminLevel || 0) - Number(a.adminLevel || 0));
+      let city = [rg?.locality, rg?.city, admins[0]?.name].find((c) => c && !isGenericRegion(c)) || "";
+      if (!city || isGenericRegion(city)) {
+        const nom = await getJson(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lon}&accept-language=pt-BR`, 5000).catch(() => null);
+        const addr = nom?.address || {};
+        city = addr.city || addr.town || addr.municipality || addr.village || addr.suburb || "";
+      }
       cityName = city ? (uf && uf.length <= 3 ? `${city}, ${uf}` : city) : "";
       if (cityName) await kvSet(env, gKey, cityName);
     }
@@ -2766,7 +2775,8 @@ function invitePage({ title, badge, lines, code, deepLink, downloadUrl, ok = tru
     </ol>
     <a class="btn" href="${escHtml(downloadUrl)}" onclick="copyCode()">⬇️ Baixar o Harpia Notícias</a>
     <a class="btn ghost" href="${escHtml(deepLink)}">✅ Já instalei — ativar</a>
-    <div class="code" onclick="copyCode(true)">Seu código: <b>${escHtml(code)}</b><span>toque para copiar</span></div>
+    <button type="button" class="btn copy" onclick="copyCode(true)">📋 Copiar código: ${escHtml(code)}</button>
+    <input id="codeInput" value="${escHtml(code)}" readonly style="position:fixed;opacity:0;pointer-events:none">
     <p class="muted">Se o botão de ativar não abrir o app: abra o Harpia Notícias — ele encontra o código copiado e pergunta se quer ativar. Ou cole o código em Perfil → Harpia Pro.</p>` : "";
   return `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escHtml(title)}</title>
 <style>body{font-family:system-ui,-apple-system,sans-serif;background:#0d1117;color:#e6e8ec;margin:0;padding:22px;display:flex;justify-content:center}
@@ -2775,11 +2785,12 @@ function invitePage({ title, badge, lines, code, deepLink, downloadUrl, ok = tru
 h1{font-size:25px;margin:14px 0 6px}p{color:#aeb6c2;line-height:1.55}ol{padding-left:20px;color:#c9d0da;line-height:1.7}
 .btn{display:block;text-align:center;background:#e2b857;color:#1b1405;text-decoration:none;font-weight:800;padding:16px;border-radius:16px;margin-top:14px;font-size:16px}
 .btn.ghost{background:transparent;color:#e2b857;border:1.5px solid #e2b857}
+.btn.copy{width:100%;background:#1e293b;color:#f8fafc;border:1px solid #475569;cursor:pointer;font-size:15px}
 .code{margin-top:16px;background:#0d1117;border:1px dashed #3a4558;border-radius:14px;padding:14px;text-align:center;font-size:15px;cursor:pointer}
 .code b{letter-spacing:1.5px;color:#fff}.code span{display:block;font-size:11px;color:#7d8796;margin-top:4px}.muted{font-size:12px;color:#7d8796}
 #ok{display:none;color:#22c55e;font-weight:700;text-align:center;margin-top:8px}</style></head>
 <body><div class="card"><span class="tag">${escHtml(badge)}</span><h1>${escHtml(title)}</h1>${lines.map((l) => `<p>${l}</p>`).join("")}${steps}<div id="ok">Código copiado!</div></div>
-<script>function copyCode(show){try{navigator.clipboard.writeText(${JSON.stringify(String(code || ""))});if(show){document.getElementById('ok').style.display='block'}}catch(e){}}</script></body></html>`;
+<script>function copyCode(show){var c=${JSON.stringify(String(code || ""))};var ok=function(){if(show){var el=document.getElementById('ok');el.style.display='block';el.textContent='✅ Código copiado! Agora cole no app.'}};if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(c).then(ok).catch(fallback)}else{fallback()}function fallback(){try{var inp=document.getElementById('codeInput');inp.select();inp.setSelectionRange(0,99);document.execCommand('copy');ok()}catch(e){}}}</script></body></html>`;
 }
 
 function generateAccessCode() {
@@ -3975,6 +3986,10 @@ async function handleAdmin(env, request, url, path) {
       kvGet(env, "release:admin:stable"), kvGet(env, "release:admin:beta"), kvGet(env, "release:admin:alpha"),
       kvGet(env, "release:app"), kvGet(env, "release:admin"),
     ]);
+    const [histApp, histAdm] = await Promise.all([
+      kvGet(env, "release:history:app"),
+      kvGet(env, "release:history:admin"),
+    ]);
     return json({
       app: appS?.value || legApp?.value || null,
       admin: admS?.value || legAdm?.value || null,
@@ -3982,7 +3997,11 @@ async function handleAdmin(env, request, url, path) {
         app: { stable: appS?.value || legApp?.value || null, beta: appB?.value || null, alpha: appA?.value || null },
         admin: { stable: admS?.value || legAdm?.value || null, beta: admB?.value || null, alpha: admA?.value || null },
       },
-    });
+      history: {
+        app: Array.isArray(histApp?.value) ? histApp.value : [],
+        admin: Array.isArray(histAdm?.value) ? histAdm.value : [],
+      },
+    }, 200, { "Cache-Control": "no-store" });
   }
 
   if (path === "/admin/release" && m === "POST") {
@@ -4008,6 +4027,12 @@ async function handleAdmin(env, request, url, path) {
     if (channel === "stable") {
       await env.DB.prepare("INSERT OR REPLACE INTO kv (k, v, updated_at) VALUES (?, ?, ?)").bind(`release:${target}`, JSON.stringify(info), tNow).run();
     }
+    try {
+      const hKey = `release:history:${target}`;
+      const curHist = Array.isArray((await kvGet(env, hKey))?.value) ? (await kvGet(env, hKey)).value : [];
+      const nextHist = [info, ...curHist.filter((r) => Number(r?.version_code) !== info.version_code)].slice(0, 12);
+      await env.DB.prepare("INSERT OR REPLACE INTO kv (k, v, updated_at) VALUES (?, ?, ?)").bind(hKey, JSON.stringify(nextHist), tNow).run();
+    } catch (_) {}
     return json({ ok: true, release: info }, 200, { "Cache-Control": "no-store" });
   }
 
@@ -4040,6 +4065,24 @@ async function handleAdmin(env, request, url, path) {
     await env.DB.prepare("UPDATE devices SET channel=? WHERE device_id=?").bind(ch, devId).run();
     await env.DB.prepare("UPDATE subscribers SET channel=?, updated_at=? WHERE active_device_id=?").bind(ch, now(), devId).run();
     return json({ ok: true, device_id: devId, channel: ch });
+  }
+
+  if (path === "/admin/release/serve" && m === "POST") {
+    const b = await readBody(request);
+    const target = b.target === "admin" ? "admin" : "app";
+    const toCh = b.channel === "alpha" || b.channel === "beta" ? b.channel : "stable";
+    const vc = Number(b.version_code || 0);
+    const hKey = `release:history:${target}`;
+    const hist = Array.isArray((await kvGet(env, hKey))?.value) ? (await kvGet(env, hKey)).value : [];
+    const found = hist.find((r) => Number(r?.version_code) === vc);
+    if (!found) return err(`Versão ${vc} não encontrada no histórico de ${target}`, 404);
+    const tNow = now();
+    const updated = { ...found, channel: toCh, updated_at: tNow };
+    await env.DB.prepare("INSERT OR REPLACE INTO kv (k, v, updated_at) VALUES (?, ?, ?)").bind(`release:${target}:${toCh}`, JSON.stringify(updated), tNow).run();
+    if (toCh === "stable") {
+      await env.DB.prepare("INSERT OR REPLACE INTO kv (k, v, updated_at) VALUES (?, ?, ?)").bind(`release:${target}`, JSON.stringify(updated), tNow).run();
+    }
+    return json({ ok: true, release: updated }, 200, { "Cache-Control": "no-store" });
   }
 
   if (path === "/admin/release/promote" && m === "POST") {

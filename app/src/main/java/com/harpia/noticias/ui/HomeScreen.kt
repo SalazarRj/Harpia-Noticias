@@ -561,7 +561,13 @@ private fun WeatherCard(
                         Text("--°C", style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.Medium, fontSize = 40.sp))
                         Text(tl("Toque para escolher cidade"), style = MaterialTheme.typography.titleMedium)
                     }
-                    val displayLoc = if (manualCity.isNotBlank()) manualCity else w?.city?.takeIf { it.isNotBlank() }?.let { "$it · GPS" } ?: ""
+                    val exactGpsCity = w?.city?.takeIf { it.isNotBlank() && !it.contains("Região Metropolitana", true) } ?: Store.lastGpsCity.value.takeIf { it.isNotBlank() }
+                    val displayLoc = when {
+                        manualCity.isNotBlank() -> manualCity
+                        isWeatherFromGps && !isLoading -> exactGpsCity?.let { "$it · GPS" } ?: ""
+                        isLoading -> tl("Atualizando GPS...")
+                        else -> ""
+                    }
                     if (displayLoc.isNotBlank()) {
                         Text(displayLoc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
@@ -604,7 +610,8 @@ private fun WeatherCard(
                             if (!hasLocation) onRequestLocation() else onReload(true)
                         },
                         label = {
-                            val gpsLbl = w?.city?.takeIf { freshGps && it.isNotBlank() }?.substringBefore(",") ?: "GPS"
+                            val gpsCityClean = w?.city?.takeIf { it.isNotBlank() && !it.contains("Região Metropolitana", true) } ?: Store.lastGpsCity.value.takeIf { it.isNotBlank() }
+                            val gpsLbl = gpsCityClean?.takeIf { freshGps }?.substringBefore(",") ?: "GPS"
                             Text("📍 $gpsLbl", fontSize = 11.sp)
                         },
                         shape = RoundedCornerShape(50),

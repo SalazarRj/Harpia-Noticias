@@ -262,6 +262,27 @@ private fun NewsRoot(deepIntent: Intent?, onDeepIntentConsumed: () -> Unit) {
                     home.lat = loc.latitude
                     home.lon = loc.longitude
                     Store.saveLastGps(loc.latitude, loc.longitude)
+                    launch(kotlinx.coroutines.Dispatchers.IO) {
+                        runCatching {
+                            val gc = android.location.Geocoder(context, java.util.Locale("pt", "BR"))
+                            @Suppress("DEPRECATION")
+                            val list = gc.getFromLocation(loc.latitude, loc.longitude, 1)
+                            val a = list?.firstOrNull()
+                            val mun = a?.subAdminArea?.takeIf { it.isNotBlank() }
+                                ?: a?.locality?.takeIf { it.isNotBlank() }
+                                ?: a?.subLocality.orEmpty()
+                            val uf = a?.adminArea.orEmpty()
+                            val ufShort = when {
+                                uf.contains("Rio de Janeiro", true) -> "RJ"
+                                uf.contains("São Paulo", true) -> "SP"
+                                uf.contains("Minas Gerais", true) -> "MG"
+                                uf.length == 2 -> uf.uppercase()
+                                else -> ""
+                            }
+                            val label = if (mun.isNotBlank() && ufShort.isNotBlank()) "$mun, $ufShort" else mun
+                            if (label.isNotBlank()) Store.saveLastGpsCity(label)
+                        }
+                    }
                 }
                 home.load { HarpiaWidgetProvider.refresh(context) }
             }

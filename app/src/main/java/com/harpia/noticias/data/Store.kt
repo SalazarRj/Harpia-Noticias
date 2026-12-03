@@ -110,6 +110,7 @@ object Store {
     val DEFAULT_INTERESTS = setOf("Esportes", "Finanças", "Brasil", "Tecnologia")
     val userInterests = mutableStateOf<Set<String>>(DEFAULT_INTERESTS)
     val favoriteInterest = mutableStateOf("")
+    val lastGpsCity = mutableStateOf("")
     val teamBadges = mutableStateOf<Map<String, String>>(emptyMap())
     val manualCity = mutableStateOf("")
     val savedCities = mutableStateListOf<SavedCity>()
@@ -220,6 +221,7 @@ object Store {
         val savedInt = prefs.getStringSet("user_interests", null)
         userInterests.value = if (savedInt != null && savedInt.isNotEmpty()) savedInt.toSet() else DEFAULT_INTERESTS
         favoriteInterest.value = prefs.getString("favorite_interest", "").orEmpty()
+        lastGpsCity.value = prefs.getString("last_gps_city", "").orEmpty()
         updateChannel.value = prefs.getString("update_channel", "stable").orEmpty().ifBlank { "stable" }
         selectedLeagues.value = prefs.getStringSet("selected_leagues", null)?.toSet()?.takeIf { it.isNotEmpty() } ?: ALL_LEAGUES.map { it.first }.toSet()
         ttsVoiceGender.value = prefs.getString("tts_voice_gender", "female").orEmpty().ifBlank { "female" }
@@ -877,6 +879,13 @@ object Store {
             .putString("last_gps_lon", lon.toString())
             .putLong("last_gps_at", System.currentTimeMillis())
             .apply()
+    }
+
+    fun saveLastGpsCity(city: String) {
+        val c = city.trim()
+        if (c.isBlank()) return
+        lastGpsCity.value = c
+        prefs.edit().putString("last_gps_city", c).apply()
     }
 
     fun lastGpsLatLon(): Pair<Double, Double>? {
