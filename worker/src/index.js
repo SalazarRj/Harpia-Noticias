@@ -4,7 +4,7 @@
 
 import { parseFeed } from "./rss.js";
 
-const VERSION = "0.17";
+const VERSION = "0.18";
 const CATEGORIES = ["Brasil", "Economia", "Mercados", "Futebol", "F1", "Esportes", "Mundo", "Tecnologia", "Geral"];
 const SPORT_CATEGORIES = ["Futebol", "F1", "Esportes"];
 const FINANCE_CATEGORIES = ["Economia", "Mercados"];
@@ -1726,17 +1726,64 @@ async function buildDailyAudio(env, url) {
     });
   }
 
-  const heads = (stories.length ? stories : topNews).slice(0, 5);
+  // v0.18 — resumo pelos assuntos que a pessoa escolheu (topics=Tecnologia|Esportes|...)
+  const picked = topicsFromUrl(url);
+  const personalized = picked.length > 0;
+  const cats = personalized ? expandTopics(picked) : null;
+  let heads;
+  if (personalized) {
+    const pool = [];
+    const seen = new Set();
+    const add = (it) => {
+      const k = String(it.link || it.items?.[0]?.link || it.title || "").toLowerCase();
+      if (!k || seen.has(k)) return;
+      seen.add(k);
+      pool.push(it);
+    };
+    stories.filter((st) => cats.includes(st.category)).forEach(add);
+    if (pool.length < 8) {
+      const more = await queryArticles(env, { categories: cats, limit: 20, lang: "pt" }).catch(() => []);
+      more.forEach(add);
+    }
+    // até 2 por assunto, na ordem escolhida; depois completa com o que sobrar
+    const byTopic = picked.map((tp) => pool.filter((it) => expandTopics([tp]).includes(it.category)));
+    heads = [];
+    for (let round = 0; round < 2 && heads.length < 6; round++) {
+      for (const list of byTopic) {
+        const it = list.find((x) => !heads.includes(x));
+        if (it && heads.length < 6) heads.push(it);
+      }
+    }
+    for (const it of pool) if (heads.length < 6 && !heads.includes(it)) heads.push(it);
+    // agrupa por assunto, para falar "Em Tecnologia..." uma vez só
+    const rank = (it) => { const i = picked.findIndex((tp) => expandTopics([tp]).includes(it.category)); return i < 0 ? 99 : i; };
+    heads = heads.map((it, i) => [it, i]).sort((x, y) => rank(x[0]) - rank(y[0]) || x[1] - y[1]).map((x) => x[0]);
+    if (heads.length) {
+      paragraphs[0].text += ` Hoje o seu resumo fala de ${humanList(picked.map(topicLabel))}.`;
+    }
+  } else {
+    heads = (stories.length ? stories : topNews).slice(0, 5);
+  }
+  let lastCat = "";
   heads.forEach((s, i) => {
     const body = s.summary ? firstSentences(s.summary, 2, 280) : "";
+    const cat = String(s.category || "");
+    const lead = personalized
+      ? (cat && cat !== lastCat ? `Em ${topicLabel(cat)}. ` : "")
+      : (i === 0 ? "Nas manchetes. " : "");
     paragraphs.push({
       kind: "news",
-      title: i === 0 ? "Manchetes" : "",
-      text: `${i === 0 ? "Nas manchetes. " : ""}${String(s.title).replace(/[.!?]+$/, "")}. ${body}`.replace(/\s+/g, " ").trim(),
+      title: personalized ? (cat !== lastCat ? topicLabel(cat) : "") : (i === 0 ? "Manchetes" : ""),
+      headline: String(s.title || "").trim(),
+      category: cat,
+      text: `${lead}${String(s.title).replace(/[.!?]+$/, "")}. ${body}`.replace(/\s+/g, " ").trim(),
       link: s.link || s.items?.[0]?.link || "",
     });
+    lastCat = cat;
   });
 
+  const wantsMarket = !personalized || cats.some((c) => c === "Economia" || c === "Mercados");
+  const wantsSports = !personalized || cats.some((c) => c === "Futebol" || c === "Esportes");
   const q = (sym) => (fin.quotes || []).find((x) => x.symbol === sym);
   const mk = [];
   const ibov = q("IBOV"), usd = q("USD"), eur = q("EUR"), btc = q("BTC");
@@ -1744,9 +1791,9 @@ async function buildDailyAudio(env, url) {
   if (usd) mk.push(`o dólar ${spokenPct(usd.change)}, cotado a ${usd.display}`);
   if (eur) mk.push(`o euro está em ${eur.display}`);
   if (btc) mk.push(`e o bitcoin ${spokenPct(btc.change)}`);
-  if (mk.length) paragraphs.push({ kind: "market", title: "Mercado", text: `No mercado: ${mk.join(", ")}.` });
+  if (mk.length && wantsMarket) paragraphs.push({ kind: "market", title: "Mercado", text: `No mercado: ${mk.join(", ")}.` });
 
-  for (const name of teams) {
+  for (const name of wantsSports ? teams : []) {
     try {
       const t = await getTeamOverview(env, name);
       if (!t.found) continue;
@@ -1767,7 +1814,37 @@ async function buildDailyAudio(env, url) {
   }
 
   paragraphs.push({ kind: "outro", title: "", text: "Esse foi o Harpia em 5 minutos. Até a próxima!" });
-  return { title: `Harpia em 5 minutos · ${dateText}`, generated_at: now(), paragraphs };
+  return { title: `Harpia em 5 minutos · ${dateText}`, generated_at: now(), topics: picked, paragraphs };
+}
+
+// v0.18 — assuntos do resumo diário
+const TOPIC_EXPAND = {
+  Esportes: ["Esportes", "Futebol", "F1"],
+  Economia: ["Economia", "Mercados"],
+  Mercados: ["Mercados", "Economia"],
+  "Finanças": ["Economia", "Mercados"],
+};
+function topicsFromUrl(url) {
+  const all = [...CATEGORIES, "Finanças"];
+  const list = (url.searchParams.get("topics") || "").split("|").map((s) => s.trim()).filter((t) => all.includes(t));
+  const uniq = [...new Set(list)];
+  // todos marcados (ou nenhum) = resumo geral, como antes
+  const real = uniq.filter((t) => t !== "Geral");
+  const everything = CATEGORIES.filter((c) => c !== "Geral").every((c) => uniq.includes(c));
+  return everything || !real.length ? [] : uniq;
+}
+function expandTopics(list) {
+  const out = new Set();
+  for (const t of list) (TOPIC_EXPAND[t] || [t]).forEach((c) => out.add(c));
+  return [...out];
+}
+function topicLabel(t) {
+  return t === "F1" ? "Fórmula 1" : t === "Geral" ? "Geral" : t;
+}
+function humanList(arr) {
+  const a = arr.filter(Boolean);
+  if (a.length <= 1) return a.join("");
+  return a.slice(0, -1).join(", ") + " e " + a[a.length - 1];
 }
 
 // ---------------------------------------------------------------- Bolão entre amigos
@@ -2284,6 +2361,21 @@ const UNLIMITED_EXPIRES = 4102444800000;
 
 function escHtml(s) {
   return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+function downloadPage(downloadUrl) {
+  return `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Baixe o Harpia Notícias</title>
+<meta property="og:title" content="Harpia Notícias"><meta property="og:description" content="Notícias, placares ao vivo, clima e o resumo do dia em áudio. Grátis.">
+<style>body{font-family:system-ui,-apple-system,sans-serif;background:#0d1117;color:#e6e8ec;margin:0;padding:22px;display:flex;justify-content:center}
+.card{max-width:420px;width:100%;background:#161b22;border-radius:22px;padding:24px;text-align:center}
+h1{font-size:24px;margin:8px 0}.badge{display:inline-block;background:#1f6feb33;color:#79c0ff;border-radius:999px;padding:4px 12px;font-size:12px;font-weight:700}
+p{color:#9ba3af;line-height:1.5}.btn{display:block;background:#2563eb;color:#fff;text-decoration:none;font-weight:700;padding:15px;border-radius:14px;margin:18px 0 10px}
+ol{text-align:left;color:#c9d1d9;line-height:1.6;padding-left:20px}</style></head><body><div class="card">
+<span class="badge">HARPIA NOTÍCIAS</span><h1>📰 Baixe o app</h1>
+<p>Notícias, placares ao vivo, clima e o <b>Harpia em 5 minutos</b> para ouvir. Grátis.</p>
+<a class="btn" href="${escHtml(downloadUrl)}">⬇️ Baixar o Harpia Notícias</a>
+<ol><li>Abra o arquivo baixado e toque em <b>Instalar</b>.</li><li>Se o celular pedir, permita “instalar apps desta fonte”.</li></ol>
+</div></body></html>`;
 }
 
 // Página de convite (VIP ou bolão): baixa o app, copia o código e abre o app já ativando.
@@ -3458,6 +3550,12 @@ export default {
       await ensureSchema(env);
       if (path === "/api/webhook/mercadopago" && request.method === "POST") {
         return await handleMercadoPagoWebhook(env, request, url);
+      }
+      if (path === "/baixar" && request.method === "GET") {
+        // v0.18 — link curto que vai no resumo enviado pelo WhatsApp
+        return new Response(downloadPage(`${url.origin}/api/download/app?channel=stable`), {
+          headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "public, max-age=300" },
+        });
       }
       const vipInv = path.match(/^\/convite\/(HRPA-[A-Za-z0-9]{4}-[A-Za-z0-9]{4}-[A-Za-z0-9]{4})$/);
       if (vipInv && request.method === "GET") {

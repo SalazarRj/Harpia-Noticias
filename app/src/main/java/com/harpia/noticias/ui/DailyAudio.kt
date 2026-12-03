@@ -6,6 +6,9 @@ import android.speech.tts.UtteranceProgressListener
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.material3.FilterChip
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -94,8 +97,9 @@ private const val DAILY_PREFS = "daily_audio"
 
 private fun saveDailyCache(context: android.content.Context, a: DailyAudio) {
     val arr = org.json.JSONArray()
-    a.paragraphs.forEach { p -> arr.put(org.json.JSONObject().put("kind", p.kind).put("title", p.title).put("text", p.text).put("link", p.link)) }
+    a.paragraphs.forEach { p -> arr.put(org.json.JSONObject().put("kind", p.kind).put("title", p.title).put("text", p.text).put("link", p.link).put("headline", p.headline)) }
     val o = org.json.JSONObject().put("title", a.title).put("paragraphs", arr).put("saved_at", System.currentTimeMillis())
+        .put("topics", com.harpia.noticias.data.dailyTopicsKey())
     context.getSharedPreferences(DAILY_PREFS, android.content.Context.MODE_PRIVATE).edit().putString("last", o.toString()).apply()
 }
 
@@ -104,16 +108,18 @@ private fun loadDailyCache(context: android.content.Context): DailyAudio? {
     val o = runCatching { org.json.JSONObject(raw) }.getOrNull() ?: return null
     // só reaproveita o resumo do mesmo dia
     if (System.currentTimeMillis() - o.optLong("saved_at") > 18 * 3600_000L) return null
+    // v0.18 — se a pessoa trocou os assuntos, o resumo guardado não serve mais
+    if (o.has("topics") && o.optString("topics") != com.harpia.noticias.data.dailyTopicsKey()) return null
     val arr = o.optJSONArray("paragraphs") ?: return null
     return DailyAudio(
         title = o.optString("title"),
         paragraphs = (0 until arr.length()).mapNotNull { i ->
-            arr.optJSONObject(i)?.let { com.harpia.noticias.data.AudioParagraph(it.optString("kind"), it.optString("title"), it.optString("text"), it.optString("link")) }
+            arr.optJSONObject(i)?.let { com.harpia.noticias.data.AudioParagraph(it.optString("kind"), it.optString("title"), it.optString("text"), it.optString("link"), it.optString("headline")) }
         },
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun DailyAudioScreen(lat: Double?, lon: Double?, onBack: () -> Unit, onPro: () -> Unit) {
     val context = LocalContext.current
@@ -136,13 +142,17 @@ fun DailyAudioScreen(lat: Double?, lon: Double?, onBack: () -> Unit, onPro: () -
     val freeCount = Store.proConfig.value.freeAudioParagraphs.coerceAtLeast(2)
     val voice = Store.ttsVoiceGender.value
 
-    LaunchedEffect(Unit) {
+    var reloadTick by remember { mutableIntStateOf(0) }
+    var loadedTopics by remember { mutableStateOf(com.harpia.noticias.data.dailyTopicsKey()) }
+    LaunchedEffect(reloadTick) {
+        loading = true
+        loadedTopics = com.harpia.noticias.data.dailyTopicsKey()
         val fresh = runCatching { ApiX.dailyAudio(Store.favoriteTeams.value.toList(), lat, lon) }.getOrNull()
         if (fresh != null && fresh.paragraphs.isNotEmpty()) {
             audio = fresh
             saveDailyCache(context, fresh)
         } else {
-            audio = loadDailyCache(context)
+            audio = loadDailyCache(context) ?: audio
             offlineCopy = audio != null
         }
         loading = false
@@ -293,6 +303,46 @@ fun DailyAudioScreen(lat: Double?, lon: Double?, onBack: () -> Unit, onPro: () -
                                     },
                                 )
                             }
+                            // v0.18 — manda o resumo em texto pelo WhatsApp
+                            audio?.let { a ->
+                                Button(
+                                    onClick = { shareDailyWhatsApp(context, a) },
+                                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = Color(0xFF25D366), contentColor = Color.White),
+                                ) {
+                                    Icon(Icons.AutoMirrored.Filled.Send, null, Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(tl("Enviar no WhatsApp"), fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            item(key = "topics") {
+                val currentKey = com.harpia.noticias.data.dailyTopicsKey()
+                Surface(shape = RoundedCornerShape(20.dp), color = LocalNewsColors.current.card, modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(tl("Seus assuntos"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            tl("O resumo fala só do que você marcar aqui. Vale também para os alertas da redação."),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Store.ALL_TOPICS.forEach { t ->
+                                val sel = t in Store.topics.value
+                                FilterChip(
+                                    selected = sel,
+                                    onClick = { Store.toggleTopic(t) },
+                                    label = { Text(tl(t)) },
+                                    shape = RoundedCornerShape(50),
+                                )
+                            }
+                        }
+                        if (currentKey != loadedTopics && !loading) {
+                            Button(onClick = { stop(); reloadTick++ }, modifier = Modifier.fillMaxWidth()) {
+                                Text(tl("Atualizar resumo com esses assuntos"))
+                            }
                         }
                     }
                 }
@@ -342,5 +392,57 @@ fun DailyAudioScreen(lat: Double?, lon: Double?, onBack: () -> Unit, onPro: () -
             }
             item(key = "space") { Spacer(Modifier.height(16.dp)) }
         }
+    }
+}
+
+/*
+ * v0.18 — Texto do resumo para o WhatsApp: título, clima, manchetes com link, mercado e times,
+ * e no fim o link para baixar o app. Abre direto o WhatsApp (ou o Business); sem ele, o menu de compartilhar.
+ */
+fun buildDailyWhatsAppText(a: DailyAudio): String {
+    val sb = StringBuilder()
+    sb.append("📰 *").append(a.title.ifBlank { "Harpia em 5 minutos" }).append("*\n")
+    var newsHeaderDone = false
+    a.paragraphs.forEach { p ->
+        when (p.kind) {
+            "weather" -> sb.append("\n☀️ *").append(tl("Clima")).append(":* ").append(p.text.removePrefix("No clima: ").trim()).append("\n")
+            "news" -> {
+                if (p.title.isNotBlank()) {
+                    sb.append("\n*").append(tl(p.title)).append("*\n")
+                    newsHeaderDone = true
+                } else if (!newsHeaderDone) {
+                    sb.append("\n*").append(tl("Manchetes")).append("*\n")
+                    newsHeaderDone = true
+                }
+                val head = p.headline.ifBlank { p.text.substringBefore(". ").removePrefix("Nas manchetes").trim(' ', '.') }
+                sb.append("• ").append(head)
+                if (p.link.isNotBlank()) sb.append("\n  ").append(p.link)
+                sb.append("\n")
+            }
+            "market" -> sb.append("\n📈 *").append(tl("Mercado")).append(":* ").append(p.text.removePrefix("No mercado: ").trim()).append("\n")
+            "team" -> sb.append("\n⚽ *").append(p.title).append(":* ").append(p.text.substringAfter(": ", p.text).trim()).append("\n")
+        }
+    }
+    sb.append("\n").append(tl("Ouça o resumo completo no app Harpia Notícias")).append(" 👇\n")
+    sb.append(Store.workerUrl().trimEnd('/')).append("/baixar")
+    return sb.toString()
+}
+
+fun shareDailyWhatsApp(context: android.content.Context, a: DailyAudio) {
+    val text = buildDailyWhatsAppText(a)
+    fun intentFor(pkg: String?) = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(android.content.Intent.EXTRA_TEXT, text)
+        if (pkg != null) setPackage(pkg)
+        addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    for (pkg in listOf("com.whatsapp", "com.whatsapp.w4b")) {
+        val ok = runCatching { context.startActivity(intentFor(pkg)); true }.getOrDefault(false)
+        if (ok) return
+    }
+    runCatching {
+        context.startActivity(
+            android.content.Intent.createChooser(intentFor(null), tl("Enviar resumo")).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
     }
 }

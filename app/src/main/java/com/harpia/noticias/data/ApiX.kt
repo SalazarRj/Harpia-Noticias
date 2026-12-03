@@ -68,7 +68,7 @@ data class Story(
     val ai: Boolean,
 )
 
-data class AudioParagraph(val kind: String, val title: String, val text: String, val link: String)
+data class AudioParagraph(val kind: String, val title: String, val text: String, val link: String, val headline: String = "")
 data class DailyAudio(val title: String, val paragraphs: List<AudioParagraph>)
 
 data class PoolSummary(
@@ -244,7 +244,12 @@ object ApiX {
     // ------------------------------------------------------------ Harpia em 5 minutos
 
     suspend fun dailyAudio(teams: List<String>, lat: Double?, lon: Double?): DailyAudio {
-        val params = mutableListOf("teams=${enc(teams.take(3).joinToString("|"))}", "name=${enc(Store.userName.value.substringBefore(" "))}")
+        val params = mutableListOf(
+            "teams=${enc(teams.take(3).joinToString("|"))}",
+            "name=${enc(Store.userName.value.substringBefore(" "))}",
+            // v0.18 — resumo pelos assuntos de interesse da pessoa
+            "topics=${enc(dailyTopicsKey())}",
+        )
         if (lat != null && lon != null) { params += "lat=$lat"; params += "lon=$lon" }
         val j = getJson("/api/daily-audio?" + params.joinToString("&"))
         val arr = j.optJSONArray("paragraphs") ?: JSONArray()
@@ -252,7 +257,7 @@ object ApiX {
             title = j.optString("title", "Harpia em 5 minutos"),
             paragraphs = (0 until arr.length()).mapNotNull { i ->
                 val o = arr.optJSONObject(i) ?: return@mapNotNull null
-                AudioParagraph(o.optString("kind"), o.optString("title"), o.optString("text"), o.optString("link"))
+                AudioParagraph(o.optString("kind"), o.optString("title"), o.optString("text"), o.optString("link"), o.optString("headline"))
             }.filter { it.text.isNotBlank() },
         )
     }
@@ -370,3 +375,6 @@ fun sameTeamName(a: String, b: String): Boolean {
     val fy = y.substringBefore(" ")
     return fx.length >= 5 && fx == fy
 }
+
+/** v0.18 — assuntos escolhidos (ordem fixa), usados no resumo diário e no cache dele. */
+fun dailyTopicsKey(): String = Store.ALL_TOPICS.filter { it in Store.topics.value }.joinToString("|")

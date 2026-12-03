@@ -347,38 +347,33 @@ private fun NewsRoot(deepIntent: Intent?, onDeepIntentConsumed: () -> Unit) {
         }
     }
 
-    // v0.16 — Voltar na tela Início: o app vai para segundo plano (abre na hora depois).
-    // Só pergunta algo se houver jogo sendo acompanhado ao vivo.
+    // v0.18 — Voltar na tela Início: sempre mostra o modal (segundo plano · encerrar · cancelar).
+    // As notificações continuam chegando em qualquer opção.
     BackHandler(enabled = readingArticle == null && selectedMatch == null && openStory == null && !showMyTeam && !showAudio &&
         !showBolao && !showWeather && !showPro && !showProfile && tab == 0 && !showOnboarding) {
-        if (LiveMatchService.following.value.isNotEmpty()) showExitDialog = true
-        else (context as? android.app.Activity)?.moveTaskToBack(true)
+        showExitDialog = true
     }
 
     if (showExitDialog) {
-        val n = LiveMatchService.following.value.size
-        androidx.compose.material3.AlertDialog(
-            onDismissRequest = { showExitDialog = false },
-            title = { Text(tl("Sair do Harpia?")) },
-            text = {
-                Text(
-                    if (n == 1) "Você está acompanhando 1 jogo ao vivo. Quer continuar recebendo o placar e os alertas de gol com o app fechado?"
-                    else "Você está acompanhando $n jogos ao vivo. Quer continuar recebendo o placar e os alertas de gol com o app fechado?",
-                )
+        com.harpia.noticias.ui.ExitAppDialog(
+            liveCount = LiveMatchService.following.value.size,
+            onBackground = {
+                showExitDialog = false
+                PushWorker.schedule(context)
+                (context as? android.app.Activity)?.moveTaskToBack(true)
             },
-            confirmButton = {
-                androidx.compose.material3.TextButton(onClick = {
-                    showExitDialog = false
-                    (context as? android.app.Activity)?.moveTaskToBack(true)
-                }) { Text(tl("Continuar em segundo plano")) }
+            onClose = {
+                showExitDialog = false
+                PushWorker.schedule(context)
+                (context as? android.app.Activity)?.finish()
             },
-            dismissButton = {
-                androidx.compose.material3.TextButton(onClick = {
-                    showExitDialog = false
-                    LiveMatchService.stopAll(context)
-                    (context as? android.app.Activity)?.finish()
-                }) { Text(tl("Sair e parar")) }
+            onCloseAndStopLive = {
+                showExitDialog = false
+                LiveMatchService.stopAll(context)
+                PushWorker.schedule(context)
+                (context as? android.app.Activity)?.finish()
             },
+            onCancel = { showExitDialog = false },
         )
     }
 

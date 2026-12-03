@@ -65,8 +65,12 @@ import com.harpia.noticias.data.SportMatch
 import com.harpia.noticias.data.StandingsData
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material.icons.outlined.Leaderboard
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Forum
+import androidx.compose.material.icons.outlined.BarChart
+import androidx.compose.animation.animateColorAsState
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun MatchDetailScreen(
     match: SportMatch,
@@ -132,6 +136,12 @@ fun MatchDetailScreen(
     val awayScore = d0?.awayScore?.ifBlank { null } ?: match.awayScore
     val live = state == "in"
     val headerTitle = if (match.stage.isNotBlank()) "${match.league} · ${match.stage}" else match.league
+    val hl = detail?.highlights
+    val comm = detail?.commentary.orEmpty()
+    // Aba inicial: ao vivo → Lance a lance; antes/depois → Resumo
+    var tab by androidx.compose.runtime.saveable.rememberSaveable(match.id) { mutableStateOf(if (match.state == "in") "lances" else "resumo") }
+    var onlyGoals by remember(match.id) { mutableStateOf(false) }
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -165,6 +175,7 @@ fun MatchDetailScreen(
     ) { pad ->
         LazyColumn(
             Modifier.fillMaxSize().padding(pad),
+            state = listState,
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
@@ -243,164 +254,329 @@ fun MatchDetailScreen(
                 }
             }
 
-            // v0.17 — Melhores momentos (só depois do apito final) → busca pronta no YouTube
-            val hl = detail?.highlights
-            if (state == "post" && hl != null) {
-                item(key = "highlights") {
-                    Surface(shape = RoundedCornerShape(22.dp), color = LocalNewsColors.current.card, modifier = Modifier.fillMaxWidth()) {
-                        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Box(
-                                Modifier.size(46.dp).clip(RoundedCornerShape(12.dp)).background(Color(0xFFFF0033)),
-                                contentAlignment = Alignment.Center,
-                            ) { Text("▶", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold) }
-                            Spacer(Modifier.width(12.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(tl("Melhores momentos"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                                Text(tl("Gols e lances no YouTube"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            androidx.compose.material3.Button(onClick = { openHighlights(context, hl) }) { Text(tl("Assistir")) }
-                        }
-                    }
+            // v0.18 — Abas: Resumo · Lance a lance · Estatísticas · Tabela (barra fixa no topo ao rolar)
+            stickyHeader(key = "tabs") {
+                Box(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).padding(vertical = 4.dp)) {
+                    MatchTabBar(
+                        selected = tab,
+                        live = live,
+                        onSelect = { t ->
+                            tab = t
+                            scope.launch { if (listState.firstVisibleItemIndex > 1) listState.animateScrollToItem(1) }
+                        },
+                    )
                 }
             }
 
-            // v0.17 — Lance a lance (texto, no idioma que o ESPN enviar)
-            val comm = detail?.commentary.orEmpty()
-            if (comm.isNotEmpty()) {
-                item(key = "commentary") {
-                    var expanded by remember { mutableStateOf(false) }
-                    Surface(shape = RoundedCornerShape(22.dp), color = LocalNewsColors.current.card, modifier = Modifier.fillMaxWidth()) {
-                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(tl("Lance a lance"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            when (tab) {
+                // ---------------------------------------------------------------- RESUMO
+                "resumo" -> {
+                    if (state == "post" && hl != null) {
+                        item(key = "highlights") {
+                            Surface(shape = RoundedCornerShape(22.dp), color = LocalNewsColors.current.card, modifier = Modifier.fillMaxWidth()) {
+                                Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Box(
+                                        Modifier.size(46.dp).clip(RoundedCornerShape(12.dp)).background(Color(0xFFFF0033)),
+                                        contentAlignment = Alignment.Center,
+                                    ) { Text("▶", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold) }
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(Modifier.weight(1f)) {
+                                        Text(tl("Melhores momentos"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                                        Text(tl("Gols e lances no YouTube"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    androidx.compose.material3.Button(onClick = { openHighlights(context, hl) }) { Text(tl("Assistir")) }
+                                }
+                            }
+                        }
+                    }
+                    if (loading) {
+                        item(key = "loading") { LoadingBox() }
+                    } else {
+                        val d = detail
+                        if (d != null && d.events.isNotEmpty()) {
+                            item(key = "events") {
+                                Surface(shape = RoundedCornerShape(22.dp), color = LocalNewsColors.current.card, modifier = Modifier.fillMaxWidth()) {
+                                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        Text(tl("Lances da partida"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                                        d.events.forEach { ev ->
+                                            val icon = when (ev.kind) {
+                                                "goal" -> "⚽"
+                                                "red" -> "🟥"
+                                                else -> "🟨"
+                                            }
+                                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                                Text(ev.clock, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold, modifier = Modifier.width(42.dp))
+                                                Text(icon, fontSize = 15.sp)
+                                                Spacer(Modifier.width(8.dp))
+                                                Text(ev.player, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                                                Text(
+                                                    if (ev.side == "home") match.home else match.away,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if (state == "pre") {
+                            item(key = "pre_msg") {
+                                EmptyTabCard("⏳", tl("A partida ainda não começou. Assim que a bola rolar, gols, cartões e estatísticas ao vivo aparecem aqui."))
+                            }
+                        } else if (d == null || d.events.isEmpty()) {
+                            item(key = "no_events") { EmptyTabCard("🙌", tl("Sem gols ou cartões até agora.")) }
+                        }
+                        // Prévia: últimos 3 lances, com atalho para a aba completa
+                        if (comm.isNotEmpty()) {
+                            item(key = "comm_preview") {
+                                Surface(shape = RoundedCornerShape(22.dp), color = LocalNewsColors.current.card, modifier = Modifier.fillMaxWidth()) {
+                                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        Text(tl("Últimos lances"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                                        comm.take(3).forEach { c -> CommentaryRow(c) }
+                                        androidx.compose.material3.TextButton(onClick = {
+                                            tab = "lances"
+                                            scope.launch { if (listState.firstVisibleItemIndex > 1) listState.animateScrollToItem(1) }
+                                        }) { Text(tl("Ver lance a lance completo") + " (${comm.size}) →") }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // ---------------------------------------------------------------- LANCE A LANCE
+                "lances" -> {
+                    if (loading) {
+                        item(key = "loading") { LoadingBox() }
+                    } else if (comm.isEmpty()) {
+                        item(key = "comm_empty") {
+                            EmptyTabCard(
+                                "🎙️",
+                                if (state == "pre") tl("O lance a lance começa quando a bola rolar.")
+                                else tl("Lance a lance indisponível para este jogo."),
+                            )
+                        }
+                    } else {
+                        item(key = "comm_filter") {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                androidx.compose.material3.FilterChip(
+                                    selected = !onlyGoals,
+                                    onClick = { onlyGoals = false },
+                                    label = { Text(tl("Tudo") + " (${comm.size})") },
+                                    shape = RoundedCornerShape(50),
+                                )
+                                androidx.compose.material3.FilterChip(
+                                    selected = onlyGoals,
+                                    onClick = { onlyGoals = true },
+                                    label = { Text("⚽ " + tl("Gols") + " (${comm.count { it.goal }})") },
+                                    shape = RoundedCornerShape(50),
+                                )
+                                Spacer(Modifier.weight(1f))
                                 if (live) {
                                     Box(Modifier.size(8.dp).clip(RoundedCornerShape(50)).background(Color(0xFFE53935)))
                                     Spacer(Modifier.width(6.dp))
                                     Text(tl("ao vivo"), style = MaterialTheme.typography.labelMedium, color = Color(0xFFE53935), fontWeight = FontWeight.Bold)
                                 }
                             }
-                            val shown = if (expanded) comm else comm.take(8)
-                            shown.forEach { c ->
-                                Row(verticalAlignment = Alignment.Top) {
-                                    Text(
-                                        c.clock.ifBlank { "•" },
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.width(48.dp),
-                                    )
-                                    Text(
-                                        (if (c.goal) "⚽ " else "") + c.text,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = if (c.goal) FontWeight.Bold else FontWeight.Normal,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                }
-                            }
-                            if (comm.size > 8) {
-                                androidx.compose.material3.TextButton(onClick = { expanded = !expanded }) {
-                                    Text(if (expanded) tl("Mostrar menos") else tl("Ver tudo") + " (${comm.size})")
+                        }
+                        val list = if (onlyGoals) comm.filter { it.goal } else comm
+                        if (list.isEmpty()) {
+                            item(key = "no_goals") { EmptyTabCard("🥅", tl("Nenhum gol até agora.")) }
+                        }
+                        item(key = "comm_list") {
+                            Surface(shape = RoundedCornerShape(22.dp), color = LocalNewsColors.current.card, modifier = Modifier.fillMaxWidth()) {
+                                Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                                    list.forEachIndexed { i, c ->
+                                        CommentaryRow(c, Modifier.padding(vertical = 6.dp))
+                                        if (i < list.lastIndex) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                                    }
                                 }
                             }
                         }
                     }
                 }
-            }
 
-            if (loading) {
-                item {
-                    Box(Modifier.fillMaxWidth().padding(28.dp), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator()
-                    }
-                }
-            } else {
-                val d = detail
-                if (d != null && d.events.isNotEmpty()) {
-                    item {
-                        Surface(shape = RoundedCornerShape(22.dp), color = LocalNewsColors.current.card, modifier = Modifier.fillMaxWidth()) {
-                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Text(tl("Lances da partida"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                                d.events.forEach { ev ->
-                                    val icon = when (ev.kind) {
-                                        "goal" -> "⚽"
-                                        "red" -> "🟥"
-                                        else -> "🟨"
-                                    }
+                // ---------------------------------------------------------------- ESTATÍSTICAS
+                "stats" -> {
+                    val d = detail
+                    if (loading) {
+                        item(key = "loading") { LoadingBox() }
+                    } else if (d != null && d.stats.any { it.home != "0" || it.away != "0" }) {
+                        item(key = "stats") {
+                            Surface(shape = RoundedCornerShape(22.dp), color = LocalNewsColors.current.card, modifier = Modifier.fillMaxWidth()) {
+                                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                        Text(ev.clock, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold, modifier = Modifier.width(42.dp))
-                                        Text(icon, fontSize = 15.sp)
-                                        Spacer(Modifier.width(8.dp))
-                                        Text(
-                                            ev.player,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            modifier = Modifier.weight(1f),
-                                        )
-                                        Text(
-                                            if (ev.side == "home") match.home else match.away,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
+                                        AsyncImage(match.homeLogo, null, Modifier.size(26.dp), contentScale = ContentScale.Fit)
+                                        Text(match.home, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 6.dp).weight(1f), maxLines = 1)
+                                        Text(match.away, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, modifier = Modifier.padding(end = 6.dp).weight(1f), maxLines = 1, textAlign = TextAlign.End)
+                                        AsyncImage(match.awayLogo, null, Modifier.size(26.dp), contentScale = ContentScale.Fit)
                                     }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                if (d != null && d.stats.any { it.home != "0" || it.away != "0" }) {
-                    item {
-                        Surface(shape = RoundedCornerShape(22.dp), color = LocalNewsColors.current.card, modifier = Modifier.fillMaxWidth()) {
-                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Text(tl("Estatísticas"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                                d.stats.forEach { st ->
-                                    val hv = st.home.replace("%", "").toFloatOrNull() ?: 0f
-                                    val av = st.away.replace("%", "").toFloatOrNull() ?: 0f
-                                    val tot = (hv + av).coerceAtLeast(1f)
-                                    val hFrac = (hv / tot).coerceIn(0.05f, 0.95f)
-                                    Column {
-                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                            Text(st.home, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
-                                            Text(tl(st.label), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                            Text(st.away, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
-                                        }
-                                        Spacer(Modifier.height(4.dp))
-                                        Row(Modifier.fillMaxWidth().height(7.dp).clip(RoundedCornerShape(4.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
-                                            Box(Modifier.weight(hFrac).fillMaxSize().background(MaterialTheme.colorScheme.primary))
-                                            Spacer(Modifier.width(2.dp))
-                                            Box(Modifier.weight(1f - hFrac).fillMaxSize().background(Color(0xFF64748B)))
+                                    d.stats.forEach { st ->
+                                        val hv = st.home.replace("%", "").toFloatOrNull() ?: 0f
+                                        val av = st.away.replace("%", "").toFloatOrNull() ?: 0f
+                                        val tot = (hv + av).coerceAtLeast(1f)
+                                        val hFrac = (hv / tot).coerceIn(0.05f, 0.95f)
+                                        Column {
+                                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                                Text(st.home, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold, color = if (hv > av) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
+                                                Text(tl(st.label), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                Text(st.away, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold, color = if (av > hv) Color(0xFF94A3B8) else MaterialTheme.colorScheme.onSurface)
+                                            }
+                                            Spacer(Modifier.height(5.dp))
+                                            Row(Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
+                                                Box(Modifier.weight(hFrac).fillMaxSize().background(MaterialTheme.colorScheme.primary))
+                                                Spacer(Modifier.width(2.dp))
+                                                Box(Modifier.weight(1f - hFrac).fillMaxSize().background(Color(0xFF64748B)))
+                                            }
                                         }
                                     }
                                 }
                             }
                         }
-                    }
-                } else if (state == "pre") {
-                    item {
-                        Surface(shape = RoundedCornerShape(20.dp), color = LocalNewsColors.current.card, modifier = Modifier.fillMaxWidth()) {
-                            Text(
-                                tl("A partida ainda não começou. Assim que a bola rolar, gols, cartões e estatísticas ao vivo aparecem aqui."),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(16.dp),
+                    } else {
+                        item(key = "stats_empty") {
+                            EmptyTabCard(
+                                "📊",
+                                if (state == "pre") tl("As estatísticas aparecem quando a bola rolar.")
+                                else tl("Estatísticas indisponíveis para este jogo."),
                             )
                         }
                     }
                 }
-            }
-            table?.let { t ->
-                item(key = "standings") {
-                    StandingsCard(t, highlight = setOf(match.home, match.away), title = tl("Classificação"))
-                }
-            }
-            item(key = "all_tables") {
-                OutlinedButton(onClick = { showAllTables = true }, modifier = Modifier.fillMaxWidth()) {
-                    Icon(Icons.Outlined.Leaderboard, null, Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text(tl("Ver tabelas de outros países e campeonatos"))
+
+                // ---------------------------------------------------------------- TABELA
+                else -> {
+                    val t = table
+                    if (t != null) {
+                        item(key = "standings") {
+                            StandingsCard(t, highlight = setOf(match.home, match.away), title = tl("Classificação"))
+                        }
+                    } else {
+                        item(key = "table_empty") { EmptyTabCard("🏆", tl("Tabela indisponível para este campeonato.")) }
+                    }
+                    item(key = "all_tables") {
+                        OutlinedButton(onClick = { showAllTables = true }, modifier = Modifier.fillMaxWidth()) {
+                            Icon(Icons.Outlined.Leaderboard, null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(tl("Ver tabelas de outros países e campeonatos"))
+                        }
+                    }
                 }
             }
         }
     }
+}
+
+/** Barra de abas em pílula, com ícone e destaque animado. */
+@Composable
+private fun MatchTabBar(selected: String, live: Boolean, onSelect: (String) -> Unit) {
+    val tabs = listOf(
+        Triple("resumo", tl("Resumo"), Icons.Outlined.AutoAwesome),
+        Triple("lances", tl("Lance a lance"), Icons.Outlined.Forum),
+        Triple("stats", tl("Estatísticas"), Icons.Outlined.BarChart),
+        Triple("tabela", tl("Tabela"), Icons.Outlined.Leaderboard),
+    )
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = LocalNewsColors.current.card,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(Modifier.padding(5.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            tabs.forEach { (key, label, icon) ->
+                val sel = key == selected
+                val bg by animateColorAsState(
+                    if (sel) MaterialTheme.colorScheme.primary else Color.Transparent,
+                    label = "tabBg",
+                )
+                val fg by animateColorAsState(
+                    if (sel) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    label = "tabFg",
+                )
+                Surface(
+                    onClick = { onSelect(key) },
+                    shape = RoundedCornerShape(16.dp),
+                    color = bg,
+                    modifier = Modifier.weight(1f).height(58.dp),
+                ) {
+                    Column(
+                        Modifier.fillMaxSize().padding(horizontal = 2.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        Box {
+                            Icon(icon, null, Modifier.size(22.dp), tint = fg)
+                            if (key == "lances" && live) {
+                                Box(
+                                    Modifier.align(Alignment.TopEnd).size(8.dp).clip(RoundedCornerShape(50)).background(Color(0xFFE53935)),
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            label,
+                            color = fg,
+                            fontSize = 11.sp,
+                            fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CommentaryRow(c: com.harpia.noticias.data.CommentaryItem, modifier: Modifier = Modifier) {
+    Row(
+        modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (c.goal) Color(0x2622C55E) else Color.Transparent)
+            .padding(horizontal = if (c.goal) 8.dp else 0.dp, vertical = if (c.goal) 6.dp else 0.dp),
+        verticalAlignment = Alignment.Top,
+    ) {
+        Surface(
+            shape = RoundedCornerShape(8.dp),
+            color = if (c.goal) Color(0xFF22C55E) else MaterialTheme.colorScheme.secondaryContainer,
+            modifier = Modifier.width(50.dp),
+        ) {
+            Text(
+                c.clock.ifBlank { "•" },
+                style = MaterialTheme.typography.labelMedium,
+                color = if (c.goal) Color.White else MaterialTheme.colorScheme.onSecondaryContainer,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                modifier = Modifier.padding(vertical = 3.dp),
+            )
+        }
+        Spacer(Modifier.width(10.dp))
+        Text(
+            (if (c.goal) "⚽ " else "") + c.text,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = if (c.goal) FontWeight.Bold else FontWeight.Normal,
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+@Composable
+private fun EmptyTabCard(emoji: String, text: String) {
+    Surface(shape = RoundedCornerShape(22.dp), color = LocalNewsColors.current.card, modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(emoji, fontSize = 34.sp)
+            Spacer(Modifier.height(8.dp))
+            Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+        }
+    }
+}
+
+@Composable
+private fun LoadingBox() {
+    Box(Modifier.fillMaxWidth().padding(28.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
 }
 
 @Composable
