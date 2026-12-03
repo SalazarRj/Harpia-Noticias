@@ -56,6 +56,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.harpia.noticias.data.Api
 import com.harpia.noticias.data.ApiX
 import com.harpia.noticias.data.DailyAudio
