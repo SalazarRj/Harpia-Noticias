@@ -246,6 +246,12 @@ private fun NewsRoot(deepIntent: Intent?, onDeepIntentConsumed: () -> Unit) {
                 if (nowMs - lastAutoRefresh > 5 * 60_000L) {
                     lastAutoRefresh = nowMs
                     reloadHome()
+                    if (BuildConfig.ENABLE_SELF_UPDATE) {
+                        scope.launch {
+                            val upd = runCatching { Api.checkUpdate("app") }.getOrNull()
+                            if (upd != null && upd.versionCode > BuildConfig.VERSION_CODE) updateInfo = upd
+                        }
+                    }
                 }
             }
         }
@@ -352,6 +358,12 @@ private fun NewsRoot(deepIntent: Intent?, onDeepIntentConsumed: () -> Unit) {
                 if (st.active) Store.saveProSession(tok, st.email, st.expiresAt, st.plan)
                 else if (st.reason in listOf("SESSION_REVOKED", "EXPIRED", "SUSPENDED", "NOT_FOUND")) Store.clearProSession()
             }
+        }
+    }
+
+    LaunchedEffect(home.data?.weather?.alert?.title, home.data?.weather?.alert?.level) {
+        home.data?.weather?.let { w ->
+            if (w.alert != null) PushWorker.notifyWeatherIfNeeded(context, w)
         }
     }
 

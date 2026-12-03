@@ -155,22 +155,9 @@ class PushWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
     }
 
     private suspend fun checkWeatherAlert() {
-        if (!Store.notificationsOn.value) return
         val latLon = Store.manualLatLon()
         val w = runCatching { Api.weather(latLon?.first, latLon?.second) }.getOrNull() ?: return
-        val al = w.alert ?: return
-        if (al.level !in listOf("severe", "warning", "heat")) return
-        if (!Store.canNotifyWeatherAlert(al.level)) return
-        val city = Store.manualCity.value.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: ""
-        notify(
-            ("weather_" + al.level).hashCode().toLong(),
-            "${al.title}$city",
-            "${w.temp}°C · ${al.message}",
-            "",
-            deepTab = "home",
-            expandWeather = true,
-        )
-        Store.markWeatherAlertNotified(al.level)
+        notifyWeatherIfNeeded(applicationContext, w)
     }
 
     @android.annotation.SuppressLint("MissingPermission")
@@ -209,7 +196,8 @@ class PushWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
         }
         val pi = PendingIntent.getActivity(ctx, id.toInt(), intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         createChannel(ctx)
-        val builder = NotificationCompat.Builder(ctx, CHANNEL)
+        val targetCh = if (expandWeather || deepTab == "finance") CHANNEL_ALERTS else CHANNEL
+        val builder = NotificationCompat.Builder(ctx, targetCh)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(title)
             .setContentText(body)
@@ -233,15 +221,63 @@ class PushWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
 
     companion object {
         const val CHANNEL = "noticias"
+        const val CHANNEL_ALERTS = "alertas_importantes"
         private const val PERIODIC = "push-poll"
 
         fun createChannel(ctx: Context) {
+            val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
             val ch = NotificationChannel(CHANNEL, "Alertas Harpia Notícias", NotificationManager.IMPORTANCE_HIGH).apply {
-                description = "Alertas de notícias, jogos e cotações na tela bloqueada"
+                description = "Alertas de notícias e jogos na tela bloqueada"
                 lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
                 enableVibration(true)
             }
-            ctx.getSystemService(NotificationManager::class.java)?.createNotificationChannel(ch)
+            val chImp = NotificationChannel(CHANNEL_ALERTS, "Alertas importantes (Clima e Preços)", NotificationManager.IMPORTANCE_HIGH).apply {
+                description = "Alertas de tempestade, chuva forte, calor extremo e metas de cotação"
+                lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
+                enableVibration(true)
+            }
+            nm.createNotificationChannel(ch)
+            nm.createNotificationChannel(chImp)
+        }
+
+        @android.annotation.SuppressLint("MissingPermission")
+        fun notifyWeatherIfNeeded(ctx: Context, w: com.harpia.noticias.data.Weather) {
+            if (!Store.notificationsOn.value) return
+            val al = w.alert ?: return
+            val lvl = al.level.trim().lowercase().ifBlank { "weather" }
+            if (!Store.canNotifyWeatherAlert(lvl)) return
+            val city = (w.city.ifBlank { Store.manualCity.value }).takeIf { it.isNotBlank() }?.let { " ($it)" } ?: ""
+            val title = "⛈️ ${al.title}$city"
+            val body = "${w.temp}°C · ${al.message}"
+            runCatching { Store.addAlertHistory("weather", title, body, "", "home", true) }
+            Store.markWeatherAlertNotified(lvl)
+            if (Build.VERSION.SDK_INT >= 33 &&
+                ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            ) return
+            createChannel(ctx)
+            val intent = Intent(ctx, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                putExtra("deep_tab", "home")
+                putExtra("expand_weather", true)
+            }
+            val id = ("weather_$lvl").hashCode()
+            val pi = PendingIntent.getActivity(ctx, id, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            val n = NotificationCompat.Builder(ctx, CHANNEL_ALERTS)
+                .setSmallIcon(R.drawable.ic_notification)
+                .setContentTitle(title)
+                .setContentText(body)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+                .setAutoCancel(true)
+                .setContentIntent(pi)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setDefaults(NotificationCompat.DEFAULT_ALL)
+                .setCategory(NotificationCompat.CATEGORY_ALARM)
+                .setPriority(NotificationCompat.PRIORITY_MAX)
+                .build()
+            try {
+                NotificationManagerCompat.from(ctx).notify(id, n)
+            } catch (_: SecurityException) {
+            }
         }
 
         fun cancelAll(ctx: Context) {

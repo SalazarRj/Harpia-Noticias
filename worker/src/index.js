@@ -4,7 +4,7 @@
 
 import { parseFeed } from "./rss.js";
 
-const VERSION = "0.28";
+const VERSION = "0.29";
 const CATEGORIES = ["Brasil", "Economia", "Mercados", "Futebol", "F1", "Esportes", "Mundo", "Tecnologia", "Cinema", "Entretenimento", "Games", "Ciência & Saúde", "Carros", "Música", "Geral"];
 const SPORT_CATEGORIES = ["Futebol", "F1", "Esportes"];
 const FINANCE_CATEGORIES = ["Economia", "Mercados"];
@@ -3643,6 +3643,17 @@ async function handlePublic(env, url, path) {
         bestCh = channelsToCheck[idx];
       }
     });
+    if (!best && reqChannel === "stable") {
+      // Fallback: se o canal Lançamento ainda não tiver build publicada, entrega a mais recente de beta/alpha
+      const fb = await Promise.all(["beta", "alpha"].map((ch) => kvGet(env, `release:${target}:${ch}`)));
+      fb.forEach((entry, idx) => {
+        const v = entry?.value;
+        if (v && Number(v.version_code || 0) > Number(best?.version_code || 0)) {
+          best = v;
+          bestCh = idx === 0 ? "beta" : "alpha";
+        }
+      });
+    }
     if (!best) {
       best = (await kvGet(env, `release:${target}`))?.value || null;
       bestCh = "stable";
