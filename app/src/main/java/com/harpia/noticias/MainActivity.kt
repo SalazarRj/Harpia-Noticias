@@ -337,6 +337,8 @@ private fun NewsRoot(deepIntent: Intent?, onDeepIntentConsumed: () -> Unit) {
         if (!showOnboarding && !Store.askedInitialPermissions()) {
             requestStartupPerms(askLocation = true)
         }
+        val switchedServer = runCatching { Api.syncEndpointConfig() }.getOrDefault(false)
+        if (switchedServer) reloadHome()
         if (BuildConfig.ENABLE_SELF_UPDATE) {
             val upd = runCatching { Api.checkUpdate("app") }.getOrNull()
             if (upd != null && upd.versionCode > BuildConfig.VERSION_CODE) updateInfo = upd

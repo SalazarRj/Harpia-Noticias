@@ -315,6 +315,68 @@ object Api {
 
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
 
+    private suspend fun fetchJsonAbsolute(fullUrl: String, timeoutMs: Int = 5500): JSONObject? = withContext(Dispatchers.IO) {
+        runCatching {
+            val conn = URL(fullUrl).openConnection() as HttpURLConnection
+            try {
+                conn.connectTimeout = timeoutMs
+                conn.readTimeout = timeoutMs
+                conn.useCaches = false
+                conn.setRequestProperty("Accept", "application/json")
+                conn.setRequestProperty("Cache-Control", "no-cache")
+                if (conn.responseCode !in 200..299) return@runCatching null
+                val text = conn.inputStream.bufferedReader().use { it.readText() }
+                JSONObject(text)
+            } finally {
+                conn.disconnect()
+            }
+        }.getOrNull()
+    }
+
+    /**
+     * Sincroniza roteamento remoto do servidor:
+     * 1) Se o Worker atual informar redirect_url, valida o novo servidor e migra automaticamente.
+     * 2) Atualiza bootstrap_url (JSON público de emergência) sempre que o Worker informar.
+     * 3) Se o Worker atual estiver fora do ar, consulta o bootstrap_url salvo e migra automaticamente.
+     */
+    suspend fun syncEndpointConfig(): Boolean {
+        val currentBase = base()
+        val live = fetchJsonAbsolute("$currentBase/api/endpoint")
+        if (live != null) {
+            if (live.has("bootstrap_url")) {
+                val bUrl = live.optString("bootstrap_url").trim()
+                if (bUrl.isBlank() || bUrl.startsWith("http://") || bUrl.startsWith("https://")) {
+                    Store.setBootstrapUrl(bUrl)
+                }
+            }
+            val redir = live.optString("redirect_url").trim().trimEnd('/')
+            if (redir.startsWith("http") && !redir.equals(currentBase, ignoreCase = true)) {
+                val probe = fetchJsonAbsolute("$redir/api/endpoint")
+                if (probe != null && probe.optBoolean("ok", true)) {
+                    Store.setWorkerUrl(redir)
+                    return true
+                }
+            }
+            return false
+        }
+        // Worker principal inacessível: tenta JSON de emergência (bootstrap_url)
+        val boot = Store.bootstrapUrl()
+        if (boot.startsWith("http")) {
+            val remote = fetchJsonAbsolute(boot)
+            val candidate = remote?.optString("worker_url").orEmpty()
+                .ifBlank { remote?.optString("redirect_url").orEmpty() }
+                .trim().trimEnd('/')
+            if (candidate.startsWith("http") && !candidate.equals(currentBase, ignoreCase = true)) {
+                val probe = fetchJsonAbsolute("$candidate/api/endpoint")
+                if (probe != null && probe.optBoolean("ok", true)) {
+                    Store.setWorkerUrl(candidate)
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
     // ---------------------------------------------------------------- endpoints
 
     suspend fun weather(lat: Double?, lon: Double?): Weather? {

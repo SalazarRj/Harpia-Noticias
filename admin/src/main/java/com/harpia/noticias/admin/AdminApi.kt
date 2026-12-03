@@ -141,6 +141,12 @@ data class AdminProPost(
     val createdAt: Long,
 )
 
+data class ServerRouting(
+    val redirectUrl: String = "",
+    val bootstrapUrl: String = "",
+    val updatedAt: Long = 0,
+)
+
 class AdminException(message: String) : Exception(message)
 
 object AdminPrefs {
@@ -202,6 +208,49 @@ object AdminApi {
     suspend fun status() = parseStatus(call("GET", "/admin/status"))
     suspend fun refresh() = parseStatus(call("POST", "/admin/refresh"))
     suspend fun clearCache() = parseStatus(call("POST", "/admin/cache/clear"))
+
+    // ---------------------------------------------------------------- server routing (v0.26)
+
+    suspend fun getServerRouting(): ServerRouting {
+        val j = call("GET", "/admin/endpoint")
+        return ServerRouting(
+            redirectUrl = j.optString("redirect_url"),
+            bootstrapUrl = j.optString("bootstrap_url"),
+            updatedAt = j.optLong("updated_at"),
+        )
+    }
+
+    suspend fun saveServerRouting(redirectUrl: String, bootstrapUrl: String): ServerRouting {
+        val j = call(
+            "PUT",
+            "/admin/endpoint",
+            JSONObject().put("redirect_url", redirectUrl.trim()).put("bootstrap_url", bootstrapUrl.trim()),
+        )
+        return ServerRouting(
+            redirectUrl = j.optString("redirect_url"),
+            bootstrapUrl = j.optString("bootstrap_url"),
+            updatedAt = j.optLong("updated_at"),
+        )
+    }
+
+    suspend fun testBootstrapJson(url: String): String = withContext(Dispatchers.IO) {
+        val conn = URL(url.trim()).openConnection() as HttpURLConnection
+        try {
+            conn.connectTimeout = 8_000
+            conn.readTimeout = 8_000
+            conn.useCaches = false
+            conn.setRequestProperty("Accept", "application/json")
+            val code = conn.responseCode
+            if (code !in 200..299) throw AdminException("HTTP $code ao ler o JSON")
+            val text = conn.inputStream.bufferedReader().use { it.readText() }
+            val j = JSONObject(text)
+            val found = j.optString("worker_url").ifBlank { j.optString("redirect_url") }.trim()
+            if (!found.startsWith("http")) throw AdminException("Campo worker_url não encontrado no JSON")
+            found
+        } finally {
+            conn.disconnect()
+        }
+    }
 
     private fun job(o: JSONObject?) = JobStatus(
         ok = o?.optBoolean("ok") ?: false,

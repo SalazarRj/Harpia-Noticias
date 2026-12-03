@@ -4,7 +4,7 @@
 
 import { parseFeed } from "./rss.js";
 
-const VERSION = "0.25";
+const VERSION = "0.26";
 const CATEGORIES = ["Brasil", "Economia", "Mercados", "Futebol", "F1", "Esportes", "Mundo", "Tecnologia", "Cinema", "Entretenimento", "Games", "Ciência & Saúde", "Carros", "Música", "Geral"];
 const SPORT_CATEGORIES = ["Futebol", "F1", "Esportes"];
 const FINANCE_CATEGORIES = ["Economia", "Mercados"];
@@ -3236,7 +3236,28 @@ async function handleMercadoPagoWebhook(env, request, url) {
 
 // ---------------------------------------------------------------- rotas
 
+
+function cleanEndpointUrl(v) {
+  const s = String(v || "").trim().replace(/\/+$/, "");
+  if (!s) return "";
+  if (!/^https?:\/\//i.test(s)) return null;
+  return s.slice(0, 300);
+}
+
+async function getServerRouting(env) {
+  const cur = (await kvGet(env, "server:routing"))?.value || {};
+  return {
+    redirect_url: String(cur.redirect_url || ""),
+    bootstrap_url: String(cur.bootstrap_url || ""),
+    updated_at: Number(cur.updated_at || 0),
+  };
+}
+
 async function handlePublic(env, url, path) {
+  if (path === "/api/endpoint") {
+    const r = await getServerRouting(env);
+    return json({ ok: true, version: VERSION, ...r }, 200, { "Cache-Control": "public, max-age=60" });
+  }
   if (path === "/api/categories") {
     const { results: actRows } = await env.DB.prepare("SELECT DISTINCT category FROM sources WHERE enabled=1").all();
     const activeCategories = (actRows || []).map((r) => r.category).filter(Boolean);
@@ -3701,6 +3722,21 @@ async function handleAdmin(env, request, url, path) {
   if (path.startsWith("/admin/subscribers") || path.startsWith("/admin/pro/")) {
     const proAdm = await handleProAdmin(env, request, path);
     if (proAdm) return proAdm;
+  }
+
+  if (path === "/admin/endpoint" && m === "GET") {
+    return json(await getServerRouting(env));
+  }
+
+  if (path === "/admin/endpoint" && (m === "PUT" || m === "POST")) {
+    const b = await readBody(request);
+    const redir = cleanEndpointUrl(b.redirect_url);
+    const boot = cleanEndpointUrl(b.bootstrap_url);
+    if (redir === null) return err("URL de migração inválida. Use https://...", 400);
+    if (boot === null) return err("URL de JSON de emergência inválida. Use https://...", 400);
+    const next = { redirect_url: redir, bootstrap_url: boot, updated_at: now() };
+    await kvSet(env, "server:routing", next);
+    return json({ ok: true, ...next });
   }
 
   if (path === "/admin/tts" && m === "GET") {

@@ -265,6 +265,12 @@ object Store {
         prefs.edit().putString("worker_url", url.trim()).apply()
     }
 
+    fun bootstrapUrl(): String = prefs.getString("bootstrap_url", "")?.trim().orEmpty()
+
+    fun setBootstrapUrl(url: String) {
+        prefs.edit().putString("bootstrap_url", url.trim()).apply()
+    }
+
     // ---------------------------------------------------------------- Harpia Pro e leitura
 
     fun deviceId(): String {

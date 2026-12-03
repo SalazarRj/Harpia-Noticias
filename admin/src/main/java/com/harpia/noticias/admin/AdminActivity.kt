@@ -515,7 +515,150 @@ private fun SettingsScreen(snack: (String) -> Unit, onSaved: () -> Unit) {
             )
             foundUpd?.let { AdminUpdateDialog(info = it, onDismiss = { foundUpd = null }) }
         }
+        // v0.26 — troca automática de servidor (migração e fallback)
+        ServerRoutingPanel(snack)
         // v0.17 — guia da voz natural
         VoiceSetupPanel(snack)
+    }
+}
+
+@Composable
+private fun ServerRoutingPanel(snack: (String) -> Unit) {
+    val scope = rememberCoroutineScope()
+    var redirectUrl by remember { mutableStateOf("") }
+    var bootstrapUrl by remember { mutableStateOf("") }
+    var activeRedirect by remember { mutableStateOf("") }
+    var loading by remember { mutableStateOf(false) }
+    var saving by remember { mutableStateOf(false) }
+    var testingJson by remember { mutableStateOf(false) }
+
+    LaunchedEffect(AdminPrefs.workerUrl, AdminPrefs.adminKey) {
+        if (!AdminPrefs.configured) return@LaunchedEffect
+        loading = true
+        runCatching { AdminApi.getServerRouting() }.onSuccess {
+            redirectUrl = it.redirectUrl
+            bootstrapUrl = it.bootstrapUrl
+            activeRedirect = it.redirectUrl
+        }
+        loading = false
+    }
+
+    Panel {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.weight(1f)) {
+                Text("Troca automática de servidor", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    if (activeRedirect.isNotBlank()) "Migração ativa para os clientes"
+                    else "Proteção contra troca de conta ou domínio",
+                    color = if (activeRedirect.isNotBlank()) AdminColors.ok else AdminColors.muted,
+                    fontSize = 12.sp,
+                )
+            }
+            if (loading) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+        }
+        Spacer(Modifier.height(10.dp))
+        Text(
+            "Quando você preencher a URL de migração abaixo, os apps clientes validam o novo servidor e trocam automaticamente sem perder nenhum usuário. O JSON de emergência serve como plano B se este Worker sair do ar.",
+            color = AdminColors.muted,
+            fontSize = 12.sp,
+            lineHeight = 17.sp,
+        )
+        Spacer(Modifier.height(12.dp))
+        OutlinedTextField(
+            value = redirectUrl,
+            onValueChange = { redirectUrl = it.trim() },
+            label = { Text("Nova URL para migrar clientes (opcional)") },
+            placeholder = { Text("https://noticias.harpiastudios.com.br") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Spacer(Modifier.height(10.dp))
+        OutlinedTextField(
+            value = bootstrapUrl,
+            onValueChange = { bootstrapUrl = it.trim() },
+            label = { Text("JSON de emergência / Bootstrap (público)") },
+            placeholder = { Text("https://gist.githubusercontent.com/.../endpoints.json") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(
+            "Modelo do JSON público: {"worker_url": "https://seu-worker.workers.dev"}",
+            color = AdminColors.muted,
+            fontSize = 11.sp,
+        )
+        Spacer(Modifier.height(12.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            Button(
+                onClick = {
+                    scope.launch {
+                        saving = true
+                        try {
+                            val res = AdminApi.saveServerRouting(redirectUrl, bootstrapUrl)
+                            redirectUrl = res.redirectUrl
+                            bootstrapUrl = res.bootstrapUrl
+                            activeRedirect = res.redirectUrl
+                            snack(
+                                if (res.redirectUrl.isNotBlank()) "Migração automática ativada!"
+                                else "Configuração de roteamento salva."
+                            )
+                        } catch (e: Exception) {
+                            snack("Erro ao salvar: ${e.message}")
+                        } finally {
+                            saving = false
+                        }
+                    }
+                },
+                enabled = !saving && AdminPrefs.configured,
+                modifier = Modifier.weight(1f).height(46.dp),
+            ) {
+                if (saving) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                else Text("Salvar roteamento", fontWeight = FontWeight.Bold)
+            }
+            if (bootstrapUrl.startsWith("http")) {
+                OutlinedButton(
+                    onClick = {
+                        scope.launch {
+                            testingJson = true
+                            try {
+                                val found = AdminApi.testBootstrapJson(bootstrapUrl)
+                                snack("JSON OK → $found")
+                            } catch (e: Exception) {
+                                snack("Falha no JSON: ${e.message}")
+                            } finally {
+                                testingJson = false
+                            }
+                        }
+                    },
+                    enabled = !testingJson,
+                    modifier = Modifier.height(46.dp),
+                ) {
+                    Text(if (testingJson) "..." else "Testar JSON")
+                }
+            }
+        }
+        if (activeRedirect.isNotBlank()) {
+            Spacer(Modifier.height(6.dp))
+            TextButton(
+                enabled = !saving,
+                onClick = {
+                    scope.launch {
+                        saving = true
+                        try {
+                            val res = AdminApi.saveServerRouting("", bootstrapUrl)
+                            redirectUrl = ""
+                            activeRedirect = ""
+                            snack("Redirecionamento desativado.")
+                        } catch (e: Exception) {
+                            snack("Erro: ${e.message}")
+                        } finally {
+                            saving = false
+                        }
+                    }
+                },
+            ) {
+                Text("Desativar migração ativa", color = AdminColors.error)
+            }
+        }
     }
 }
