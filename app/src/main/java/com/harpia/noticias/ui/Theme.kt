@@ -24,16 +24,16 @@ data class NewsColors(
 )
 
 val LocalNewsColors = staticCompositionLocalOf {
-    NewsColors(Color(0xFF1E8E3E), Color(0xFFD93025), Color(0xFFDDF0E2), Color.White, Color(0xFFFFF8E1))
+    NewsColors(Color(0xFF1E8E3E), Color(0xFFD93025), Color(0xFFDDF0E2), Color.White, Color(0xFFEDF4FF))
 }
 
 private val Light = lightColorScheme(
-    primary = Color(0xFFB47B00),
+    primary = Color(0xFF1A73E8),
     onPrimary = Color.White,
-    primaryContainer = Color(0xFFFEF0C7),
-    onPrimaryContainer = Color(0xFF332100),
-    secondaryContainer = Color(0xFFFEF0C7),
-    onSecondaryContainer = Color(0xFF332100),
+    primaryContainer = Color(0xFFD2E3FC),
+    onPrimaryContainer = Color(0xFF0B2E59),
+    secondaryContainer = Color(0xFFD2E3FC),
+    onSecondaryContainer = Color(0xFF0B2E59),
     background = Color(0xFFF2F4F7),
     onBackground = Color(0xFF181C22),
     surface = Color(0xFFF2F4F7),
@@ -46,12 +46,12 @@ private val Light = lightColorScheme(
 )
 
 private val Dark = darkColorScheme(
-    primary = Color(0xFFFACC15),
-    onPrimary = Color(0xFF1F1600),
-    primaryContainer = Color(0xFF3D3008),
-    onPrimaryContainer = Color(0xFFFEF08A),
-    secondaryContainer = Color(0xFF3D3008),
-    onSecondaryContainer = Color(0xFFFEF08A),
+    primary = Color(0xFFA8C7FA),
+    onPrimary = Color(0xFF062E6F),
+    primaryContainer = Color(0xFF0842A0),
+    onPrimaryContainer = Color(0xFFD3E3FD),
+    secondaryContainer = Color(0xFF0842A0),
+    onSecondaryContainer = Color(0xFFD3E3FD),
     background = Color(0xFF111318),
     onBackground = Color(0xFFE3E5EA),
     surface = Color(0xFF111318),
@@ -79,9 +79,9 @@ fun NewsTheme(content: @Composable () -> Unit) {
         else -> isSystemInDarkTheme()
     }
     val extra = if (dark) {
-        NewsColors(Color(0xFF5FD38A), Color(0xFFFF7A6E), Color(0xFF1D3326), Color(0xFF1E2128), Color(0xFF2B2410))
+        NewsColors(Color(0xFF5FD38A), Color(0xFFFF7A6E), Color(0xFF1D3326), Color(0xFF1E2128), Color(0xFF1A2538))
     } else {
-        NewsColors(Color(0xFF1E8E3E), Color(0xFFD93025), Color(0xFFDDF0E2), Color.White, Color(0xFFFFF8E1))
+        NewsColors(Color(0xFF1E8E3E), Color(0xFFD93025), Color(0xFFDDF0E2), Color.White, Color(0xFFEDF4FF))
     }
     androidx.compose.runtime.CompositionLocalProvider(LocalNewsColors provides extra) {
         MaterialTheme(colorScheme = if (dark) Dark else Light, typography = AppTypography, content = content)
