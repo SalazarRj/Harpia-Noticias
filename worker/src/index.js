@@ -182,10 +182,39 @@ async function ensureSchema(env) {
   schemaReady = true;
 }
 
+const VOLATILE_KV_PREFIXES = ["sports:", "radar:", "news:team:", "weather:", "geo:", "stories:", "currency:", "daily_audio:"];
+const MEM_KV = new Map();
+const RECORDED_FINALS = new Set();
+
+function isVolatileKv(k) {
+  const s = String(k || "");
+  return VOLATILE_KV_PREFIXES.some((p) => s.startsWith(p));
+}
+
+function edgeCacheUrl(k) {
+  return "https://harpia-cache.internal/" + encodeURIComponent(String(k));
+}
+
 async function kvGet(env, k) {
-  const r = await env.DB.prepare("SELECT v, updated_at FROM kv WHERE k=?").bind(k).first();
-  if (!r) return null;
+  if (isVolatileKv(k)) {
+    const m = MEM_KV.get(k);
+    if (m) return m;
+    try {
+      const resp = await caches.default.match(edgeCacheUrl(k));
+      if (resp) {
+        const parsed = await resp.json();
+        if (parsed && typeof parsed === "object" && "value" in parsed) {
+          if (MEM_KV.size > 400) MEM_KV.clear();
+          MEM_KV.set(k, parsed);
+          return parsed;
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
   try {
+    const r = await env.DB.prepare("SELECT v, updated_at FROM kv WHERE k=?").bind(k).first();
+    if (!r) return null;
     return { value: JSON.parse(r.v), updated_at: r.updated_at };
   } catch {
     return null;
@@ -193,9 +222,24 @@ async function kvGet(env, k) {
 }
 
 async function kvSet(env, k, value) {
-  await env.DB.prepare("INSERT INTO kv (k,v,updated_at) VALUES (?,?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v, updated_at=excluded.updated_at")
-    .bind(k, JSON.stringify(value), now())
-    .run();
+  const entry = { value, updated_at: now() };
+  if (isVolatileKv(k)) {
+    if (MEM_KV.size > 400) MEM_KV.clear();
+    MEM_KV.set(k, entry);
+    try {
+      const ttlS = String(k).startsWith("sports:sb:") || String(k).startsWith("sports:match:") ? 120 : 3600;
+      const resp = new Response(JSON.stringify(entry), {
+        headers: { "Content-Type": "application/json", "Cache-Control": `public, max-age=${ttlS}` },
+      });
+      await caches.default.put(edgeCacheUrl(k), resp);
+    } catch (_) {}
+    return;
+  }
+  try {
+    await env.DB.prepare("INSERT INTO kv (k,v,updated_at) VALUES (?,?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v, updated_at=excluded.updated_at")
+      .bind(k, JSON.stringify(value), entry.updated_at)
+      .run();
+  } catch (_) {}
 }
 
 async function setJob(env, job, ok, message) {
@@ -218,11 +262,8 @@ async function fetchSource(env, src) {
   if (!items.length) throw new Error("Feed vazio ou inválido");
   const t = now();
   const stmt = env.DB.prepare(
-    `INSERT INTO articles (source_id,title,link,summary,image,category,published,fetched_at,lang)
-     VALUES (?,?,?,?,?,?,?,?,?)
-     ON CONFLICT(link) DO UPDATE SET title=excluded.title, summary=excluded.summary,
-       image=CASE WHEN excluded.image<>'' THEN excluded.image ELSE articles.image END,
-       category=excluded.category, source_id=excluded.source_id, lang=excluded.lang`
+    `INSERT OR IGNORE INTO articles (source_id,title,link,summary,image,category,published,fetched_at,lang)
+     VALUES (?,?,?,?,?,?,?,?,?)`
   );
   await env.DB.batch(
     items.map((it) =>
@@ -2148,16 +2189,22 @@ async function ensurePoolSchema(env) {
 
 // Chamado quando um scoreboard é baixado do ESPN: guarda placares finais para pontuar o bolão.
 async function recordFinalResults(env, slug, events) {
-  const finals = (events || []).filter((e) => e.state === "post" && e.home_score !== "" && e.away_score !== "" && /^\d+$/.test(e.home_score) && /^\d+$/.test(e.away_score));
+  const finals = (events || []).filter((e) => {
+    if (e.state !== "post" || e.home_score === "" || e.away_score === "") return false;
+    if (!/^\d+$/.test(e.home_score) || !/^\d+$/.test(e.away_score)) return false;
+    return !RECORDED_FINALS.has(`${e.id}:${e.home_score}:${e.away_score}`);
+  });
   if (!finals.length) return;
   try {
     await ensurePoolSchema(env);
-    await env.DB.batch(finals.slice(0, 30).map((e) =>
+    await env.DB.batch(finals.slice(0, 20).map((e) =>
       env.DB.prepare(
-        `INSERT INTO match_results (match_id, league_slug, home, away, home_score, away_score, date_iso, updated_at)
-         VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(match_id) DO UPDATE SET home_score=excluded.home_score, away_score=excluded.away_score, updated_at=excluded.updated_at`
+        `INSERT OR IGNORE INTO match_results (match_id, league_slug, home, away, home_score, away_score, date_iso, updated_at)
+         VALUES (?,?,?,?,?,?,?,?)`
       ).bind(e.id, slug, e.home, e.away, Number(e.home_score), Number(e.away_score), e.date || "", now())
     ));
+    if (RECORDED_FINALS.size > 500) RECORDED_FINALS.clear();
+    finals.slice(0, 20).forEach((e) => RECORDED_FINALS.add(`${e.id}:${e.home_score}:${e.away_score}`));
   } catch (_) {}
 }
 
