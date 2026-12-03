@@ -98,6 +98,7 @@ import com.harpia.noticias.ui.StoryScreen
 import com.harpia.noticias.ui.SavedScreen
 import com.harpia.noticias.ui.VipActivationDialog
 import com.harpia.noticias.ui.VipInvite
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private val pendingIntentState = mutableStateOf<Intent?>(null)
