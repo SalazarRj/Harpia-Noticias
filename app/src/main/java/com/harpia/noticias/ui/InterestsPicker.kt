@@ -106,7 +106,7 @@ val ALL_INTEREST_OPTIONS = listOf(
     InterestOption("Carros", "🚗", "Carros & Motos", "Carros", listOf("Carros"), Icons.Outlined.DirectionsCar, Icons.Filled.DirectionsCar),
     InterestOption("Música", "🎵", "Música & Cultura", "Música", listOf("Música", "Entretenimento"), Icons.Outlined.MusicNote, Icons.Filled.MusicNote),
     InterestOption("Brasil", "📰", "Brasil & Mundo", "Brasil", listOf("Brasil", "Mundo", "Política"), Icons.Outlined.Public, Icons.Filled.Public),
-    InterestOption("Astronomia", "🔭", "Astronomia & Espaço", "Espaço", listOf("Astronomia", "Ciência & Saúde"), Icons.Outlined.RocketLaunch, Icons.Filled.RocketLaunch),
+    InterestOption("Astronomia", "🔭", "Astronomia & Espaço", "Espaço", listOf("Astronomia"), Icons.Outlined.RocketLaunch, Icons.Filled.RocketLaunch),
     InterestOption("Viagens", "✈️", "Viagens & Turismo", "Viagens", listOf("Viagens"), Icons.Outlined.Flight, Icons.Filled.Flight),
     InterestOption("Gastronomia", "🍽️", "Gastronomia", "Culinária", listOf("Gastronomia"), Icons.Outlined.Restaurant, Icons.Filled.Restaurant),
     InterestOption("Agro", "🌱", "Agro & Natureza", "Agro", listOf("Agro"), Icons.Outlined.Eco, Icons.Filled.Eco),

@@ -263,7 +263,7 @@ async function ensureSchema(env) {
       const EXTRA_SOURCES_V41 = [
         ["Drauzio Varella", "https://drauziovarella.uol.com.br/feed/", "Ciência & Saúde", 1, "pt"],
         ["Veja Saúde", "https://saude.abril.com.br/feed/", "Ciência & Saúde", 1, "pt"],
-        ["Medscape Português", "https://portugues.medscape.com/cx/rssfeeds/2700.xml", "Ciência & Saúde", 1, "pt"],
+        ["Medscape Português", "https://portugues.medscape.com/cx/rssfeeds/2700.xml", "Ciência & Saúde", 0, "pt"],
         ["Superinteressante", "https://super.abril.com.br/feed/", "Ciência & Saúde", 1, "pt"],
         ["Olhar Digital - Medicina", "https://olhardigital.com.br/editorias/medicina-e-saude/feed/", "Ciência & Saúde", 1, "pt"],
         ["Galileu", "https://revistagalileu.globo.com/rss/galileu/", "Astronomia", 1, "pt"],
@@ -284,6 +284,14 @@ async function ensureSchema(env) {
         db.prepare("UPDATE sources SET enabled=1 WHERE COALESCE(lang,'pt')='pt' AND url NOT LIKE '%oglobo.globo.com%'"),
       ]);
       await kvSet(env, "extra_catalog_v41", true);
+    }
+    const mig43Lang = (await kvGet(env, "medscape_cleanup_v43"))?.value;
+    if (!mig43Lang) {
+      await db.batch([
+        db.prepare("UPDATE sources SET enabled=0 WHERE url LIKE '%medscape.com%'"),
+        db.prepare("DELETE FROM articles WHERE source_id IN (SELECT id FROM sources WHERE url LIKE '%medscape.com%')"),
+      ]);
+      await kvSet(env, "medscape_cleanup_v43", true);
     }
   } catch (_) {}
   schemaReady = true;
@@ -361,11 +369,23 @@ async function setJob(env, job, ok, message) {
 
 // ---------------------------------------------------------------- jobs: RSS
 
+function looksLikeEnglishTitle(title) {
+  const s = String(title || "").trim();
+  if (!s) return false;
+  // Se tiver acentuação típica do português ou palavras funcionais fortes de PT, é português
+  if (/[áàâãéêíóôõúçÁÀÂÃÉÊÍÓÔÕÚÇ]/.test(s)) return false;
+  if (/\b(que|para|com|dos|das|nos|nas|pelo|pela|sobre|ap[oó]s|contra|entre|mais|menos|como|onde|quando|quem|seu|sua|seus|suas|pode|podem|diz|afirma|anuncia|confirma|aprova|revela|mostra|novo|nova|novos|novas)\b/i.test(s)) return false;
+  const enMatches = s.match(/\b(the|after|before|with|from|for|may|could|would|should|into|over|under|their|have|been|will|were|what|when|where|during|against|between|through|without|study|patients|surgery|shows|finds|says|report|why|how)\b/gi);
+  return (enMatches ? enMatches.length : 0) >= 2;
+}
+
 async function fetchSource(env, src) {
   const r = await fetchWithTimeout(src.url, { headers: { Accept: "application/rss+xml, application/atom+xml, application/xml, text/xml, */*" } });
   if (!r.ok) throw new Error("HTTP " + r.status);
   const xml = await r.text();
-  const items = parseFeed(xml).slice(0, 40);
+  const rawItems = parseFeed(xml).slice(0, 40);
+  const srcLang = src.lang || "pt";
+  const items = srcLang === "pt" ? rawItems.filter((it) => !looksLikeEnglishTitle(it.title)) : rawItems;
   if (!items.length) throw new Error("Feed vazio ou inválido");
   const t = now();
   const stmt = env.DB.prepare(
@@ -4390,23 +4410,88 @@ async function handleCopilotAsk(env, request) {
     return err("Você atingiu o limite diário de 50 perguntas ao Copiloto. Volte amanhã!", 429);
   }
 
-  // Coleta contexto real e fresco do próprio Harpia Notícias (sem inventar números)
-  const [fin, topNews, weather] = await Promise.all([
+  // Detecta moeda/cripto citada na pergunta para puxar histórico real da janela (7d/15d/30d/90d)
+  const pLower = prompt.toLowerCase();
+  const assetPatterns = [
+    ["BTC", /\b(bitcoin|btc|cripto|criptomoeda)/i],
+    ["ETH", /\b(ethereum|eth)\b/i],
+    ["SOL", /\b(solana|sol)\b/i],
+    ["USD", /\b(d[oó]lar|usd)\b/i],
+    ["EUR", /\b(euro|eur)\b/i],
+    ["GBP", /\b(libra|gbp)\b/i],
+    ["JPY", /\b(iene|jpy)\b/i],
+    ["ARS", /\b(peso\s*argentino|ars)\b/i],
+  ];
+  const mentionedSym = assetPatterns.find(([, re]) => re.test(pLower))?.[0] || null;
+  const apiRange = windowDays === 7 ? "7d" : windowDays === 90 ? "90d" : "30d";
+
+  // Extrai palavras-chave da pergunta para buscar notícias específicas no banco D1
+  const stopWords = new Set(["como", "qual", "quais", "para", "sobre", "hoje", "ontem", "amanha", "amanhã", "esta", "está", "estao", "estão", "isso", "esse", "essa", "voce", "você", "pode", "quero", "saber", "projecao", "projeção", "projecoes", "projeções", "previsao", "previsão", "tendencia", "tendência", "vale", "pena", "agora", "ultimos", "últimos", "dias", "mes", "mês", "ano", "porque", "por", "que", "com", "sem", "dos", "das", "uma", "uns", "umas", "vai", "ter", "fazer", "fala", "fale", "diga", "me", "meu", "minha"]);
+  const kws = prompt
+    .normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, " ")
+    .split(/\s+/)
+    .filter((w) => w.length >= 3 && !stopWords.has(w))
+    .slice(0, 3);
+  if (mentionedSym === "BTC" && !kws.includes("bitcoin")) kws.unshift("bitcoin");
+
+  const searchTopicNews = async () => {
+    if (!kws.length) return [];
+    const clauses = kws.map(() => "(LOWER(title) LIKE ? OR LOWER(summary) LIKE ?)").join(" OR ");
+    const binds = [];
+    for (const kw of kws) {
+      const pat = `%${kw}%`;
+      binds.push(pat, pat);
+    }
+    const r = await env.DB.prepare(
+      `SELECT title, summary, category FROM articles WHERE hidden=0 AND (${clauses}) ORDER BY published DESC LIMIT 5`
+    ).bind(...binds).all();
+    return r.results || [];
+  };
+
+  // Coleta contexto real e fresco do próprio Harpia Notícias (cotações, histórico do ativo, notícias do tema e clima)
+  const [fin, topNews, topicNews, assetHist, weather] = await Promise.all([
     financeData(env).catch(() => null),
     env.DB.prepare(
-      `SELECT title, category FROM articles WHERE hidden=0 ORDER BY pinned DESC, published DESC LIMIT 8`
+      `SELECT title, category FROM articles WHERE hidden=0 ORDER BY pinned DESC, published DESC LIMIT 6`
     ).all().then((r) => r.results || []).catch(() => []),
+    searchTopicNews().catch(() => []),
+    mentionedSym ? getCurrencyHistory(env, mentionedSym, apiRange).catch(() => null) : Promise.resolve(null),
     lat != null && lon != null ? getWeather(env, lat, lon).catch(() => null) : Promise.resolve(null),
   ]);
 
   const quotesSummary = (fin?.quotes || [])
-    .slice(0, 6)
+    .slice(0, 8)
     .map((q) => `${q.symbol} (${q.name}): ${q.display} (${Number(q.change || 0) >= 0 ? "+" : ""}${Number(q.change || 0).toFixed(2)}%)`)
     .join(" | ");
+  const moversSummary = (fin?.movers || [])
+    .slice(0, 6)
+    .map((m) => `${m.symbol}: R$ ${Number(m.value || 0).toFixed(2)} (${Number(m.change || 0) >= 0 ? "+" : ""}${Number(m.change || 0).toFixed(2)}%)`)
+    .join(" | ");
+
+  let assetDetail = "";
+  if (assetHist && Number(assetHist.value) > 0) {
+    let winMin = Number(assetHist.min || 0);
+    let winMax = Number(assetHist.max || 0);
+    if (windowDays === 15 && Array.isArray(assetHist.points) && assetHist.points.length >= 4) {
+      const half = assetHist.points.slice(-Math.max(2, Math.floor(assetHist.points.length / 2)));
+      winMin = Math.min(...half);
+      winMax = Math.max(...half);
+    }
+    const distMin = winMin > 0 ? (((assetHist.value - winMin) / winMin) * 100).toFixed(1) : "0";
+    const distMax = winMax > 0 ? (((winMax - assetHist.value) / winMax) * 100).toFixed(1) : "0";
+    assetDetail = `${assetHist.name} (${assetHist.symbol}) agora: ${assetHist.display} (${Number(assetHist.change || 0) >= 0 ? "+" : ""}${Number(assetHist.change || 0).toFixed(2)}% hoje) | Janela de ${windowDays} dias: mínima ${fmtBRL(winMin, assetHist.symbol === "BTC" ? 0 : 2)}, máxima ${fmtBRL(winMax, assetHist.symbol === "BTC" ? 0 : 2)} (está ${distMin}% acima da mínima e ${distMax}% abaixo da máxima).`;
+  }
+
+  const topicNewsSummary = topicNews
+    .map((a) => `[${a.category}] ${a.title}${a.summary ? ` — ${stripHtml(a.summary).slice(0, 140)}` : ""}`)
+    .join("\n");
   const headlinesSummary = topNews.map((a) => `[${a.category}] ${a.title}`).join("\n");
   const wDesc = weather?.description ? `, ${weather.description}` : "";
+  const maxRain6h = weather ? Math.max(0, ...(weather.hourly || []).slice(0, 6).map((h) => Number(h.rain || 0))) : 0;
   const weatherSummary = weather
-    ? `${weather.city || "Cidade"}: ${weather.temp}°C${wDesc}${weather.alert ? ` (Alerta: ${weather.alert.title})` : ""}`
+    ? `${weather.city || "Cidade"}: ${weather.temp}°C${wDesc}, chuva próx. 6h até ${maxRain6h}%${weather.alert ? ` (Alerta: ${weather.alert.title})` : ""}`
     : "Não informado";
 
   // Montador inteligente determinístico de contingência (garante resposta útil com dados reais mesmo se a IA estiver offline)
@@ -4450,19 +4535,23 @@ async function handleCopilotAsk(env, request) {
 
   const sysPrompt = [
     "Você é o Harpia Copiloto, assistente pessoal VIP do app Harpia Notícias.",
-    "Responda SEMPRE em português do Brasil, de forma curta, direta, acolhedora e útil (máximo 4 frases).",
-    "Use APENAS os dados reais fornecidos no contexto abaixo. Nunca invente cotações, placares, datas ou notícias.",
-    "Sobre finanças e moedas: seja informativo e educativo (explique o movimento e o contexto da janela configurada), NUNCA dê recomendação direta de compra ou venda nem promessa de lucro.",
+    "Responda SEMPRE em português do Brasil, em tom humano, claro, objetivo e útil (3 a 5 frases).",
+    "NUNCA diga frases robóticas como 'no contexto fornecido', 'não tenho informações' ou 'verifique outras fontes'.",
+    "Para números, cotações, mínimas/máximas, clima e notícias de hoje, use os dados reais do painel abaixo sem inventar valores.",
+    "Quando o usuário perguntar sobre projeção, tendência, futuro ou análise de um ativo (como Bitcoin, Dólar ou ações): 1) comece citando o preço atual e onde ele está na mínima/máxima da janela configurada; 2) conecte com as notícias recentes do tema se houver; 3) explique de forma educativa os principais fatores que costumam movimentar esse ativo (ex: juros dos EUA, fluxo institucional, volatilidade, cenário macro) e lembre naturalmente que não há garantia de retorno nem recomendação direta de compra/venda.",
     `Janela histórica preferida pelo usuário: últimos ${windowDays} dias.`,
     userName ? `Nome do usuário: ${userName}.` : "",
     teams.length ? `Times favoritos: ${teams.join(", ")}.` : "",
   ].filter(Boolean).join(" ");
 
   const ctxBlock = [
+    assetDetail ? `Ativo consultado em detalhe:\n${assetDetail}` : "",
     `Cotações atuais: ${quotesSummary || "indisponíveis"}`,
+    moversSummary ? `Ações B3: ${moversSummary}` : "",
     `Clima: ${weatherSummary}`,
-    `Principais manchetes agora:\n${headlinesSummary || "nenhuma"}`,
-  ].join("\n\n");
+    topicNewsSummary ? `Notícias recentes relacionadas à pergunta:\n${topicNewsSummary}` : "",
+    `Principais manchetes gerais agora:\n${headlinesSummary || "nenhuma"}`,
+  ].filter(Boolean).join("\n\n");
 
   const models = [
     "@cf/meta/llama-3.1-8b-instruct-fast",
@@ -4476,7 +4565,7 @@ async function handleCopilotAsk(env, request) {
           { role: "system", content: sysPrompt },
           { role: "user", content: `Contexto em tempo real:\n${ctxBlock}\n\nPergunta do usuário: ${prompt}` },
         ],
-        max_tokens: 240,
+        max_tokens: 320,
         temperature: 0.25,
       });
       const out = await Promise.race([run, new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), 11000))]);
