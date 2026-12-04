@@ -140,7 +140,7 @@ data class DeviceItem(
 ) {
     /** Apelido do admin > nome informado pelo cliente > e-mail Pro > apelido do bolão > modelo do celular. */
     val displayName: String
-        get() = listOf(adminNote, name, email.substringBefore("@"), nickname, model).firstOrNull { it.isNotBlank() } ?: "Aparelho sem nome"
+        get() = listOf(adminNote, name, email, nickname, model).firstOrNull { it.isNotBlank() } ?: "Aparelho sem nome"
     val isPaidActive: Boolean
         get() = subStatus == "active" && expiresAt > System.currentTimeMillis()
 }

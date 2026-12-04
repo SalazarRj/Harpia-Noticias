@@ -4,7 +4,7 @@
 
 import { parseFeed } from "./rss.js";
 
-const VERSION = "0.46";
+const VERSION = "0.47";
 const CATEGORIES = ["Brasil", "Economia", "Mercados", "Futebol", "F1", "Esportes", "Mundo", "Tecnologia", "Novelas & TV", "Cinema", "Entretenimento", "Games", "Ciência & Saúde", "Carros", "Música", "Astronomia", "Viagens", "Gastronomia", "Agro", "Carreira", "Geral"];
 const SPORT_CATEGORIES = ["Futebol", "F1", "Esportes"];
 const FINANCE_CATEGORIES = ["Economia", "Mercados"];

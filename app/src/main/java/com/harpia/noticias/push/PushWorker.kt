@@ -61,6 +61,8 @@ class PushWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
             checkMorningSummary()
             checkEveningSummary()
             com.harpia.noticias.widget.ScoreWidgetProvider.refresh(applicationContext)
+            com.harpia.noticias.widget.FinanceWidgetProvider.refresh(applicationContext)
+            com.harpia.noticias.widget.HeadlinesWidgetProvider.refresh(applicationContext)
             Result.success()
         } catch (e: Exception) {
             Result.retry()

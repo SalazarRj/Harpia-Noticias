@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
@@ -98,7 +100,7 @@ import java.util.Locale
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-fun FinanceScreen(state: FinanceState, onOpen: (Article) -> Unit) {
+fun FinanceScreen(state: FinanceState, onOpen: (Article) -> Unit, listState: LazyListState = rememberLazyListState()) {
     LaunchedEffect(state) { if (!state.loadedOnce) state.load() }
     val d = state.data
     var showIndicesDialog by remember { mutableStateOf(false) }
@@ -286,7 +288,7 @@ fun FinanceScreen(state: FinanceState, onOpen: (Article) -> Unit) {
     val subtleBorder = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
 
     PullToRefreshBox(isRefreshing = state.loading && d != null, onRefresh = { state.load() }, modifier = Modifier.fillMaxSize()) {
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+        LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(bottom = 24.dp)) {
             item(key = "h") {
                 ScreenHeader("Finanças") {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {

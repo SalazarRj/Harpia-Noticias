@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -88,6 +89,7 @@ fun NewsScreen(
     onOpenMyTeam: () -> Unit = {},
     onOpenBolao: () -> Unit = {},
     onOpenRoundPanel: (String) -> Unit = {},
+    listState: LazyListState = rememberLazyListState(),
 ) {
     LaunchedEffect(state) { if (!state.loadedOnce) state.load() }
     var searching by rememberSaveable { mutableStateOf(state.query.isNotBlank()) }
@@ -98,7 +100,7 @@ fun NewsScreen(
     var quickFilter by rememberSaveable { mutableStateOf("all") } // all | today | saved
     val haptic = LocalHapticFeedback.current
     val focus = LocalFocusManager.current
-    val listState = rememberLazyListState()
+    // v0.47 — listState recebido do MainActivity preserva posição exata ao voltar da matéria
     val isSports = title == tr("tab_sports") || title == "Esportes"
     val favTeams = Store.favoriteTeams.value
     val badges = Store.teamBadges.value

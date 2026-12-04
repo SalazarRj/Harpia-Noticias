@@ -10,6 +10,7 @@ import android.view.View
 import android.widget.RemoteViews
 import com.harpia.noticias.MainActivity
 import com.harpia.noticias.R
+import com.harpia.noticias.data.Api
 import com.harpia.noticias.data.ApiX
 import com.harpia.noticias.data.MatchTime
 import com.harpia.noticias.data.Store
@@ -37,8 +38,11 @@ class ScoreWidgetProvider : AppWidgetProvider() {
                 val team = Store.favoriteTeams.value.firstOrNull()
                 if (team != null) {
                     val ov = withTimeoutOrNull(8_000L) { runCatching { ApiX.teamOverview(team) }.getOrNull() }
+                    val latestHeadline = withTimeoutOrNull(5_000L) {
+                        runCatching { Api.teamNews(team).firstOrNull()?.title.orEmpty() }.getOrDefault("")
+                    }.orEmpty()
                     if (ov != null && ov.found) {
-                        val data = fromOverview(ov)
+                        val data = fromOverview(ov, latestHeadline)
                         saveCache(context, data)
                         render(context, appWidgetManager, appWidgetIds, data)
                     }
@@ -51,9 +55,9 @@ class ScoreWidgetProvider : AppWidgetProvider() {
         }
     }
 
-    private data class WidgetData(val league: String, val main: String, val sub: String, val live: Boolean)
+    private data class WidgetData(val league: String, val main: String, val sub: String, val live: Boolean, val news: String = "")
 
-    private fun fromOverview(ov: TeamOverview): WidgetData {
+    private fun fromOverview(ov: TeamOverview, newsHeadline: String = ""): WidgetData {
         val t = ov.team
         val live = ov.live
         if (live != null) {
@@ -62,6 +66,7 @@ class ScoreWidgetProvider : AppWidgetProvider() {
                 main = "${live.home} ${live.homeScore} x ${live.awayScore} ${live.away}",
                 sub = live.statusText.ifBlank { "Ao vivo" } + if (live.broadcast.isNotBlank()) " · ${live.broadcast}" else "",
                 live = true,
+                news = newsHeadline,
             )
         }
         val next = ov.next.firstOrNull()
@@ -72,6 +77,7 @@ class ScoreWidgetProvider : AppWidgetProvider() {
                 main = "${next.home} x ${next.away}",
                 sub = MatchTime.kickoffLabel(next.dateIso) + tv,
                 live = false,
+                news = newsHeadline,
             )
         }
         val last = ov.last.firstOrNull()
@@ -81,9 +87,10 @@ class ScoreWidgetProvider : AppWidgetProvider() {
                 main = "${last.home} ${last.homeScore} x ${last.awayScore} ${last.away}",
                 sub = when (last.result) { "V" -> "Vitória"; "D" -> "Derrota"; "E" -> "Empate"; else -> "Encerrado" },
                 live = false,
+                news = newsHeadline,
             )
         }
-        return WidgetData(t?.name.orEmpty(), "Sem jogos agendados", "Toque para ver as notícias do time", false)
+        return WidgetData(t?.name.orEmpty(), "Sem jogos agendados", "Toque para ver as notícias do time", false, newsHeadline)
     }
 
     private fun render(context: Context, mgr: AppWidgetManager, ids: IntArray, data: WidgetData?) {
@@ -103,11 +110,18 @@ class ScoreWidgetProvider : AppWidgetProvider() {
                     setTextViewText(R.id.score_main, "Escolha seu time no app")
                     setTextViewText(R.id.score_sub, "Toque para abrir")
                     setViewVisibility(R.id.score_badge, View.GONE)
+                    setViewVisibility(R.id.score_news, View.GONE)
                 } else {
                     setTextViewText(R.id.score_league, data.league)
                     setTextViewText(R.id.score_main, data.main)
                     setTextViewText(R.id.score_sub, data.sub)
                     setViewVisibility(R.id.score_badge, if (data.live) View.VISIBLE else View.GONE)
+                    if (data.news.isNotBlank()) {
+                        setTextViewText(R.id.score_news, "📰 ${data.news}")
+                        setViewVisibility(R.id.score_news, View.VISIBLE)
+                    } else {
+                        setViewVisibility(R.id.score_news, View.GONE)
+                    }
                 }
                 setOnClickPendingIntent(R.id.score_root, open)
             }
@@ -118,11 +132,11 @@ class ScoreWidgetProvider : AppWidgetProvider() {
     private fun readCache(context: Context): WidgetData? {
         val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("data", null) ?: return null
         val o = runCatching { JSONObject(raw) }.getOrNull() ?: return null
-        return WidgetData(o.optString("league"), o.optString("main"), o.optString("sub"), o.optBoolean("live"))
+        return WidgetData(o.optString("league"), o.optString("main"), o.optString("sub"), o.optBoolean("live"), o.optString("news"))
     }
 
     private fun saveCache(context: Context, d: WidgetData) {
-        val o = JSONObject().put("league", d.league).put("main", d.main).put("sub", d.sub).put("live", d.live)
+        val o = JSONObject().put("league", d.league).put("main", d.main).put("sub", d.sub).put("live", d.live).put("news", d.news)
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("data", o.toString()).apply()
     }
 

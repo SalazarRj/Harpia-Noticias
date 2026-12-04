@@ -69,6 +69,30 @@
                 android:resource="@xml/score_widget_info" />
         </receiver>
 
+        <receiver
+            android:name=".widget.FinanceWidgetProvider"
+            android:exported="true"
+            android:label="Harpia · Finanças">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/finance_widget_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.HeadlinesWidgetProvider"
+            android:exported="true"
+            android:label="Harpia · Manchetes">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/headlines_widget_info" />
+        </receiver>
+
         <service
             android:name=".push.LiveMatchService"
             android:exported="false"

@@ -23,6 +23,7 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.Notifications
@@ -101,6 +102,7 @@ fun HomeScreen(
     onOpenRoundPanel: (String) -> Unit = {},
     onAlertClick: (AlertHistoryItem) -> Unit = {},
     onRequestLocation: () -> Unit,
+    listState: LazyListState = rememberLazyListState(),
 ) {
     val d = state.data
     val homeMatches = rememberLiveMatches()
@@ -211,7 +213,7 @@ fun HomeScreen(
         onRefresh = { onReloadHome(Store.manualCity.value.isBlank()) },
         modifier = Modifier.fillMaxSize(),
     ) {
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+        LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(bottom = 24.dp)) {
             item(key = "header") {
                 ScreenHeader(tr("tab_home")) {
                     val g = glassPalette()
@@ -278,8 +280,17 @@ fun HomeScreen(
             }
             if (showSports && homeMatches.isNotEmpty()) {
                 item(key = "home_matches") {
-                    val (ordered, focusIdx) = remember(homeMatches, Store.selectedLeagues.value, Store.favoriteTeams.value) {
-                        orderMatchesWithFocus(homeMatches, Store.selectedLeagues.value, Store.favoriteTeams.value)
+                    val todayOnly = remember(homeMatches) {
+                        homeMatches.filter { m ->
+                            m.state == "in" ||
+                                m.statusText.startsWith("Hoje", ignoreCase = true) ||
+                                (m.state == "post" && !m.statusText.startsWith("Ontem", ignoreCase = true) && !m.statusText.startsWith("Amanhã", ignoreCase = true))
+                        }
+                    }
+                    val hasToday = todayOnly.isNotEmpty()
+                    val displayMatches = if (hasToday) todayOnly else homeMatches
+                    val (ordered, focusIdx) = remember(displayMatches, Store.selectedLeagues.value, Store.favoriteTeams.value) {
+                        orderMatchesWithFocus(displayMatches, Store.selectedLeagues.value, Store.favoriteTeams.value)
                     }
                     val matchRowState = rememberLazyListState()
                     LaunchedEffect(ordered.size, focusIdx) {
@@ -292,7 +303,7 @@ fun HomeScreen(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                tr("matches_today"),
+                                if (hasToday) tr("matches_today") else tl("Próximos jogos"),
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 modifier = Modifier.weight(1f),

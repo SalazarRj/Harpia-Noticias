@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
@@ -417,19 +418,50 @@ fun ArticleReaderScreen(
                 val paragraphs = b?.paragraphs.orEmpty()
                 val title = b?.title?.takeIf { it.isNotBlank() } ?: article.title
                 val image = article.image.ifBlank { b?.image.orEmpty() }
+                val readerListState = rememberLazyListState()
+                var showTldr by remember { mutableStateOf(false) }
+                val readMinutes = remember(paragraphs, article.summary) {
+                    val words = (paragraphs.joinToString(" ") + " " + article.summary).trim().split(Regex("""\s+""")).count { it.isNotBlank() }
+                    (words / 200).coerceAtLeast(1)
+                }
+                val tldrPoints = remember(paragraphs) {
+                    paragraphs.filter { it.length >= 45 }.take(3).map { p ->
+                        val cut = p.indexOf(". ").let { idx -> if (idx in 40..170) p.substring(0, idx + 1) else p.take(160).trimEnd() + if (p.length > 160) "..." else "" }
+                        cut
+                    }
+                }
+                val scrollProgress = run {
+                    val total = (paragraphs.size + 4).coerceAtLeast(1)
+                    val lastVis = readerListState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+                    ((lastVis + 1).toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                }
 
-                LazyColumn(
-                    Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
-                ) {
+                Column(Modifier.fillMaxSize()) {
+                    LinearProgressIndicator(
+                        progress = { scrollProgress },
+                        modifier = Modifier.fillMaxWidth().height(2.5.dp),
+                    )
+                    LazyColumn(
+                        Modifier.fillMaxWidth().weight(1f),
+                        state = readerListState,
+                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
                     item {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                             Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.secondaryContainer) {
                                 Text(
                                     article.category,
                                     style = MaterialTheme.typography.labelMedium,
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                                )
+                            }
+                            Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.surfaceVariant) {
+                                Text(
+                                    "~${readMinutes} min de leitura",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                                 )
                             }
                             if (isOffline) {
@@ -439,6 +471,37 @@ fun ArticleReaderScreen(
                                         style = MaterialTheme.typography.labelMedium,
                                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
                                     )
+                                }
+                            }
+                        }
+                    }
+                    if (tldrPoints.size >= 2) {
+                        item {
+                            Surface(
+                                onClick = { showTldr = !showTldr },
+                                shape = RoundedCornerShape(16.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                        Text(
+                                            "⚡ Resumo rápido (${tldrPoints.size} pontos)",
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 13.sp,
+                                            color = MaterialTheme.colorScheme.primary,
+                                        )
+                                        Text(
+                                            if (showTldr) "Ocultar" else "Ler em 10s",
+                                            fontSize = 11.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    if (showTldr) {
+                                        tldrPoints.forEach { pt ->
+                                            Text("• $pt", fontSize = 13.sp, lineHeight = 19.sp, color = MaterialTheme.colorScheme.onSurface)
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -542,6 +605,7 @@ fun ArticleReaderScreen(
                         }
                     }
                     item { Spacer(Modifier.height(24.dp)) }
+                }
                 }
             }
         }

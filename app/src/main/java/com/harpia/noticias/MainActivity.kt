@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Surface
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.text.style.TextOverflow
@@ -305,6 +306,12 @@ private fun NewsRoot(deepIntent: Intent?, onDeepIntentConsumed: () -> Unit) {
         NewsState(scope, "sports", listOf(Chip("Tudo", null), Chip("Futebol", "Futebol"), Chip("F1", "F1"), Chip("Mais esportes", "Esportes")))
     }
     val finance = remember { FinanceState(scope) }
+    // v0.47 — Estados de rolagem preservados no MainActivity (voltar da matéria mantém a altura exata!)
+    val homeListState = rememberLazyListState()
+    val newsListState = rememberLazyListState()
+    val sportsListState = rememberLazyListState()
+    val financeListState = rememberLazyListState()
+    val favListState = rememberLazyListState()
 
     var hasLocation by remember { mutableStateOf(hasAnyLocationPermission(context)) }
 
@@ -836,21 +843,24 @@ private fun NewsRoot(deepIntent: Intent?, onDeepIntentConsumed: () -> Unit) {
                         }
                     },
                     onRequestLocation = {
-                    locationLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
-                })
-                1 -> NewsScreen(tr("news_and_sports"), news, onOpen)
+                        locationLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
+                    },
+                    listState = homeListState,
+                )
+                1 -> NewsScreen(tr("news_and_sports"), news, onOpen, listState = newsListState)
                 2 -> NewsScreen(
                     tr("tab_sports"), sports, onOpen,
                     onOpenMatch = { pushRoute(AppRoute.MatchDetail(it)) },
                     onOpenMyTeam = { pushRoute(AppRoute.MyTeam) },
                     onOpenBolao = { pushRoute(AppRoute.Bolao()) },
                     onOpenRoundPanel = { slug -> pushRoute(AppRoute.RoundPanel(slug)) },
+                    listState = sportsListState,
                 )
-                3 -> FinanceScreen(finance, onOpen)
+                3 -> FinanceScreen(finance, onOpen, listState = financeListState)
                 5 -> if (favCustom != null && favTabState != null) {
-                    NewsScreen("${favCustom.emoji} ${favCustom.label}", favTabState, onOpen)
+                    NewsScreen("${favCustom.emoji} ${favCustom.label}", favTabState, onOpen, listState = favListState)
                 } else {
-                    NewsScreen(tr("news_and_sports"), news, onOpen)
+                    NewsScreen(tr("news_and_sports"), news, onOpen, listState = newsListState)
                 }
                 else -> SavedScreen(onBack = { popRoute() }, onOpen = onOpen, showBack = false)
             }

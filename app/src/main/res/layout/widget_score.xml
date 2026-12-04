@@ -21,7 +21,7 @@
             android:layout_width="18dp"
             android:layout_height="18dp"
             android:contentDescription="Harpia Notícias"
-            android:src="@drawable/ic_widget_logo" />
+            android:src="@drawable/ic_copilot_harpia" />
 
         <TextView
             android:id="@+id/score_league"
@@ -73,4 +73,15 @@
         android:text="Toque para abrir"
         android:textColor="@color/widget_text_secondary"
         android:textSize="12sp" />
+
+    <TextView
+        android:id="@+id/score_news"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="5dp"
+        android:ellipsize="end"
+        android:maxLines="1"
+        android:textColor="@color/widget_text_primary"
+        android:textSize="11sp"
+        android:visibility="gone" />
 </LinearLayout>

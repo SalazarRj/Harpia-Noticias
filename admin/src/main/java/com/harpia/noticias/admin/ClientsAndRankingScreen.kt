@@ -280,6 +280,23 @@ fun ClientsListScreen(snack: (String) -> Unit) {
                             }
                         }
 
+                        if (d.email.isNotBlank() && !d.displayName.equals(d.email, ignoreCase = true)) {
+                            Text(
+                                d.email,
+                                fontSize = 12.sp,
+                                color = AdminColors.accent,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        } else if (d.email.isBlank() && d.adminNote.isBlank() && d.name.isBlank()) {
+                            Text(
+                                if (d.nickname.isNotBlank()) "Bolão: ${d.nickname} · Sem e-mail" else "Sem nome/e-mail · toque para apelidar",
+                                fontSize = 11.sp,
+                                color = AdminColors.muted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             Box(Modifier.size(7.dp).clip(CircleShape).background(if (isRecent) AdminColors.ok else AdminColors.muted))
                             Text(seenText, fontSize = 12.sp, color = if (isRecent) AdminColors.ok else AdminColors.muted, fontWeight = FontWeight.Medium)
