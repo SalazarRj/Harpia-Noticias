@@ -144,7 +144,7 @@ fun ArticleReaderScreen(
         val start = idx.coerceIn(0, speechChunks.lastIndex)
         engine.stop()
         selectBestGoogleVoice(engine, gender)
-        engine.setPitch(if (gender == "male") 0.94f else 1.0f)
+        engine.setPitch(1.0f)
         engine.setSpeechRate(rate)
         usingNeural = false
         speaking = true
@@ -152,7 +152,7 @@ fun ArticleReaderScreen(
         currentChunk = start
         for (i in start until speechChunks.size) {
             val mode = if (i == start) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
-            engine.speak(speechChunks[i], mode, null, "chunk_$i")
+            engine.speak(formatTextForSpeech(speechChunks[i]), mode, null, "chunk_$i")
             if (i < speechChunks.lastIndex) {
                 engine.playSilentUtterance(320L, TextToSpeech.QUEUE_ADD, "pause_$i")
             }
@@ -163,6 +163,10 @@ fun ArticleReaderScreen(
         if (speechChunks.isEmpty()) return
         val start = idx.coerceIn(0, speechChunks.lastIndex)
         stopSpeech(false)
+        if (Store.preferredVoiceName.value.isNotBlank()) {
+            speakLocalFrom(start, rate, gender)
+            return
+        }
         showAudioBar = true
         speaking = true
         currentChunk = start

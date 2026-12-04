@@ -43,6 +43,13 @@ data class AlertHistoryItem(
     val read: Boolean = false,
 )
 
+data class CopilotArchiveItem(
+    val id: String,
+    val message: String,
+    val link: String = "",
+    val savedAt: Long = System.currentTimeMillis(),
+)
+
 /** Preferências locais: servidor, salvos, tópicos, moedas, alertas e times favoritos. */
 object Store {
     private lateinit var prefs: SharedPreferences
@@ -176,6 +183,8 @@ object Store {
     val copilotWindowDays = mutableStateOf(30)
     val copilotVisible = mutableStateOf(true)
     val copilotVoiceAlerts = mutableStateOf(false)
+    val copilotDismissedIds = mutableStateOf<Set<String>>(emptySet())
+    val copilotArchivedItems = mutableStateListOf<CopilotArchiveItem>()
 
     fun init(context: Context) {
         if (::prefs.isInitialized) return
@@ -199,6 +208,22 @@ object Store {
         copilotWindowDays.value = if (savedWin in listOf(7, 15, 30, 90)) savedWin else 30
         copilotVisible.value = prefs.getBoolean("copilot_visible", true)
         copilotVoiceAlerts.value = prefs.getBoolean("copilot_voice_alerts", false)
+        copilotDismissedIds.value = prefs.getStringSet("copilot_dismissed", emptySet())?.toSet().orEmpty()
+        copilotArchivedItems.clear()
+        runCatching {
+            val arr = JSONArray(prefs.getString("copilot_archived", "[]"))
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                copilotArchivedItems.add(
+                    CopilotArchiveItem(
+                        id = o.optString("id"),
+                        message = o.optString("message"),
+                        link = o.optString("link"),
+                        savedAt = o.optLong("saved_at", 0L),
+                    )
+                )
+            }
+        }
         topics.value = prefs.getStringSet("topics", null)?.toSet() ?: ALL_TOPICS.toSet()
         notificationsOn.value = prefs.getBoolean("notifications_on", true)
         selectedQuotes.value = prefs.getStringSet("selected_quotes", null)?.toSet() ?: DEFAULT_QUOTES
@@ -425,6 +450,48 @@ object Store {
         prefs.edit().putBoolean("copilot_voice_alerts", on).apply()
     }
 
+    private fun persistCopilotArchived() {
+        val arr = JSONArray()
+        copilotArchivedItems.take(40).forEach { it ->
+            arr.put(JSONObject().put("id", it.id).put("message", it.message).put("link", it.link).put("saved_at", it.savedAt))
+        }
+        prefs.edit().putString("copilot_archived", arr.toString()).apply()
+    }
+
+    fun dismissCopilotInsight(id: String) {
+        if (id.isBlank()) return
+        val next = (copilotDismissedIds.value + id).toList().takeLast(80).toSet()
+        copilotDismissedIds.value = next
+        prefs.edit().putStringSet("copilot_dismissed", next).apply()
+    }
+
+    fun archiveCopilotInsight(id: String, message: String, link: String = "") {
+        if (id.isBlank()) return
+        dismissCopilotInsight(id)
+        copilotArchivedItems.removeAll { it.id == id }
+        copilotArchivedItems.add(0, CopilotArchiveItem(id = id, message = message, link = link))
+        while (copilotArchivedItems.size > 40) copilotArchivedItems.removeAt(copilotArchivedItems.lastIndex)
+        persistCopilotArchived()
+    }
+
+    fun restoreArchivedCopilot(id: String) {
+        copilotArchivedItems.removeAll { it.id == id }
+        persistCopilotArchived()
+        val next = copilotDismissedIds.value - id
+        copilotDismissedIds.value = next
+        prefs.edit().putStringSet("copilot_dismissed", next).apply()
+    }
+
+    fun removeArchivedCopilot(id: String) {
+        copilotArchivedItems.removeAll { it.id == id }
+        persistCopilotArchived()
+    }
+
+    fun clearArchivedCopilot() {
+        copilotArchivedItems.clear()
+        prefs.edit().remove("copilot_archived").apply()
+    }
+
     fun saveProSession(token: String, email: String, expiresAt: Long, plan: String = "pro") {
         isPro.value = true
         proEmail.value = email
@@ -507,6 +574,8 @@ object Store {
         copilotWindowDays.value = 30
         copilotVisible.value = true
         copilotVoiceAlerts.value = false
+        copilotDismissedIds.value = emptySet()
+        copilotArchivedItems.clear()
         AppUpdater.cleanupOldApks(appCtx)
 
         saved.clear()
@@ -919,7 +988,7 @@ object Store {
 
     fun setPreferredVoiceName(name: String) {
         preferredVoiceName.value = name.trim()
-        prefs.edit().putString("tts_voice_name", name.trim()).apply()
+        prefs.edit().putString("tts_voice_name", preferredVoiceName.value).commit()
     }
 
     fun hasSportsInterest(): Boolean = "Esportes" in userInterests.value

@@ -301,30 +301,102 @@ fun DailyAudioScreen(lat: Double?, lon: Double?, onBack: () -> Unit, onPro: () -
         downloaded = texts.count { NarrationPlayer.cached(context, it, voice) != null }
     }
 
+    fun splitSentencesWithRanges(text: String): List<IntRange> {
+        val out = mutableListOf<IntRange>()
+        var start = 0
+        var i = 0
+        while (i < text.length) {
+            val ch = text[i]
+            val isEnd = (ch == '.' || ch == '!' || ch == '?') && (i + 1 >= text.length || text[i + 1].isWhitespace())
+            if (isEnd) {
+                var end = i + 1
+                while (end < text.length && (text[end] == '.' || text[end] == '!' || text[end] == '?')) end++
+                while (start < end && text[start].isWhitespace()) start++
+                if (end > start) out += start until end
+                start = end
+                i = end
+            } else {
+                i++
+            }
+        }
+        while (start < text.length && text[start].isWhitespace()) start++
+        if (start < text.length) out += start until text.length
+        return out
+    }
+
     suspend fun speakLocal(fullText: String, id: String, startOffset: Int = 0) {
+        var waited = 0
+        while ((!ttsReady || tts == null) && waited < 2000) {
+            kotlinx.coroutines.delay(100)
+            waited += 100
+        }
         val engine = tts ?: return
         if (!ttsReady) return
         val clean = sanitizeForTts(fullText)
         if (clean.isBlank()) return
-        val safeOffset = startOffset.coerceIn(0, (clean.length - 1).coerceAtLeast(0))
-        val slice = if (safeOffset > 0 && safeOffset < clean.length) clean.substring(safeOffset).trimStart() else clean
-        if (slice.isBlank()) return
-        val actualOffset = clean.length - slice.length
-        utteranceBaseOffsets[id] = actualOffset
-        activeUtteranceId.set(id)
-        spokenStart = actualOffset
-        spokenEnd = actualOffset
-        val d = CompletableDeferred<Unit>()
-        waits[id] = d
-        applySavedOrBestVoice(engine)
-        engine.setSpeechRate(Store.audioSpeed.value)
-        val status = engine.speak(slice, TextToSpeech.QUEUE_FLUSH, null, id)
-        if (status != TextToSpeech.SUCCESS) {
-            utteranceBaseOffsets.remove(id)
-            waits.remove(id)
-            return
+        val sentences = splitSentencesWithRanges(clean)
+        if (sentences.isEmpty()) return
+        val startSentIdx = sentences.indexOfFirst { it.last >= startOffset }.coerceAtLeast(0)
+        val chosenVoice = applySavedOrBestVoice(engine)
+        val isOnlineVoice = chosenVoice?.isNetworkConnectionRequired == true
+
+        for (sIdx in startSentIdx until sentences.size) {
+            val range = sentences[sIdx]
+            val rawSentence = clean.substring(range.first, range.last + 1)
+            val speechSentence = formatTextForSpeech(rawSentence)
+            if (speechSentence.isBlank()) continue
+
+            val subId = "${id}_s$sIdx"
+            val d = CompletableDeferred<Unit>()
+            waits[subId] = d
+            val spd = Store.audioSpeed.value.coerceIn(0.75f, 2.0f)
+            engine.setSpeechRate(spd)
+
+            // Em vozes online do Google (ou quando data expandiu o texto falado), sincronizamos
+            // palavra a palavra dentro dos limites exatos da frase ativa para nunca desalinhar!
+            val usePacedTicker = isOnlineVoice || speechSentence.length != rawSentence.length
+            if (usePacedTicker) {
+                activeUtteranceId.set("")
+                spokenStart = range.first
+                spokenEnd = (range.first + 1).coerceAtMost(range.last + 1)
+            } else {
+                utteranceBaseOffsets[subId] = range.first
+                activeUtteranceId.set(subId)
+                spokenStart = range.first
+                spokenEnd = range.first
+            }
+
+            val status = engine.speak(speechSentence, TextToSpeech.QUEUE_FLUSH, null, subId)
+            if (status != TextToSpeech.SUCCESS) {
+                utteranceBaseOffsets.remove(subId)
+                waits.remove(subId)
+                continue
+            }
+
+            if (usePacedTicker) {
+                val words = Regex("""\S+""").findAll(rawSentence).map { (range.first + it.range.first)..(range.first + it.range.last + 1) }.toList()
+                val estDurationMs = ((speechSentence.length / (13.8f * spd)) * 1000f).toLong().coerceAtLeast(600L)
+                val ticker = scope.launch {
+                    if (words.isEmpty()) return@launch
+                    val perWordMs = (estDurationMs / words.size).coerceIn(110L, 650L)
+                    for (wr in words) {
+                        if (d.isCompleted) break
+                        spokenStart = wr.first
+                        spokenEnd = wr.last
+                        kotlinx.coroutines.delay(perWordMs)
+                    }
+                }
+                try {
+                    d.await()
+                } finally {
+                    ticker.cancel()
+                }
+                spokenStart = range.first
+                spokenEnd = range.last + 1
+            } else {
+                d.await()
+            }
         }
-        d.await()
     }
 
     fun stop(resetPosition: Boolean = false) {
@@ -370,8 +442,8 @@ fun DailyAudioScreen(lat: Double?, lon: Double?, onBack: () -> Unit, onPro: () -
     fun playFrom(start: Int, initialOffset: Int = 0) {
         stop(resetPosition = false)
         if (texts.isEmpty()) return
-        if (initialOffset > 0) {
-            // Retomando no meio de um bloco no TTS local
+        if (initialOffset > 0 || Store.preferredVoiceName.value.isNotBlank()) {
+            // Usa diretamente a voz salva do celular (sem delay de fallback)
             playLocalFrom(start, initialOffset)
             return
         }

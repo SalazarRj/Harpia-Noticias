@@ -43,6 +43,51 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.harpia.noticias.data.Store
 
+private val PT_MONTHS = arrayOf(
+    "", "janeiro", "fevereiro", "março", "abril", "maio", "junho",
+    "julho", "agosto", "setembro", "outubro", "novembro", "dezembro",
+)
+
+private val FULL_DATE_RE = Regex("""(\()?((?<![/\d])\d{1,2})/(\d{1,2})/(\d{4}|\d{2})(?![/\d])(\))?""")
+private val SHORT_DATE_RE = Regex("""(\()?((?<![/\d])\d{1,2})/(\d{1,2})(?![/\d])(\))?""")
+
+/**
+ * v0.44 — Prepara texto para fala natural no TTS em português:
+ * converte datas como (3/12) ou 03/12/2026 em "3 de dezembro" (evitando ler "3 doze avos").
+ */
+fun formatTextForSpeech(raw: String): String {
+    if (raw.isBlank()) return ""
+    var out = raw
+    out = FULL_DATE_RE.replace(out) { m ->
+        val openP = m.groupValues[1]
+        val d = m.groupValues[2].toIntOrNull() ?: return@replace m.value
+        val mo = m.groupValues[3].toIntOrNull() ?: return@replace m.value
+        val yRaw = m.groupValues[4]
+        val closeP = m.groupValues[5]
+        if (d in 1..31 && mo in 1..12) {
+            val y = if (yRaw.length == 2) "20$yRaw" else yRaw
+            val dayStr = if (d == 1) "primeiro" else d.toString()
+            val body = "$dayStr de ${PT_MONTHS[mo]} de $y"
+            if (openP == "(" && closeP == ")") body else "$openP$body$closeP"
+        } else m.value
+    }
+    out = SHORT_DATE_RE.replace(out) { m ->
+        val openP = m.groupValues[1]
+        val d = m.groupValues[2].toIntOrNull() ?: return@replace m.value
+        val mo = m.groupValues[3].toIntOrNull() ?: return@replace m.value
+        val closeP = m.groupValues[4]
+        if (d in 1..31 && mo in 1..12) {
+            val dayStr = if (d == 1) "primeiro" else d.toString()
+            val body = "$dayStr de ${PT_MONTHS[mo]}"
+            if (openP == "(" && closeP == ")") body else "$openP$body$closeP"
+        } else m.value
+    }
+    return out
+        .replace(Regex("""\s+([.,!?;:])"""), "$1")
+        .replace(Regex("""\s+"""), " ")
+        .trim()
+}
+
 /** Lista vozes instaladas no aparelho para o idioma atual, ordenadas das mais naturais primeiro. */
 fun listDeviceVoices(engine: TextToSpeech?): List<Voice> {
     if (engine == null) return emptyList()
@@ -134,7 +179,7 @@ fun VoicePickerDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    tl("Toque em ▶ para ouvir uma prévia e escolha sua voz favorita. Ela fica salva automaticamente."),
+                    tl("Toque em uma voz ou em ▶ para ouvir e salvar. A voz escolhida vale para todo o app (áudio diário, matérias e Copiloto)."),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -176,11 +221,12 @@ fun VoicePickerDialog(
                                     }
                                     IconButton(
                                         onClick = {
+                                            Store.setPreferredVoiceName(v.name)
                                             runCatching {
                                                 tts?.stop()
                                                 tts?.voice = v
-                                                tts?.setSpeechRate(1.0f)
-                                                tts?.speak("Olá! Esta é a voz escolhida para ler suas notícias no Harpia.", TextToSpeech.QUEUE_FLUSH, null, "preview_${v.name}")
+                                                tts?.setSpeechRate(Store.audioSpeed.value)
+                                                tts?.speak("Olá! Esta é a voz escolhida para todo o app Harpia.", TextToSpeech.QUEUE_FLUSH, null, "preview_${v.name}")
                                             }
                                         },
                                         modifier = Modifier.size(34.dp),

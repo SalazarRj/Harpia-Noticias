@@ -86,9 +86,21 @@ fun ProScreen(onBack: () -> Unit) {
 
     DisposableEffect(context) {
         var engine: TextToSpeech? = null
-        engine = TextToSpeech(context.applicationContext) { st ->
-            if (st == TextToSpeech.SUCCESS) engine?.language = Locale("pt", "BR")
+        val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+        val listener = TextToSpeech.OnInitListener { st ->
+            if (st == TextToSpeech.SUCCESS) {
+                engine?.language = I18n.ttsLocale()
+                applySavedOrBestVoice(engine)
+                engine?.setOnUtteranceProgressListener(object : android.speech.tts.UtteranceProgressListener() {
+                    override fun onStart(utteranceId: String?) {}
+                    override fun onDone(utteranceId: String?) { mainHandler.post { speakingPostId = -1L } }
+                    @Deprecated("Deprecated in Java")
+                    override fun onError(utteranceId: String?) { mainHandler.post { speakingPostId = -1L } }
+                })
+            }
         }
+        engine = runCatching { TextToSpeech(context.applicationContext, listener, "com.google.android.tts") }
+            .getOrElse { TextToSpeech(context.applicationContext, listener) }
         tts = engine
         onDispose {
             engine.stop()
@@ -393,7 +405,9 @@ fun ProScreen(onBack: () -> Unit) {
                                             tts?.stop()
                                             speakingPostId = -1L
                                         } else {
-                                            tts?.speak("${p.title}. ${p.body}", TextToSpeech.QUEUE_FLUSH, null, "pro_${p.id}")
+                                            applySavedOrBestVoice(tts)
+                                            tts?.setSpeechRate(Store.audioSpeed.value)
+                                            tts?.speak(formatTextForSpeech("${p.title}. ${p.body}"), TextToSpeech.QUEUE_FLUSH, null, "pro_${p.id}")
                                             speakingPostId = p.id
                                         }
                                     }) {

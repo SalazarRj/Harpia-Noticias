@@ -29,8 +29,11 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.VolumeOff
 import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.Article
 import androidx.compose.material.icons.outlined.Cloud
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.SportsSoccer
 import androidx.compose.material.icons.outlined.TrendingUp
 import androidx.compose.material3.CircularProgressIndicator
@@ -85,6 +88,7 @@ private data class CopilotInsight(
     val icon: ImageVector,
     val accent: Color,
     val message: String,
+    val link: String = "",
     val primaryLabel: String,
     val onPrimary: () -> Unit,
     val secondaryLabel: String? = null,
@@ -136,19 +140,33 @@ fun CopilotFab(
 
 fun countProactiveInsights(home: HomeData?, finance: FinanceData?): Int {
     if (!Store.isVip()) return 0
+    val dismissed = Store.copilotDismissedIds.value
+    val readLinks = Store.readLinks.value
     var cnt = 0
     val prices = mutableMapOf<String, Double>()
     finance?.quotes?.forEach { prices[it.symbol.uppercase()] = it.value }
     finance?.movers?.forEach { prices[it.symbol.uppercase()] = it.value }
-    if (Store.priceAlerts.any { al ->
-            val p = prices[al.symbol.uppercase()] ?: return@any false
-            al.enabled && (if (al.isBuyBelow) p <= al.targetPrice * 1.015 else p >= al.targetPrice * 0.985)
-        }
-    ) cnt++
+    val hitAlert = Store.priceAlerts.firstOrNull { al ->
+        val p = prices[al.symbol.uppercase()] ?: return@firstOrNull false
+        al.enabled && (if (al.isBuyBelow) p <= al.targetPrice * 1.015 else p >= al.targetPrice * 0.985)
+    }
+    if (hitAlert != null && "fin_alert_${hitAlert.id}" !in dismissed) cnt++
+    val watchedTerms = buildList {
+        Store.priceAlerts.forEach { add(it.symbol); add(it.name) }
+        add("Dólar"); add("Petrobras"); add("PETR4"); add("Vale"); add("VALE3"); add("Bitcoin")
+    }.map { it.trim() }.filter { it.length >= 3 }.distinct()
+    val allArticles = (finance?.news.orEmpty() + home?.featured.orEmpty() + home?.latest.orEmpty()).distinctBy { it.link }
+    val matchedArticle = allArticles.firstOrNull { art ->
+        art.link !in readLinks && "fin_news_${art.link.hashCode()}" !in dismissed &&
+            watchedTerms.any { term -> art.title.contains(term, ignoreCase = true) }
+    }
+    if (matchedArticle != null) cnt++
     val w = home?.weather
     val rainSoon = w?.hourly?.take(3)?.maxOfOrNull { it.rain } ?: 0
-    if (w?.alert != null || rainSoon >= 70) cnt++
-    if (Store.favoriteTeams.value.isNotEmpty()) cnt++
+    val wKey = "weather_${w?.city.orEmpty()}_${w?.alert?.title ?: rainSoon}"
+    if ((w?.alert != null || rainSoon >= 70) && wKey !in dismissed) cnt++
+    val favTeam = Store.favoriteTeams.value.firstOrNull()
+    if (!favTeam.isNullOrBlank() && "team_$favTeam" !in dismissed) cnt++
     return cnt
 }
 
@@ -182,6 +200,7 @@ fun CopilotSheetDialog(
     var asking by remember { mutableStateOf(false) }
     var aiAnswer by remember { mutableStateOf("") }
     var aiError by remember { mutableStateOf("") }
+    var showArchived by remember { mutableStateOf(false) }
 
     val apiRange = when (windowDays) {
         7 -> "7d"
@@ -197,37 +216,54 @@ fun CopilotSheetDialog(
     }
 
     // TTS opcional para falar a saudação/meta quando aberto via notificação do Copiloto
+    val mainHandler = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
     var ttsEngine by remember { mutableStateOf<TextToSpeech?>(null) }
+    var ttsReady by remember { mutableStateOf(false) }
     var ttsDisposed by remember { mutableStateOf(false) }
+    var didSpeakOnOpen by remember { mutableStateOf(false) }
     DisposableEffect(Unit) {
         onDispose {
             ttsDisposed = true
+            ttsReady = false
             runCatching { ttsEngine?.stop(); ttsEngine?.shutdown() }
             ttsEngine = null
         }
     }
 
     fun speakText(msg: String) {
-        if (msg.isBlank() || ttsDisposed) return
+        val spoken = formatTextForSpeech(msg)
+        if (spoken.isBlank() || ttsDisposed) return
         runCatching {
             val existing = ttsEngine
-            if (existing != null) {
-                existing.speak(msg, TextToSpeech.QUEUE_FLUSH, null, "copilot_msg")
-            } else {
+            if (existing != null && ttsReady) {
+                applySavedOrBestVoice(existing)
+                existing.setSpeechRate(Store.audioSpeed.value)
+                existing.speak(spoken, TextToSpeech.QUEUE_FLUSH, null, "copilot_msg")
+            } else if (existing == null) {
                 var eng: TextToSpeech? = null
-                eng = TextToSpeech(context.applicationContext) { st ->
+                val listener = TextToSpeech.OnInitListener { st ->
                     if (ttsDisposed) {
                         runCatching { eng?.stop(); eng?.shutdown() }
-                        return@TextToSpeech
+                        return@OnInitListener
                     }
                     if (st == TextToSpeech.SUCCESS) {
                         eng?.language = I18n.ttsLocale()
-                        eng?.speak(msg, TextToSpeech.QUEUE_FLUSH, null, "copilot_msg")
+                        applySavedOrBestVoice(eng)
+                        eng?.setSpeechRate(Store.audioSpeed.value)
+                        mainHandler.post { if (!ttsDisposed) ttsReady = true }
+                        eng?.speak(spoken, TextToSpeech.QUEUE_FLUSH, null, "copilot_msg")
                     } else {
                         runCatching { eng?.shutdown() }
-                        if (ttsEngine === eng) ttsEngine = null
+                        mainHandler.post {
+                            if (ttsEngine === eng) {
+                                ttsEngine = null
+                                ttsReady = false
+                            }
+                        }
                     }
                 }
+                eng = runCatching { TextToSpeech(context.applicationContext, listener, "com.google.android.tts") }
+                    .getOrElse { TextToSpeech(context.applicationContext, listener) }
                 ttsEngine = eng
             }
         }
@@ -300,7 +336,7 @@ fun CopilotSheetDialog(
             val kind = if (hitAlert.isBuyBelow) "meta de compra" else "meta de venda"
             val lowExtra = if (hitAlert.symbol.equals("USD", true) && usdNearLow) " e perto da mínima dos últimos $windowDays dias" else ""
             insights += CopilotInsight(
-                id = "fin_alert",
+                id = "fin_alert_${hitAlert.id}",
                 icon = Icons.Outlined.TrendingUp,
                 accent = colors.up,
                 message = "${hitAlert.name} (${hitAlert.symbol}) a R$ $fmt — atingiu sua $kind$lowExtra.",
@@ -328,18 +364,27 @@ fun CopilotSheetDialog(
             Store.priceAlerts.forEach { add(it.symbol); add(it.name) }
             add("Dólar"); add("Petrobras"); add("PETR4"); add("Vale"); add("VALE3"); add("Bitcoin")
         }.map { it.trim() }.filter { it.length >= 3 }.distinct()
+        val dismissedNow = Store.copilotDismissedIds.value
+        val readLinksNow = Store.readLinks.value
         val allArticles = (finance?.news.orEmpty() + home?.featured.orEmpty() + home?.latest.orEmpty()).distinctBy { it.link }
         val matchedArticle = allArticles.firstOrNull { art ->
-            watchedTerms.any { term -> art.title.contains(term, ignoreCase = true) }
+            art.link !in readLinksNow &&
+                "fin_news_${art.link.hashCode()}" !in dismissedNow &&
+                watchedTerms.any { term -> art.title.contains(term, ignoreCase = true) }
         }
         if (matchedArticle != null) {
             insights += CopilotInsight(
-                id = "fin_news",
+                id = "fin_news_${matchedArticle.link.hashCode()}",
                 icon = Icons.Outlined.Article,
                 accent = MaterialTheme.colorScheme.primary,
                 message = "Notícia relevante para o seu radar: \"${matchedArticle.title}\"",
+                link = matchedArticle.link,
                 primaryLabel = "Ler agora",
-                onPrimary = { onDismiss(); onOpenArticle(matchedArticle) },
+                onPrimary = {
+                    Store.markArticleOpened(matchedArticle)
+                    onDismiss()
+                    onOpenArticle(matchedArticle)
+                },
                 secondaryLabel = "Resumir em 15s",
                 onSecondary = { askCopilot("Resuma em 2 frases diretas a notícia: ${matchedArticle.title}") },
             )
@@ -348,12 +393,13 @@ fun CopilotSheetDialog(
         // 3) Clima & Radar
         val w = home?.weather
         val rainSoon = w?.hourly?.take(3)?.maxOfOrNull { it.rain } ?: 0
+        val wKey = "weather_${w?.city.orEmpty()}_${w?.alert?.title ?: rainSoon}"
         if (w != null && (w.alert != null || rainSoon >= 70)) {
             val city = w.city.ifBlank { Store.manualCity.value.ifBlank { "sua região" } }
             val msg = if (w.alert != null) "${w.alert.title} em $city: ${w.alert.message}"
             else "Chance de $rainSoon% de chuva em $city nas próximas horas."
             insights += CopilotInsight(
-                id = "weather",
+                id = wKey,
                 icon = Icons.Outlined.Cloud,
                 accent = Color(0xFFF59E0B),
                 message = msg,
@@ -366,7 +412,7 @@ fun CopilotSheetDialog(
         val favTeam = Store.favoriteTeams.value.firstOrNull()
         if (!favTeam.isNullOrBlank()) {
             insights += CopilotInsight(
-                id = "team",
+                id = "team_$favTeam",
                 icon = Icons.Outlined.SportsSoccer,
                 accent = colors.up,
                 message = "Acompanhe próximos jogos, transmissão e placar ao vivo do $favTeam.",
@@ -374,10 +420,14 @@ fun CopilotSheetDialog(
                 onPrimary = { onDismiss(); onOpenMyTeam() },
             )
         }
+
+        val dismissedIds = Store.copilotDismissedIds.value
+        insights.removeAll { it.id in dismissedIds }
     }
 
-    LaunchedEffect(speakOnOpen, isVip, voiceOn, insights.size) {
-        if (isVip && speakOnOpen && voiceOn && insights.isNotEmpty()) {
+    LaunchedEffect(speakOnOpen, isVip, voiceOn) {
+        if (isVip && speakOnOpen && voiceOn && !didSpeakOnOpen && insights.isNotEmpty()) {
+            didSpeakOnOpen = true
             val greet = if (Store.userName.value.isNotBlank()) "Oi, ${Store.userName.value}! " else "Oi! "
             speakText(greet + insights.first().message)
         }
@@ -517,13 +567,18 @@ fun CopilotSheetDialog(
                             }
                         }
                     } else {
-                        // Seletor de janela histórica configurável (7d · 15d · 30d padrão · 90d)
-                        Row(
+                        // Seletor de janela histórica configurável (7d · 15d · 30d padrão · 90d) + Arquivados
+                        FlowRow(
                             Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            Text("Mínima/máxima:", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(
+                                "Mínima/máxima:",
+                                fontSize = 11.sp,
+                                color = textSec,
+                                modifier = Modifier.align(Alignment.CenterVertically),
+                            )
                             listOf(7, 15, 30, 90).forEach { days ->
                                 val sel = windowDays == days
                                 Surface(
@@ -537,6 +592,22 @@ fun CopilotSheetDialog(
                                         fontSize = 11.sp,
                                         fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
                                         color = if (sel) accentBlue else textSec,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                    )
+                                }
+                            }
+                            if (Store.copilotArchivedItems.isNotEmpty()) {
+                                Surface(
+                                    onClick = { showArchived = !showArchived },
+                                    shape = RoundedCornerShape(50),
+                                    color = if (showArchived) accentBlue.copy(alpha = 0.22f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                                    border = BorderStroke(1.dp, if (showArchived) accentBlue else subtleBorder),
+                                ) {
+                                    Text(
+                                        if (showArchived) "Ativos" else "Arquivados (${Store.copilotArchivedItems.size})",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (showArchived) accentBlue else textPri,
                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                                     )
                                 }
@@ -577,7 +648,55 @@ fun CopilotSheetDialog(
                                 }
                             }
 
-                            if (insights.isEmpty()) {
+                            if (showArchived) {
+                                val archived = Store.copilotArchivedItems.toList()
+                                if (archived.isEmpty()) {
+                                    Text("Nenhum aviso arquivado.", fontSize = 13.sp, color = textSec, modifier = Modifier.padding(14.dp))
+                                } else {
+                                    archived.forEach { item ->
+                                        Surface(
+                                            shape = RoundedCornerShape(16.dp),
+                                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                                            border = BorderStroke(1.dp, subtleBorder),
+                                            modifier = Modifier.fillMaxWidth(),
+                                        ) {
+                                            Column(Modifier.padding(13.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                Text(item.message, fontSize = 13.sp, lineHeight = 18.sp, color = textPri)
+                                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                    Surface(
+                                                        onClick = {
+                                                            Store.restoreArchivedCopilot(item.id)
+                                                            if (Store.copilotArchivedItems.isEmpty()) showArchived = false
+                                                        },
+                                                        shape = RoundedCornerShape(50),
+                                                        color = accentBlue.copy(alpha = 0.18f),
+                                                        border = BorderStroke(1.dp, accentBlue.copy(alpha = 0.55f)),
+                                                    ) {
+                                                        Row(Modifier.padding(horizontal = 11.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                            Icon(Icons.Outlined.Restore, null, tint = accentBlue, modifier = Modifier.size(14.dp))
+                                                            Text("Restaurar", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = accentBlue)
+                                                        }
+                                                    }
+                                                    Surface(
+                                                        onClick = {
+                                                            Store.removeArchivedCopilot(item.id)
+                                                            if (Store.copilotArchivedItems.isEmpty()) showArchived = false
+                                                        },
+                                                        shape = RoundedCornerShape(50),
+                                                        color = Color.Transparent,
+                                                        border = BorderStroke(1.dp, subtleBorder),
+                                                    ) {
+                                                        Row(Modifier.padding(horizontal = 11.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                            Icon(Icons.Outlined.DeleteOutline, null, tint = textSec, modifier = Modifier.size(14.dp))
+                                                            Text("Apagar", fontSize = 11.sp, color = textSec)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            } else if (insights.isEmpty()) {
                                 Surface(
                                     shape = RoundedCornerShape(16.dp),
                                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
@@ -585,9 +704,9 @@ fun CopilotSheetDialog(
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {
                                     Text(
-                                        "Tudo tranquilo por aqui, $userName. Crie alertas de preço em Finanças ou escolha seu time para receber avisos proativos.",
+                                        "Tudo tranquilo por aqui, $userName. Sem avisos pendentes agora — crie alertas em Finanças ou pergunte algo abaixo.",
                                         fontSize = 13.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        color = textSec,
                                         modifier = Modifier.padding(14.dp),
                                     )
                                 }
@@ -600,15 +719,27 @@ fun CopilotSheetDialog(
                                         modifier = Modifier.fillMaxWidth(),
                                     ) {
                                         Column(Modifier.padding(13.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                            Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                                 Icon(ins.icon, null, tint = ins.accent, modifier = Modifier.size(18.dp).padding(top = 2.dp))
                                                 Text(
                                                     ins.message,
                                                     fontSize = 13.sp,
                                                     lineHeight = 18.sp,
-                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    color = textPri,
                                                     modifier = Modifier.weight(1f),
                                                 )
+                                                IconButton(
+                                                    onClick = { Store.archiveCopilotInsight(ins.id, ins.message, ins.link) },
+                                                    modifier = Modifier.size(26.dp),
+                                                ) {
+                                                    Icon(Icons.Outlined.Archive, "Arquivar aviso", tint = textSec, modifier = Modifier.size(16.dp))
+                                                }
+                                                IconButton(
+                                                    onClick = { Store.dismissCopilotInsight(ins.id) },
+                                                    modifier = Modifier.size(26.dp),
+                                                ) {
+                                                    Icon(Icons.Filled.Close, "Apagar aviso", tint = textSec, modifier = Modifier.size(16.dp))
+                                                }
                                             }
                                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                                 Surface(

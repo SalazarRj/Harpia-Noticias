@@ -4,7 +4,7 @@
 
 import { parseFeed } from "./rss.js";
 
-const VERSION = "0.43";
+const VERSION = "0.44";
 const CATEGORIES = ["Brasil", "Economia", "Mercados", "Futebol", "F1", "Esportes", "Mundo", "Tecnologia", "Novelas & TV", "Cinema", "Entretenimento", "Games", "Ciência & Saúde", "Carros", "Música", "Astronomia", "Viagens", "Gastronomia", "Agro", "Carreira", "Geral"];
 const SPORT_CATEGORIES = ["Futebol", "F1", "Esportes"];
 const FINANCE_CATEGORIES = ["Economia", "Mercados"];
@@ -2153,9 +2153,13 @@ function cleanSpokenText(s) {
   return stripHtml(s)
     .replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{2300}-\u{23FF}\u{2B00}-\u{2BFF}\u{FE0E}\u{FE0F}\u{200D}]+/gu, " ")
     .replace(/[•▪▸►▶★☆✦✧◆◇○●■□▲△▼▽|¦~^_]+/g, " ")
+    // v0.44 — Remove legendas/créditos de foto e agência sem apagar texto real da matéria
+    .replace(/^[^.!?]{0,120}\b(?:REUTERS|AFP|AP Photo|Getty Images|EFE)\/[^.!?]{0,100}?\/(?:Ilustra[çc][ãa]o|Arquivo|File Photo)\b/g, "")
+    .replace(/\b(?:REUTERS|AFP|AP Photo|Getty Images|EFE)\/[A-ZÀ-ÿ][a-zà-ÿ]+(?:\s+[A-ZÀ-ÿ][a-zà-ÿ]+){0,2}(?:\/(?:Ilustra[çc][ãa]o|Arquivo|File Photo))?(?:\s+e\s+(?:REUTERS|AFP)\/[A-ZÀ-ÿ][a-zà-ÿ]+(?:\s+[A-ZÀ-ÿ][a-zà-ÿ]+){0,2}(?:\/(?:Ilustra[çc][ãa]o|Arquivo|File Photo))?)?/g, "")
+    .replace(/\b(?:Foto|Cr[ée]dito|Imagem|Reprodu[çc][ãa]o|Divulga[çc][ãa]o)\s*:\s*(?:[A-ZÀ-ÿ][^\s.,;!?\n]*(?:\s+(?:da|de|do|dos|das|e|[A-ZÀ-ÿ][^\s.,;!?\n]*)){0,5})\.?/g, "")
     .replace(/\b(?:NOT[ÍI]CIA|V[ÍI]DEO|FOTO|V[ÍI]DEOS)\s*:\s*/gi, "")
     .replace(/(?<!\d)\s*[—–]\s*(?!\d)/g, ", ")
-    .replace(/^[,;:\s]+/, "")
+    .replace(/^[.,;:\s\/]+/, "")
     .replace(/\s+([.,!?;:])/g, "$1")
     .replace(/\.{4,}/g, "...")
     .replace(/([,!?;:])\1+/g, "$1")
@@ -2163,19 +2167,25 @@ function cleanSpokenText(s) {
     .trim();
 }
 
+const DANGLING_END_WORDS = /\s+(?:apenas|somente|para|com|sem|de|do|da|dos|das|em|no|na|nos|nas|que|e|ou|por|pelo|pela|pelos|pelas|mas|entre|sobre|como|um|uma|uns|umas|ao|aos|[àa]|[àa]s|se|tamb[ée]m|ainda|j[áa]|mais|menos|muito|onde|quando|quem|cujo|cuja)$/i;
+
 function smartTruncate(text, max = 320) {
   const t = String(text || "").trim();
-  if (t.length <= max) return t;
+  if (t.length <= max) {
+    if (/[.!?]$/.test(t) && !t.endsWith("...")) return t;
+    let base = t.replace(/\.{3,}$/, "").replace(/[,;:\-—–\s]+$/, "").trim();
+    for (let k = 0; k < 3 && DANGLING_END_WORDS.test(base); k++) base = base.replace(DANGLING_END_WORDS, "").trim();
+    return base ? (/[.!?]$/.test(base) ? base : `${base}.`) : t;
+  }
   const probe = t.slice(0, max + 1);
-  // Tenta fechar no final de uma frase completa dentro do limite
   const sentEnd = Math.max(probe.lastIndexOf(". "), probe.lastIndexOf("! "), probe.lastIndexOf("? "));
-  if (sentEnd >= Math.floor(max * 0.45) && sentEnd + 1 <= max) {
+  if (sentEnd >= Math.floor(max * 0.35) && sentEnd + 1 <= max) {
     return probe.slice(0, sentEnd + 1).trim();
   }
-  // Nunca corta no meio da palavra: recua até o último espaço
   const sp = probe.lastIndexOf(" ");
-  const cut = (sp > 0 ? probe.slice(0, sp) : t.slice(0, max)).replace(/[,;:\-—–\s]+$/, "").trim();
-  return /[.!?]$/.test(cut) ? cut : cut + "...";
+  let cut = (sp > 0 ? probe.slice(0, sp) : t.slice(0, max)).replace(/[,;:\-—–\s]+$/, "").trim();
+  for (let k = 0; k < 3 && DANGLING_END_WORDS.test(cut); k++) cut = cut.replace(DANGLING_END_WORDS, "").trim();
+  return /[.!?]$/.test(cut) ? cut : `${cut}.`;
 }
 
 function firstSentences(text, n = 2, max = 320) {
