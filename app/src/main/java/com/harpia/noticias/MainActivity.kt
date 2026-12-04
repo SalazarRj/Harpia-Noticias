@@ -474,7 +474,8 @@ private fun NewsRoot(deepIntent: Intent?, onDeepIntentConsumed: () -> Unit) {
                     Store.markArticleOpened(art)
                     pushRoute(AppRoute.ArticleDetail(art))
                 }
-                dt == "myteam" -> pushRoute(AppRoute.MyTeam)
+                dt == "audio" -> { Store.trackFeatureClick("Harpia em 5 min"); pushRoute(AppRoute.Audio) }
+                dt == "myteam" -> { Store.trackFeatureClick("Meu Time"); pushRoute(AppRoute.MyTeam) }
                 dt == "finance" -> tab = 3
                 dt == "sports" -> tab = 2
                 dt == "news" -> tab = 1
@@ -804,12 +805,12 @@ private fun NewsRoot(deepIntent: Intent?, onDeepIntentConsumed: () -> Unit) {
     ) { pad ->
         Box(Modifier.fillMaxSize().padding(pad)) {
             when (tab) {
-                0 -> HomeScreen(home, hasLocation, expandWeatherSignal = expandWeatherSignal, onReloadHome = { forceGps -> reloadHome(forceGps) }, onProfile = { pushRoute(AppRoute.Profile) }, onPro = { pushRoute(AppRoute.Pro) }, onOpen = onOpen,
-                    onOpenWeather = { pushRoute(AppRoute.Weather) },
-                    onOpenMatch = { pushRoute(AppRoute.MatchDetail(it)) },
-                    onOpenMyTeam = { pushRoute(AppRoute.MyTeam) },
-                    onOpenStory = { pushRoute(AppRoute.StoryDetail(it)) },
-                    onOpenAudio = { pushRoute(AppRoute.Audio) },
+                0 -> HomeScreen(home, hasLocation, expandWeatherSignal = expandWeatherSignal, onReloadHome = { forceGps -> reloadHome(forceGps) }, onProfile = { pushRoute(AppRoute.Profile) }, onPro = { pushRoute(AppRoute.Pro) }, onOpen = { art -> Store.trackFeatureClick("Leitura de Matéria"); onOpen(art) },
+                    onOpenWeather = { Store.trackFeatureClick("Radar de Chuva"); pushRoute(AppRoute.Weather) },
+                    onOpenMatch = { Store.trackFeatureClick("Jogos ao Vivo"); pushRoute(AppRoute.MatchDetail(it)) },
+                    onOpenMyTeam = { Store.trackFeatureClick("Meu Time"); pushRoute(AppRoute.MyTeam) },
+                    onOpenStory = { Store.trackFeatureClick("Resumo Multi-fontes"); pushRoute(AppRoute.StoryDetail(it)) },
+                    onOpenAudio = { Store.trackFeatureClick("Harpia em 5 min"); pushRoute(AppRoute.Audio) },
                     onOpenSaved = { selectTab(4) },
                     onOpenRoundPanel = { slug -> pushRoute(AppRoute.RoundPanel(slug)) },
                     onAlertClick = { al ->
@@ -858,6 +859,7 @@ private fun NewsRoot(deepIntent: Intent?, onDeepIntentConsumed: () -> Unit) {
                 CopilotFab(
                     badgeCount = badgeCnt,
                     onClick = {
+                        Store.trackFeatureClick("Harpia Copiloto")
                         copilotAlertMsg = ""
                         copilotSpeakOnOpen = false
                         copilotStartTutorial = false

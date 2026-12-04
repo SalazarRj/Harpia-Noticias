@@ -185,6 +185,9 @@ object Store {
     val copilotVoiceAlerts = mutableStateOf(false)
     val copilotDismissedIds = mutableStateOf<Set<String>>(emptySet())
     val copilotArchivedItems = mutableStateListOf<CopilotArchiveItem>()
+    /** v0.46 — Notificação automática de resumo de fim do dia (ligada por padrão = true). */
+    val eveningSummaryOn = mutableStateOf(true)
+    val eveningSummaryHour = mutableStateOf(18)
 
     fun init(context: Context) {
         if (::prefs.isInitialized) return
@@ -208,6 +211,9 @@ object Store {
         copilotWindowDays.value = if (savedWin in listOf(7, 15, 30, 90)) savedWin else 30
         copilotVisible.value = prefs.getBoolean("copilot_visible", true)
         copilotVoiceAlerts.value = prefs.getBoolean("copilot_voice_alerts", false)
+        eveningSummaryOn.value = prefs.getBoolean("evening_summary_on", true)
+        val savedEvHour = prefs.getInt("evening_summary_hour", 18)
+        eveningSummaryHour.value = if (savedEvHour in listOf(18, 19, 20, 21)) savedEvHour else 18
         copilotDismissedIds.value = prefs.getStringSet("copilot_dismissed", emptySet())?.toSet().orEmpty()
         copilotArchivedItems.clear()
         runCatching {
@@ -492,6 +498,37 @@ object Store {
         prefs.edit().remove("copilot_archived").apply()
     }
 
+    fun setEveningSummaryOn(on: Boolean) {
+        eveningSummaryOn.value = on
+        prefs.edit().putBoolean("evening_summary_on", on).apply()
+    }
+
+    fun setEveningSummaryHour(hour: Int) {
+        val norm = if (hour in listOf(18, 19, 20, 21)) hour else 18
+        eveningSummaryHour.value = norm
+        prefs.edit().putInt("evening_summary_hour", norm).apply()
+    }
+
+    /** v0.46 — Acumula cliques em recursos localmente (enviado em lote 1x por sessão no pingDevice). */
+    fun trackFeatureClick(feature: String) {
+        if (!::prefs.isInitialized || feature.isBlank()) return
+        runCatching {
+            val jo = JSONObject(prefs.getString("pending_feature_clicks", "{}") ?: "{}")
+            jo.put(feature, jo.optInt(feature, 0) + 1)
+            prefs.edit().putString("pending_feature_clicks", jo.toString()).apply()
+        }
+    }
+
+    fun peekPendingClicks(): JSONObject {
+        if (!::prefs.isInitialized) return JSONObject()
+        return runCatching { JSONObject(prefs.getString("pending_feature_clicks", "{}") ?: "{}") }.getOrDefault(JSONObject())
+    }
+
+    fun clearPendingClicks() {
+        if (!::prefs.isInitialized) return
+        prefs.edit().remove("pending_feature_clicks").apply()
+    }
+
     fun saveProSession(token: String, email: String, expiresAt: Long, plan: String = "pro") {
         isPro.value = true
         proEmail.value = email
@@ -576,6 +613,8 @@ object Store {
         copilotVoiceAlerts.value = false
         copilotDismissedIds.value = emptySet()
         copilotArchivedItems.clear()
+        eveningSummaryOn.value = true
+        eveningSummaryHour.value = 18
         AppUpdater.cleanupOldApks(appCtx)
 
         saved.clear()

@@ -59,6 +59,7 @@ class PushWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
             checkMatchAlerts()
             checkWeatherAlert()
             checkMorningSummary()
+            checkEveningSummary()
             com.harpia.noticias.widget.ScoreWidgetProvider.refresh(applicationContext)
             Result.success()
         } catch (e: Exception) {
@@ -167,6 +168,39 @@ class PushWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
                     openMatch = m,
                 )
             }
+    }
+
+    /**
+     * v0.46 — Resumo automático de Fim do Dia na tela do usuário (ligado por padrão = true),
+     * montado exclusivamente com os interesses e time favoritos do usuário.
+     */
+    private suspend fun checkEveningSummary() {
+        if (!Store.eveningSummaryOn.value || !Store.notificationsOn.value) return
+        val hour = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("America/Sao_Paulo")).get(java.util.Calendar.HOUR_OF_DAY)
+        val targetHour = Store.eveningSummaryHour.value.coerceIn(18, 21)
+        if (hour < targetHour || hour > 22) return
+        val todayKey = com.harpia.noticias.data.MatchTime.dateKey(0)
+        val prefs = applicationContext.getSharedPreferences("evening_summary", Context.MODE_PRIVATE)
+        if (prefs.getString("day", "") == todayKey) return
+
+        val topics = Store.userInterestsOrder.value.take(3)
+        val team = Store.favoriteTeams.value.firstOrNull()
+        val labels = buildList {
+            topics.forEach { add(it) }
+            if (!team.isNullOrBlank() && team !in this) add(team)
+        }.take(3)
+        val temaTexto = if (labels.isNotEmpty()) labels.joinToString(", ") else "seus assuntos favoritos"
+        val userName = Store.userName.value.trim()
+        val greet = if (userName.isNotBlank()) "Oi, $userName! " else "Oi! "
+
+        prefs.edit().putString("day", todayKey).apply()
+        notify(
+            ("evening_" + todayKey).hashCode().toLong(),
+            "Harpia Notícias · Resumo do seu dia",
+            "${greet}Seu resumo personalizado de $temaTexto está pronto. Toque para ouvir em 5 minutos.",
+            "",
+            deepTab = "audio",
+        )
     }
 
     private suspend fun checkWeatherAlert() {

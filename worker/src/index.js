@@ -4,7 +4,7 @@
 
 import { parseFeed } from "./rss.js";
 
-const VERSION = "0.45";
+const VERSION = "0.46";
 const CATEGORIES = ["Brasil", "Economia", "Mercados", "Futebol", "F1", "Esportes", "Mundo", "Tecnologia", "Novelas & TV", "Cinema", "Entretenimento", "Games", "Ciência & Saúde", "Carros", "Música", "Astronomia", "Viagens", "Gastronomia", "Agro", "Carreira", "Geral"];
 const SPORT_CATEGORIES = ["Futebol", "F1", "Esportes"];
 const FINANCE_CATEGORIES = ["Economia", "Mercados"];
@@ -2913,6 +2913,9 @@ async function ensureProSchema(env) {
   try {
     await db.prepare("ALTER TABLE subscribers ADD COLUMN email_digest INTEGER NOT NULL DEFAULT 1").run();
   } catch (_) {}
+  try { await db.prepare("ALTER TABLE devices ADD COLUMN interests TEXT DEFAULT ''").run(); } catch (_) {}
+  try { await db.prepare("ALTER TABLE devices ADD COLUMN teams TEXT DEFAULT ''").run(); } catch (_) {}
+  try { await db.prepare("ALTER TABLE devices ADD COLUMN feature_clicks TEXT DEFAULT '{}'").run(); } catch (_) {}
   try {
     await db.prepare("ALTER TABLE subscribers ADD COLUMN channel TEXT NOT NULL DEFAULT 'stable'").run();
   } catch (_) {}
@@ -4344,13 +4347,88 @@ async function handleAdmin(env, request, url, path) {
     const { results } = await env.DB.prepare(
       `SELECT d.device_id, d.label, d.app_version, d.channel, d.last_seen,
               COALESCE(d.name, '') AS name, COALESCE(d.admin_note, '') AS admin_note,
+              COALESCE(d.interests, '') AS interests, COALESCE(d.teams, '') AS teams,
+              COALESCE(d.feature_clicks, '{}') AS feature_clicks,
               COALESCE(s.email, '') AS email,
+              COALESCE(s.plan, 'free') AS plan,
+              COALESCE(s.status, '') AS sub_status,
+              COALESCE(s.expires_at, 0) AS expires_at,
+              COALESCE(s.access_code, '') AS access_code,
               COALESCE((SELECT pm.nickname FROM pool_members pm WHERE pm.device_id = d.device_id ORDER BY pm.joined_at DESC LIMIT 1), '') AS nickname
        FROM devices d
        LEFT JOIN subscribers s ON s.active_device_id = d.device_id
-       ORDER BY d.last_seen DESC LIMIT 100`
+       ORDER BY d.last_seen DESC LIMIT 150`
     ).all();
     return json({ devices: results || [] });
+  }
+
+  if (path === "/admin/ranking" && m === "GET") {
+    await ensureProSchema(env);
+    const { results } = await env.DB.prepare(
+      `SELECT d.last_seen, COALESCE(d.interests, '') AS interests, COALESCE(d.teams, '') AS teams,
+              COALESCE(d.feature_clicks, '{}') AS feature_clicks,
+              COALESCE(s.status, '') AS sub_status, COALESCE(s.expires_at, 0) AS expires_at
+       FROM devices d
+       LEFT JOIN subscribers s ON s.active_device_id = d.device_id
+       ORDER BY d.last_seen DESC LIMIT 300`
+    ).all();
+    const rows = results || [];
+    const tNow = now();
+    let onlineToday = 0;
+    let active7d = 0;
+    let vipPro = 0;
+    const themeMap = new Map();
+    const teamMap = new Map();
+    const featClicks = new Map();
+    const featUsers = new Map();
+    let themeBase = 0;
+    for (const r of rows) {
+      const ls = Number(r.last_seen || 0);
+      if (ls > 0 && tNow - ls <= 86400e3) onlineToday++;
+      if (ls > 0 && tNow - ls <= 7 * 86400e3) active7d++;
+      if (r.sub_status === "active" && Number(r.expires_at || 0) > tNow) vipPro++;
+      const ints = String(r.interests || "").split(",").map((x) => x.trim()).filter(Boolean);
+      if (ints.length) {
+        themeBase++;
+        for (const it of new Set(ints)) themeMap.set(it, (themeMap.get(it) || 0) + 1);
+      }
+      const tms = String(r.teams || "").split(",").map((x) => x.trim()).filter(Boolean);
+      for (const tm of new Set(tms)) teamMap.set(tm, (teamMap.get(tm) || 0) + 1);
+      try {
+        const fc = JSON.parse(r.feature_clicks || "{}");
+        if (fc && typeof fc === "object") {
+          for (const [k, v] of Object.entries(fc)) {
+            const n = Number(v || 0);
+            if (n > 0) {
+              featClicks.set(k, (featClicks.get(k) || 0) + n);
+              featUsers.set(k, (featUsers.get(k) || 0) + 1);
+            }
+          }
+        }
+      } catch (_) {}
+    }
+    const denom = Math.max(1, themeBase);
+    const themes = [...themeMap.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 12)
+      .map(([name, count]) => ({ name, count, pct: Math.round((count / denom) * 100) }));
+    const features = [...featClicks.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 12)
+      .map(([name, clicks]) => ({ name, clicks, users: featUsers.get(name) || 1 }));
+    const teams = [...teamMap.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 10)
+      .map(([name, count]) => ({ name, count }));
+    return json({
+      total_devices: rows.length,
+      online_today: onlineToday,
+      active_7d: active7d,
+      vip_pro: vipPro,
+      themes,
+      features,
+      teams,
+    });
   }
 
   if (path === "/admin/devices" && m === "POST") {
@@ -4714,15 +4792,37 @@ export default {
         const devLabel = String(b.label || "").trim().slice(0, 60);
         const devVer = String(b.v || "").trim().slice(0, 20);
         const devName = String(b.name || "").replace(/[\u0000-\u001f<>]/g, "").trim().slice(0, 40);
+        const ints = Array.isArray(b.interests)
+          ? b.interests.map((x) => String(x || "").trim()).filter(Boolean).slice(0, 15).join(",")
+          : String(b.interests || "").trim().slice(0, 240);
+        const tms = Array.isArray(b.teams)
+          ? b.teams.map((x) => String(x || "").trim()).filter(Boolean).slice(0, 8).join(",")
+          : String(b.teams || "").trim().slice(0, 160);
+        // Mescla cliques acumulados localmente (1 única escrita por sessão no D1!)
+        let mergedClicksJson = "";
+        if (b.clicks && typeof b.clicks === "object" && Object.keys(b.clicks).length > 0) {
+          const prevRow = await env.DB.prepare("SELECT feature_clicks FROM devices WHERE device_id=?").bind(devId).first();
+          let cur = {};
+          try { cur = JSON.parse(prevRow?.feature_clicks || "{}") || {}; } catch (_) { cur = {}; }
+          for (const [k, v] of Object.entries(b.clicks)) {
+            const cleanK = String(k || "").trim().slice(0, 40);
+            const delta = Math.max(0, Math.min(500, Math.floor(Number(v || 0))));
+            if (cleanK && delta > 0) cur[cleanK] = (Number(cur[cleanK] || 0) + delta);
+          }
+          mergedClicksJson = JSON.stringify(cur).slice(0, 2000);
+        }
         await env.DB.prepare(
-          `INSERT INTO devices (device_id, label, app_version, channel, last_seen, name)
-           VALUES (?, ?, ?, 'stable', ?, ?)
+          `INSERT INTO devices (device_id, label, app_version, channel, last_seen, name, interests, teams, feature_clicks)
+           VALUES (?, ?, ?, 'stable', ?, ?, ?, ?, ?)
            ON CONFLICT(device_id) DO UPDATE SET
              label = CASE WHEN excluded.label != '' THEN excluded.label ELSE devices.label END,
              app_version = CASE WHEN excluded.app_version != '' THEN excluded.app_version ELSE devices.app_version END,
              name = CASE WHEN excluded.name != '' THEN excluded.name ELSE devices.name END,
+             interests = CASE WHEN excluded.interests != '' THEN excluded.interests ELSE devices.interests END,
+             teams = CASE WHEN excluded.teams != '' THEN excluded.teams ELSE devices.teams END,
+             feature_clicks = CASE WHEN excluded.feature_clicks != '' THEN excluded.feature_clicks ELSE devices.feature_clicks END,
              last_seen = excluded.last_seen`
-        ).bind(devId, devLabel, devVer, now(), devName).run();
+        ).bind(devId, devLabel, devVer, now(), devName, ints, tms, mergedClicksJson || "{}").run();
         return json({ ok: true });
       }
       if (path.startsWith("/api/pro/")) {

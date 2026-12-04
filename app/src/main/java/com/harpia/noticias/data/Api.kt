@@ -734,14 +734,17 @@ object Api {
 
     suspend fun pingDevice() {
         val lbl = "${Build.MANUFACTURER} ${Build.MODEL}".trim()
-        postJson(
-            "/api/device/ping",
-            JSONObject()
-                .put("device_id", Store.deviceId())
-                .put("label", lbl)
-                .put("v", BuildConfig.VERSION_NAME)
-                .put("name", Store.userName.value),
-        )
+        val clicks = Store.peekPendingClicks()
+        val body = JSONObject()
+            .put("device_id", Store.deviceId())
+            .put("label", lbl)
+            .put("v", BuildConfig.VERSION_NAME)
+            .put("name", Store.userName.value)
+            .put("interests", JSONArray(Store.userInterestsOrder.value))
+            .put("teams", JSONArray(Store.favoriteTeams.value.toList()))
+        if (clicks.length() > 0) body.put("clicks", clicks)
+        postJson("/api/device/ping", body)
+        if (clicks.length() > 0) Store.clearPendingClicks()
     }
 
     suspend fun checkUpdate(target: String = "app"): UpdateInfo? {

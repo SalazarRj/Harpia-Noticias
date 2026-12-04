@@ -639,6 +639,51 @@ fun ProfileScreen(
                         }
                     }
                     item {
+                        val evOn = Store.eveningSummaryOn.value
+                        val evHour = Store.eveningSummaryHour.value
+                        val myTags = remember(Store.userInterestsOrder.value, Store.favoriteTeams.value) {
+                            (Store.userInterestsOrder.value.take(3) + Store.favoriteTeams.value.take(1)).distinct()
+                        }
+                        GlassCard(shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(tl("Resumo de fim do dia"), color = g.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                                        Text(tl("Notificação automática com base nos seus interesses e time"), color = g.textMuted, fontSize = 12.sp)
+                                    }
+                                    Switch(
+                                        checked = evOn,
+                                        onCheckedChange = {
+                                            Store.setEveningSummaryOn(it)
+                                            if (it) onEnableNotifications()
+                                        },
+                                    )
+                                }
+                                if (evOn) {
+                                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        listOf(18, 19, 20, 21).forEach { hr ->
+                                            val sel = evHour == hr
+                                            FilterChip(
+                                                selected = sel,
+                                                onClick = { Store.setEveningSummaryHour(hr) },
+                                                label = { Text("${hr}h") },
+                                                leadingIcon = checkIcon(sel),
+                                                shape = RoundedCornerShape(50),
+                                            )
+                                        }
+                                    }
+                                    if (myTags.isNotEmpty()) {
+                                        Text(
+                                            "Seus temas: ${myTags.joinToString(" · ")}",
+                                            color = g.accent,
+                                            fontSize = 11.sp,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    item {
                         val isVip = Store.isVip()
                         val copVisible = Store.copilotVisible.value
                         val copVoice = Store.copilotVoiceAlerts.value

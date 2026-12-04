@@ -129,11 +129,34 @@ data class DeviceItem(
     val adminNote: String = "",
     val nickname: String = "",
     val model: String = "",
+    // v0.46 — Dados unificados do cliente (plano + temas + times + cliques)
+    val plan: String = "free",
+    val subStatus: String = "",
+    val expiresAt: Long = 0L,
+    val accessCode: String = "",
+    val interests: List<String> = emptyList(),
+    val teams: List<String> = emptyList(),
+    val featureClicks: Map<String, Int> = emptyMap(),
 ) {
     /** Apelido do admin > nome informado pelo cliente > e-mail Pro > apelido do bolão > modelo do celular. */
     val displayName: String
         get() = listOf(adminNote, name, email.substringBefore("@"), nickname, model).firstOrNull { it.isNotBlank() } ?: "Aparelho sem nome"
+    val isPaidActive: Boolean
+        get() = subStatus == "active" && expiresAt > System.currentTimeMillis()
 }
+
+data class RankingTheme(val name: String, val count: Int, val pct: Int)
+data class RankingFeature(val name: String, val clicks: Int, val users: Int)
+data class RankingTeam(val name: String, val count: Int)
+data class AdminRanking(
+    val totalDevices: Int = 0,
+    val onlineToday: Int = 0,
+    val active7d: Int = 0,
+    val vipPro: Int = 0,
+    val themes: List<RankingTheme> = emptyList(),
+    val features: List<RankingFeature> = emptyList(),
+    val teams: List<RankingTeam> = emptyList(),
+)
 
 data class AdminProPost(
     val id: Long,
@@ -502,8 +525,43 @@ object AdminApi {
                 adminNote = o.optString("admin_note"),
                 nickname = o.optString("nickname"),
                 model = model,
+                plan = o.optString("plan", "free"),
+                subStatus = o.optString("sub_status"),
+                expiresAt = o.optLong("expires_at", 0L),
+                accessCode = o.optString("access_code"),
+                interests = o.optString("interests").split(",").map { it.trim() }.filter { it.isNotBlank() },
+                teams = o.optString("teams").split(",").map { it.trim() }.filter { it.isNotBlank() },
+                featureClicks = runCatching {
+                    val fc = JSONObject(o.optString("feature_clicks", "{}"))
+                    buildMap { fc.keys().forEach { k -> put(k, fc.optInt(k, 0)) } }
+                }.getOrDefault(emptyMap()),
             )
         }
+    }
+
+    suspend fun ranking(): AdminRanking {
+        val j = call("GET", "/admin/ranking")
+        val ta = j.optJSONArray("themes") ?: JSONArray()
+        val fa = j.optJSONArray("features") ?: JSONArray()
+        val tma = j.optJSONArray("teams") ?: JSONArray()
+        return AdminRanking(
+            totalDevices = j.optInt("total_devices", 0),
+            onlineToday = j.optInt("online_today", 0),
+            active7d = j.optInt("active_7d", 0),
+            vipPro = j.optInt("vip_pro", 0),
+            themes = (0 until ta.length()).map { i ->
+                val o = ta.getJSONObject(i)
+                RankingTheme(o.optString("name"), o.optInt("count"), o.optInt("pct"))
+            },
+            features = (0 until fa.length()).map { i ->
+                val o = fa.getJSONObject(i)
+                RankingFeature(o.optString("name"), o.optInt("clicks"), o.optInt("users"))
+            },
+            teams = (0 until tma.length()).map { i ->
+                val o = tma.getJSONObject(i)
+                RankingTeam(o.optString("name"), o.optInt("count"))
+            },
+        )
     }
 
     // ------------------------------------------------------------ v0.17 — voz natural

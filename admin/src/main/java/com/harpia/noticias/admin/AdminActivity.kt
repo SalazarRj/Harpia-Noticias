@@ -86,7 +86,7 @@ private data class NavTab(val label: String, val icon: ImageVector, val selected
 private val NAV_TABS = listOf(
     NavTab("Painel", Icons.Outlined.Dashboard, Icons.Filled.Dashboard),
     NavTab("Conteúdo", Icons.Outlined.Article, Icons.Filled.Article),
-    NavTab("Pro", Icons.Outlined.WorkspacePremium, Icons.Filled.WorkspacePremium),
+    NavTab("Clientes", Icons.Outlined.WorkspacePremium, Icons.Filled.WorkspacePremium),
     NavTab("Sistema", Icons.Outlined.Settings, Icons.Filled.Settings),
 )
 
@@ -96,6 +96,7 @@ private fun AdminApp() {
     val snackHost = remember { SnackbarHostState() }
     var current by rememberSaveable { mutableIntStateOf(if (AdminPrefs.configured) 0 else 3) }
     var contentSubTab by rememberSaveable { mutableIntStateOf(0) } // 0=Notícias/Push, 1=Fontes
+    var clientsSubTab by rememberSaveable { mutableIntStateOf(0) } // 0=Clientes, 1=Ranking, 2=Assinaturas
     var sysSubTab by rememberSaveable { mutableIntStateOf(if (AdminPrefs.configured) 0 else 1) } // 0=Releases, 1=Conexão
     var workerOnline by remember { mutableStateOf(false) }
     var updateInfo by remember { mutableStateOf<AdminUpdateInfo?>(null) }
@@ -191,7 +192,21 @@ private fun AdminApp() {
                             if (contentSubTab == 0) CurationScreen(snack) else SourcesScreen(snack)
                         }
                     }
-                    2 -> ProAdminScreen(snack)
+                    2 -> Column(Modifier.fillMaxSize()) {
+                        SegmentedBar(
+                            options = listOf("Clientes", "Ranking", "Assinaturas"),
+                            selected = clientsSubTab,
+                            onSelect = { clientsSubTab = it },
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                        )
+                        Box(Modifier.weight(1f)) {
+                            when (clientsSubTab) {
+                                0 -> ClientsListScreen(snack)
+                                1 -> RankingAdminScreen(snack)
+                                else -> ProAdminScreen(snack)
+                            }
+                        }
+                    }
                     else -> Column(Modifier.fillMaxSize()) {
                         SegmentedBar(
                             options = listOf("Canais de Release", "Conexão & Update"),
