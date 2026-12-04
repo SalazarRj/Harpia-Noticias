@@ -33,6 +33,9 @@ import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.Article
 import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Headphones
+import androidx.compose.material.icons.outlined.HelpOutline
+import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.SportsSoccer
 import androidx.compose.material.icons.outlined.TrendingUp
@@ -47,6 +50,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -93,6 +97,15 @@ private data class CopilotInsight(
     val onPrimary: () -> Unit,
     val secondaryLabel: String? = null,
     val onSecondary: (() -> Unit)? = null,
+)
+
+private data class CopilotTutorialStep(
+    val shortLabel: String,
+    val title: String,
+    val icon: ImageVector,
+    val body: String,
+    val actionLabel: String,
+    val onAction: () -> Unit,
 )
 
 @Composable
@@ -179,11 +192,14 @@ fun CopilotSheetDialog(
     lon: Double?,
     speakOnOpen: Boolean = false,
     triggeredAlertMessage: String = "",
+    initialTutorial: Boolean = false,
     onDismiss: () -> Unit,
     onOpenPro: () -> Unit,
     onOpenFinance: () -> Unit,
     onOpenWeather: () -> Unit,
     onOpenMyTeam: () -> Unit,
+    onOpenAudio: () -> Unit = {},
+    onOpenProfile: () -> Unit = {},
     onOpenArticle: (Article) -> Unit,
 ) {
     val context = LocalContext.current
@@ -201,6 +217,8 @@ fun CopilotSheetDialog(
     var aiAnswer by remember { mutableStateOf("") }
     var aiError by remember { mutableStateOf("") }
     var showArchived by remember { mutableStateOf(false) }
+    var showTutorial by remember(initialTutorial) { mutableStateOf(initialTutorial) }
+    var tutorialStep by remember { mutableIntStateOf(0) }
 
     val apiRange = when (windowDays) {
         7 -> "7d"
@@ -528,9 +546,184 @@ fun CopilotSheetDialog(
                         }
                     }
 
+                    Spacer(Modifier.height(10.dp))
+
+                    // Botão rápido "Como usar o app (Tutorial)" liberado para todos (custo R$ 0)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Surface(
+                            onClick = {
+                                showTutorial = !showTutorial
+                                if (!showTutorial) runCatching { ttsEngine?.stop() }
+                            },
+                            shape = RoundedCornerShape(50),
+                            color = if (showTutorial) accentBlue.copy(alpha = 0.22f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                            border = BorderStroke(1.dp, if (showTutorial) accentBlue else subtleBorder),
+                        ) {
+                            Row(
+                                Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Icon(Icons.Outlined.HelpOutline, null, tint = if (showTutorial) accentBlue else textPri, modifier = Modifier.size(15.dp))
+                                Text(
+                                    if (showTutorial) "Voltar ao Copiloto" else "Como usar o app (Tutorial)",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (showTutorial) accentBlue else textPri,
+                                )
+                            }
+                        }
+                    }
+
                     Spacer(Modifier.height(12.dp))
 
-                    if (!isVip) {
+                    if (showTutorial) {
+                        val steps = listOf(
+                            CopilotTutorialStep(
+                                shortLabel = "Clima",
+                                title = "1. Início e Radar de chuva",
+                                icon = Icons.Outlined.Cloud,
+                                body = "No topo da tela Início você vê a temperatura atual e pode salvar várias cidades. Toque no card do tempo para abrir o Radar de chuva ao vivo com projeção de até 60 minutos pelo vento.",
+                                actionLabel = "Abrir Radar",
+                                onAction = { onDismiss(); onOpenWeather() },
+                            ),
+                            CopilotTutorialStep(
+                                shortLabel = "Áudio",
+                                title = "2. Harpia em 5 minutos",
+                                icon = Icons.Outlined.Headphones,
+                                body = "Toque em Harpia em 5 minutos para ouvir o resumo do dia sem sair do lugar. Você escolhe a voz do celular uma única vez (vale para o app inteiro), acelera até 2x e acompanha o texto destacado em tempo real.",
+                                actionLabel = "Abrir Áudio",
+                                onAction = { onDismiss(); onOpenAudio() },
+                            ),
+                            CopilotTutorialStep(
+                                shortLabel = "Finanças",
+                                title = "3. Moedas, Bolsas e Alertas",
+                                icon = Icons.Outlined.TrendingUp,
+                                body = "Em Finanças, o Termômetro de Moedas mostra comercial, turismo, compra e venda com gráfico de até 1 ano. Abaixo, arraste para o lado para ver B3, Nasdaq, S&P 500 e mais bolsas. Toque no sininho de qualquer ativo para criar alerta de preço.",
+                                actionLabel = "Ir para Finanças",
+                                onAction = { onDismiss(); onOpenFinance() },
+                            ),
+                            CopilotTutorialStep(
+                                shortLabel = "Esportes",
+                                title = "4. Meu Time, Secador e Bolão",
+                                icon = Icons.Outlined.SportsSoccer,
+                                body = "Escolha seus times favoritos para receber aviso de gol até com a tela bloqueada, ative o Modo Secador contra rivais e crie bolões de pontos com amigos sem dinheiro.",
+                                actionLabel = "Abrir Meu Time",
+                                onAction = { onDismiss(); onOpenMyTeam() },
+                            ),
+                            CopilotTutorialStep(
+                                shortLabel = "Perfil",
+                                title = "5. Seções ordenadas e Foto local",
+                                icon = Icons.Outlined.Person,
+                                body = "Em Perfil você organiza a ordem exata das seções da tela Início (1, 2, 3...), fixa um assunto favorito na barra inferior e pode colocar sua foto de perfil — ela fica salva só no seu celular e nunca sobe para o servidor.",
+                                actionLabel = "Abrir Perfil",
+                                onAction = { onDismiss(); onOpenProfile() },
+                            ),
+                            CopilotTutorialStep(
+                                shortLabel = "VIP ★",
+                                title = "6. Harpia Copiloto VIP",
+                                icon = Icons.Filled.AutoAwesome,
+                                body = "Assinantes VIP recebem avisos proativos quando o dólar ou uma ação atinge a meta ou a mínima dos últimos 7, 15, 30 ou 90 dias, podem arquivar ou apagar avisos já lidos e fazer perguntas rápidas com IA.",
+                                actionLabel = if (isVip) "Ver meus avisos" else "Conhecer plano VIP",
+                                onAction = {
+                                    if (isVip) showTutorial = false
+                                    else { onDismiss(); onOpenPro() }
+                                },
+                            ),
+                        )
+                        val safeStep = tutorialStep.coerceIn(0, steps.lastIndex)
+                        val cur = steps[safeStep]
+
+                        FlowRow(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            steps.forEachIndexed { idx, st ->
+                                val sel = idx == safeStep
+                                Surface(
+                                    onClick = { tutorialStep = idx },
+                                    shape = RoundedCornerShape(50),
+                                    color = if (sel) accentBlue.copy(alpha = 0.22f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                                    border = BorderStroke(1.dp, if (sel) accentBlue else subtleBorder),
+                                ) {
+                                    Text(
+                                        "${idx + 1}. ${st.shortLabel}",
+                                        fontSize = 11.sp,
+                                        fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (sel) accentBlue else textSec,
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                    )
+                                }
+                            }
+                        }
+
+                        Spacer(Modifier.height(10.dp))
+
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                            border = BorderStroke(1.dp, accentBlue.copy(alpha = 0.35f)),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(Modifier.padding(15.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Icon(cur.icon, null, tint = accentBlue, modifier = Modifier.size(20.dp))
+                                    Text(cur.title, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = textPri, modifier = Modifier.weight(1f))
+                                    Surface(
+                                        onClick = { speakText("${cur.title}. ${cur.body}") },
+                                        shape = RoundedCornerShape(50),
+                                        color = MaterialTheme.colorScheme.surfaceVariant,
+                                        border = BorderStroke(1.dp, subtleBorder),
+                                    ) {
+                                        Row(Modifier.padding(horizontal = 9.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Icon(Icons.Filled.VolumeUp, "Ouvir tutorial", tint = accentBlue, modifier = Modifier.size(14.dp))
+                                            Text("Ouvir", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = textPri)
+                                        }
+                                    }
+                                }
+                                Text(cur.body, fontSize = 13.sp, lineHeight = 19.sp, color = textPri)
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Surface(
+                                        onClick = cur.onAction,
+                                        shape = RoundedCornerShape(50),
+                                        color = accentBlue.copy(alpha = 0.18f),
+                                        border = BorderStroke(1.dp, accentBlue.copy(alpha = 0.55f)),
+                                    ) {
+                                        Text(
+                                            cur.actionLabel,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = accentBlue,
+                                            modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
+                                        )
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        if (safeStep > 0) {
+                                            Surface(
+                                                onClick = { tutorialStep = safeStep - 1 },
+                                                shape = RoundedCornerShape(50),
+                                                color = Color.Transparent,
+                                                border = BorderStroke(1.dp, subtleBorder),
+                                            ) {
+                                                Text("Anterior", fontSize = 12.sp, color = textSec, modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp))
+                                            }
+                                        }
+                                        if (safeStep < steps.lastIndex) {
+                                            Surface(
+                                                onClick = { tutorialStep = safeStep + 1 },
+                                                shape = RoundedCornerShape(50),
+                                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                                border = BorderStroke(1.dp, subtleBorder),
+                                            ) {
+                                                Text("Próximo", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = textPri, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else if (!isVip) {
                         Surface(
                             shape = RoundedCornerShape(18.dp),
                             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),

@@ -287,6 +287,7 @@ private fun NewsRoot(deepIntent: Intent?, onDeepIntentConsumed: () -> Unit) {
     var showCopilot by remember { mutableStateOf(false) }
     var copilotSpeakOnOpen by remember { mutableStateOf(false) }
     var copilotAlertMsg by remember { mutableStateOf("") }
+    var copilotStartTutorial by remember { mutableStateOf(false) }
 
     val home = remember { HomeState(scope) }
     val news = remember(Store.userInterests.value, Store.dynamicCategories.value) {
@@ -674,6 +675,14 @@ private fun NewsRoot(deepIntent: Intent?, onDeepIntentConsumed: () -> Unit) {
                         },
                         onJumpTab = { targetTab -> selectTab(targetTab, fromProfile = true) },
                         onOpenSaved = { pushRoute(AppRoute.Saved) },
+                        onOpenTutorial = {
+                            navStack.clear()
+                            returnTabForProfile = null
+                            copilotAlertMsg = ""
+                            copilotSpeakOnOpen = false
+                            copilotStartTutorial = true
+                            showCopilot = true
+                        },
                         onResetApp = {
                             LiveMatchService.stopAll(context)
                             home.lat = null
@@ -851,6 +860,7 @@ private fun NewsRoot(deepIntent: Intent?, onDeepIntentConsumed: () -> Unit) {
                     onClick = {
                         copilotAlertMsg = ""
                         copilotSpeakOnOpen = false
+                        copilotStartTutorial = false
                         showCopilot = true
                     },
                     modifier = Modifier
@@ -868,26 +878,42 @@ private fun NewsRoot(deepIntent: Intent?, onDeepIntentConsumed: () -> Unit) {
             lon = home.lon,
             speakOnOpen = copilotSpeakOnOpen,
             triggeredAlertMessage = copilotAlertMsg,
+            initialTutorial = copilotStartTutorial,
             onDismiss = {
                 showCopilot = false
                 copilotSpeakOnOpen = false
                 copilotAlertMsg = ""
+                copilotStartTutorial = false
             },
             onOpenPro = {
                 showCopilot = false
+                copilotStartTutorial = false
                 pushRoute(AppRoute.Pro)
             },
             onOpenFinance = {
                 showCopilot = false
+                copilotStartTutorial = false
                 if (3 in visibleTabIds) selectTab(3)
             },
             onOpenWeather = {
                 showCopilot = false
+                copilotStartTutorial = false
                 pushRoute(AppRoute.Weather)
             },
             onOpenMyTeam = {
                 showCopilot = false
+                copilotStartTutorial = false
                 pushRoute(AppRoute.MyTeam)
+            },
+            onOpenAudio = {
+                showCopilot = false
+                copilotStartTutorial = false
+                pushRoute(AppRoute.Audio)
+            },
+            onOpenProfile = {
+                showCopilot = false
+                copilotStartTutorial = false
+                pushRoute(AppRoute.Profile)
             },
             onOpenArticle = { art ->
                 showCopilot = false

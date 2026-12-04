@@ -4,7 +4,7 @@
 
 import { parseFeed } from "./rss.js";
 
-const VERSION = "0.44";
+const VERSION = "0.45";
 const CATEGORIES = ["Brasil", "Economia", "Mercados", "Futebol", "F1", "Esportes", "Mundo", "Tecnologia", "Novelas & TV", "Cinema", "Entretenimento", "Games", "Ciência & Saúde", "Carros", "Música", "Astronomia", "Viagens", "Gastronomia", "Agro", "Carreira", "Geral"];
 const SPORT_CATEGORIES = ["Futebol", "F1", "Esportes"];
 const FINANCE_CATEGORIES = ["Economia", "Mercados"];
@@ -297,7 +297,7 @@ async function ensureSchema(env) {
   schemaReady = true;
 }
 
-const VOLATILE_KV_PREFIXES = ["sports:", "radar:", "news:team:", "weather:", "geo:", "revgeo:", "stories:", "currency:", "cur_hist:", "exchange:", "daily_audio:"];
+const VOLATILE_KV_PREFIXES = ["sports:", "radar:", "news:team:", "weather:", "geo:", "revgeo:", "stories:", "currency:", "cur_hist:", "exchange:", "daily_audio:", "job:", "rss:"];
 const MEM_KV = new Map();
 const RECORDED_FINALS = new Set();
 
@@ -383,32 +383,52 @@ async function fetchSource(env, src) {
   const r = await fetchWithTimeout(src.url, { headers: { Accept: "application/rss+xml, application/atom+xml, application/xml, text/xml, */*" } });
   if (!r.ok) throw new Error("HTTP " + r.status);
   const xml = await r.text();
-  const rawItems = parseFeed(xml).slice(0, 40);
-  const srcLang = src.lang || "pt";
-  const items = srcLang === "pt" ? rawItems.filter((it) => !looksLikeEnglishTitle(it.title)) : rawItems;
-  if (!items.length) throw new Error("Feed vazio ou inválido");
   const t = now();
+  const cutoff = t - KEEP_ARTICLES_DAYS * 86400e3;
+  // v0.44 D1-opt: pega no máximo 20 itens recentes e descarta artigos mais velhos que KEEP_ARTICLES_DAYS
+  // ANTES de inserir (evita o loop infinito de inserir e apagar matérias velhas a cada cron!)
+  const rawItems = parseFeed(xml).slice(0, 20);
+  if (!rawItems.length) throw new Error("Feed vazio ou inválido");
+  const srcLang = src.lang || "pt";
+  const freshItems = rawItems.filter((it) => {
+    if (srcLang === "pt" && looksLikeEnglishTitle(it.title)) return false;
+    const pub = it.published && it.published <= t + 3600e3 ? it.published : t;
+    return pub >= cutoff;
+  });
+  if (!freshItems.length) return 0;
+
+  // Filtra links que já estão no D1 antes de tentar INSERT (economiza rows_written no D1)
+  const links = freshItems.map((it) => it.link).filter(Boolean);
+  let existing = new Set();
+  if (links.length) {
+    const placeholders = links.map(() => "?").join(",");
+    const exRes = await env.DB.prepare(`SELECT link FROM articles WHERE link IN (${placeholders})`).bind(...links).all();
+    existing = new Set((exRes.results || []).map((row) => row.link));
+  }
+  const newItems = freshItems.filter((it) => it.link && !existing.has(it.link));
+  if (!newItems.length) return 0;
+
   const stmt = env.DB.prepare(
     `INSERT OR IGNORE INTO articles (source_id,title,link,summary,image,category,published,fetched_at,lang)
      VALUES (?,?,?,?,?,?,?,?,?)`
   );
   await env.DB.batch(
-    items.map((it) =>
-      stmt.bind(src.id, it.title, it.link, it.summary, it.image, src.category, it.published && it.published <= t + 3600e3 ? it.published : t, t, src.lang || "pt")
+    newItems.map((it) =>
+      stmt.bind(src.id, it.title, it.link, it.summary, it.image, src.category, it.published && it.published <= t + 3600e3 ? it.published : t, t, srcLang)
     )
   );
-  return items.length;
+  return newItems.length;
 }
 
 async function runRss(env, onlyId) {
-  const staleBefore = now() - 30 * 60_000;
+  // v0.44 D1-opt: cadência de 45 min em lotes de até 18 fontes (reduz drasticamente rows_written mantendo notícias frescas)
+  const staleBefore = now() - 45 * 60_000;
   const q = onlyId
     ? env.DB.prepare("SELECT * FROM sources WHERE id=?").bind(onlyId)
-    : env.DB.prepare("SELECT * FROM sources WHERE enabled=1 AND (last_fetch IS NULL OR last_fetch < ?) ORDER BY last_fetch ASC LIMIT 25").bind(staleBefore);
+    : env.DB.prepare("SELECT * FROM sources WHERE enabled=1 AND (last_fetch IS NULL OR last_fetch < ?) ORDER BY last_fetch ASC LIMIT 18").bind(staleBefore);
   const { results: sources } = await q.all();
   let ok = 0, fail = 0, total = 0;
   const errors = [];
-  // até 6 fontes em paralelo
   for (let i = 0; i < sources.length; i += 6) {
     const chunk = sources.slice(i, i + 6);
     const res = await Promise.allSettled(chunk.map((s) => fetchSource(env, s)));
@@ -430,19 +450,24 @@ async function runRss(env, onlyId) {
   }
   if (!onlyId) {
     if (sources.length > 0) {
-      const cutoff = now() - KEEP_ARTICLES_DAYS * 86400e3;
-      await env.DB.batch([
-        env.DB.prepare("DELETE FROM articles WHERE pinned=0 AND published < ?").bind(cutoff),
-        env.DB.prepare(
-          `DELETE FROM articles WHERE pinned=0 AND id NOT IN (SELECT id FROM articles ORDER BY published DESC LIMIT ${MAX_ARTICLES})`
-        ),
-      ]);
+      // Roda a limpeza de artigos antigos apenas 1x a cada 6 horas (em vez de a cada 10 min)
+      const lastCleanup = (await kvGet(env, "rss:last_cleanup"))?.value || 0;
+      if (now() - Number(lastCleanup) > 6 * 3600e3) {
+        const cutoff = now() - KEEP_ARTICLES_DAYS * 86400e3;
+        await env.DB.batch([
+          env.DB.prepare("DELETE FROM articles WHERE pinned=0 AND published < ?").bind(cutoff),
+          env.DB.prepare(
+            `DELETE FROM articles WHERE pinned=0 AND id NOT IN (SELECT id FROM articles ORDER BY published DESC LIMIT ${MAX_ARTICLES})`
+          ),
+        ]);
+        await kvSet(env, "rss:last_cleanup", now());
+      }
       const okAll = ok > 0;
       const message = fail ? `${ok}/${sources.length} fontes OK` : "OK";
       await setJob(env, "rss", okAll, message);
       await kvSet(env, "rss:errors", errors.length ? errors.slice(0, 20) : []);
     } else {
-      await setJob(env, "rss", true, "Em dia (< 30 min)");
+      await setJob(env, "rss", true, "Em dia (< 45 min)");
     }
   }
   return { ok, fail, total, errors };

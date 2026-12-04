@@ -41,6 +41,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.outlined.EmojiEvents
+import androidx.compose.material.icons.outlined.HelpOutline
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Person
@@ -102,6 +103,7 @@ fun ProfileScreen(
     onServerChanged: () -> Unit,
     onJumpTab: (Int) -> Unit = {},
     onOpenSaved: () -> Unit = {},
+    onOpenTutorial: () -> Unit = {},
     onResetApp: () -> Unit = {},
 ) {
     val g = glassPalette()
@@ -398,6 +400,14 @@ fun ProfileScreen(
                     }
 
                     // 3. 5 Seções organizadas
+                    item {
+                        ProfileMenuRow(
+                            icon = Icons.Outlined.HelpOutline,
+                            title = tl("Como usar o app (Tutorial)"),
+                            subtitle = tl("Guia interativo passo a passo com áudio"),
+                            onClick = onOpenTutorial,
+                        )
+                    }
                     item {
                         ProfileMenuRow(
                             icon = Icons.Outlined.Translate,
