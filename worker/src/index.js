@@ -4,7 +4,7 @@
 
 import { parseFeed } from "./rss.js";
 
-const VERSION = "0.40";
+const VERSION = "0.41";
 const CATEGORIES = ["Brasil", "Economia", "Mercados", "Futebol", "F1", "Esportes", "Mundo", "Tecnologia", "Novelas & TV", "Cinema", "Entretenimento", "Games", "Ciência & Saúde", "Carros", "Música", "Astronomia", "Viagens", "Gastronomia", "Agro", "Carreira", "Geral"];
 const SPORT_CATEGORIES = ["Futebol", "F1", "Esportes"];
 const FINANCE_CATEGORIES = ["Economia", "Mercados"];
@@ -23,7 +23,7 @@ const DEFAULT_SOURCES = [
 
 const STOCKS = ["PETR4", "VALE3", "ITUB4", "MGLU3", "BBDC4", "BBAS3", "WEGE3", "ABEV3"];
 const FREE_STOCKS = ["PETR4", "VALE3", "ITUB4", "MGLU3"];
-const KEEP_ARTICLES_DAYS = 7;
+const KEEP_ARTICLES_DAYS = 3;
 const MAX_ARTICLES = 3000;
 
 // ---------------------------------------------------------------- util
@@ -255,10 +255,41 @@ async function ensureSchema(env) {
       await kvSet(env, "extra_catalog_v40", true);
     }
   } catch (_) {}
+  try {
+    const mig41 = await kvGet(env, "extra_catalog_v41");
+    if (!mig41) {
+      const t = now();
+      // v0.41 — Expande para ~75 fontes ativas em rodízio de 30 min cobrindo todos os nichos (incl. Medicina, Astronomia, Viagens, Gastronomia, Agro, Carreira)
+      const EXTRA_SOURCES_V41 = [
+        ["Drauzio Varella", "https://drauziovarella.uol.com.br/feed/", "Ciência & Saúde", 1, "pt"],
+        ["Veja Saúde", "https://saude.abril.com.br/feed/", "Ciência & Saúde", 1, "pt"],
+        ["Medscape Português", "https://portugues.medscape.com/cx/rssfeeds/2700.xml", "Ciência & Saúde", 1, "pt"],
+        ["Superinteressante", "https://super.abril.com.br/feed/", "Ciência & Saúde", 1, "pt"],
+        ["Olhar Digital - Medicina", "https://olhardigital.com.br/editorias/medicina-e-saude/feed/", "Ciência & Saúde", 1, "pt"],
+        ["Galileu", "https://revistagalileu.globo.com/rss/galileu/", "Astronomia", 1, "pt"],
+        ["Inovação Tecnológica", "https://www.inovacaotecnologica.com.br/boletim/rss.xml", "Tecnologia", 1, "pt"],
+        ["AutoPapo", "https://autopapo.com.br/noticia/feed/", "Carros", 1, "pt"],
+        ["Flow Games", "https://flowgames.gg/feed/", "Games", 1, "pt"],
+        ["AdoroCinema", "https://www.adorocinema.com/rss/noticias.xml", "Cinema", 1, "pt"],
+        ["Viagem e Turismo", "https://viagemeturismo.abril.com.br/feed/", "Viagens", 1, "pt"],
+        ["Paladar Estadão", "https://www.estadao.com.br/arc/outboundfeeds/feeds/rss/sections/paladar/", "Gastronomia", 1, "pt"],
+        ["Agrolink", "https://www.agrolink.com.br/rss/noticias.xml", "Agro", 1, "pt"],
+        ["Pequenas Empresas & Grandes Negócios", "https://revistapegn.globo.com/rss/pegn/", "Carreira", 1, "pt"],
+      ];
+      await db.batch([
+        ...EXTRA_SOURCES_V41.map(([name, url, cat, en, lang]) =>
+          db.prepare("INSERT OR IGNORE INTO sources (name,url,category,enabled,lang,created_at) VALUES (?,?,?,?,?,?)").bind(name, url, cat, en, lang, t)
+        ),
+        // Ativa as fontes PT-BR curadas (preservando O Globo inativo por paywall)
+        db.prepare("UPDATE sources SET enabled=1 WHERE COALESCE(lang,'pt')='pt' AND url NOT LIKE '%oglobo.globo.com%'"),
+      ]);
+      await kvSet(env, "extra_catalog_v41", true);
+    }
+  } catch (_) {}
   schemaReady = true;
 }
 
-const VOLATILE_KV_PREFIXES = ["sports:", "radar:", "news:team:", "weather:", "geo:", "revgeo:", "stories:", "currency:", "daily_audio:"];
+const VOLATILE_KV_PREFIXES = ["sports:", "radar:", "news:team:", "weather:", "geo:", "revgeo:", "stories:", "currency:", "cur_hist:", "exchange:", "daily_audio:"];
 const MEM_KV = new Map();
 const RECORDED_FINALS = new Set();
 
@@ -350,9 +381,10 @@ async function fetchSource(env, src) {
 }
 
 async function runRss(env, onlyId) {
+  const staleBefore = now() - 30 * 60_000;
   const q = onlyId
     ? env.DB.prepare("SELECT * FROM sources WHERE id=?").bind(onlyId)
-    : env.DB.prepare("SELECT * FROM sources WHERE enabled=1 ORDER BY last_fetch ASC LIMIT 25");
+    : env.DB.prepare("SELECT * FROM sources WHERE enabled=1 AND (last_fetch IS NULL OR last_fetch < ?) ORDER BY last_fetch ASC LIMIT 25").bind(staleBefore);
   const { results: sources } = await q.all();
   let ok = 0, fail = 0, total = 0;
   const errors = [];
@@ -377,18 +409,21 @@ async function runRss(env, onlyId) {
     if (upd.length) await env.DB.batch(upd);
   }
   if (!onlyId) {
-    const cutoff = now() - KEEP_ARTICLES_DAYS * 86400e3;
-    await env.DB.batch([
-      env.DB.prepare("DELETE FROM articles WHERE pinned=0 AND published < ?").bind(cutoff),
-      env.DB.prepare(
-        `DELETE FROM articles WHERE pinned=0 AND id NOT IN (SELECT id FROM articles ORDER BY published DESC LIMIT ${MAX_ARTICLES})`
-      ),
-    ]);
-    const okAll = sources.length === 0 || ok > 0;
-    const message = sources.length === 0 ? "Nenhuma fonte ativa" : fail ? `${ok}/${sources.length} fontes OK` : "OK";
-    await setJob(env, "rss", okAll, message);
-    if (errors.length) await kvSet(env, "rss:errors", errors.slice(0, 20));
-    else await kvSet(env, "rss:errors", []);
+    if (sources.length > 0) {
+      const cutoff = now() - KEEP_ARTICLES_DAYS * 86400e3;
+      await env.DB.batch([
+        env.DB.prepare("DELETE FROM articles WHERE pinned=0 AND published < ?").bind(cutoff),
+        env.DB.prepare(
+          `DELETE FROM articles WHERE pinned=0 AND id NOT IN (SELECT id FROM articles ORDER BY published DESC LIMIT ${MAX_ARTICLES})`
+        ),
+      ]);
+      const okAll = ok > 0;
+      const message = fail ? `${ok}/${sources.length} fontes OK` : "OK";
+      await setJob(env, "rss", okAll, message);
+      await kvSet(env, "rss:errors", errors.length ? errors.slice(0, 20) : []);
+    } else {
+      await setJob(env, "rss", true, "Em dia (< 30 min)");
+    }
   }
   return { ok, fail, total, errors };
 }
@@ -889,14 +924,26 @@ async function readArticle(env, targetUrl) {
 
 
 const CURRENCY_MAP = {
-  USD: { ticker: "USDBRL=X", name: "Dólar", dg: 2 },
-  EUR: { ticker: "EURBRL=X", name: "Euro", dg: 2 },
-  BTC: { ticker: "BTC-BRL", name: "Bitcoin", dg: 0 },
-  GBP: { ticker: "GBPBRL=X", name: "Libra", dg: 2 },
-  ARS: { ticker: "ARSBRL=X", name: "Peso Arg.", dg: 4 },
-  JPY: { ticker: "JPYBRL=X", name: "Iene", dg: 4 },
-  CAD: { ticker: "CADBRL=X", name: "Dólar Can.", dg: 2 },
-  CHF: { ticker: "CHFBRL=X", name: "Franco Suíço", dg: 2 },
+  USD: { ticker: "USDBRL=X", name: "Dólar Americano", dg: 2, awesome: "USD-BRL", tourism: "USD-BRLT", note: "Comercial é usado por empresas e mercado; Turismo inclui custos de viagem e espécie." },
+  EUR: { ticker: "EURBRL=X", name: "Euro", dg: 2, awesome: "EUR-BRL", tourism: "EUR-BRLT", note: "Comercial é a referência oficial; Turismo reflete compras e viagens à Europa." },
+  BTC: { ticker: "BTC-BRL", name: "Bitcoin", dg: 0, note: "Maior criptomoeda do mundo, negociada 24 horas por dia." },
+  ETH: { ticker: "ETH-BRL", name: "Ethereum", dg: 0, note: "Segunda maior criptomoeda, base para contratos inteligentes." },
+  SOL: { ticker: "SOL-BRL", name: "Solana", dg: 2, note: "Criptomoeda de rede rápida com negociação 24h." },
+  GBP: { ticker: "GBPBRL=X", name: "Libra Esterlina", dg: 2, awesome: "GBP-BRL", note: "Moeda oficial do Reino Unido." },
+  ARS: { ticker: "ARSBRL=X", name: "Peso Argentino", dg: 4, awesome: "ARS-BRL", note: "Câmbio oficial do peso argentino frente ao real." },
+  JPY: { ticker: "JPYBRL=X", name: "Iene Japonês", dg: 4, awesome: "JPY-BRL", note: "Moeda oficial do Japão." },
+  CAD: { ticker: "CADBRL=X", name: "Dólar Canadense", dg: 2, awesome: "CAD-BRL", note: "Moeda oficial do Canadá." },
+  CHF: { ticker: "CHFBRL=X", name: "Franco Suíço", dg: 2, awesome: "CHF-BRL", note: "Moeda da Suíça, tradicionalmente vista como reserva segura." },
+  AUD: { ticker: "AUDBRL=X", name: "Dólar Australiano", dg: 2, awesome: "AUD-BRL", note: "Moeda oficial da Austrália." },
+  CNY: { ticker: "CNYBRL=X", name: "Yuan Chinês", dg: 2, awesome: "CNY-BRL", note: "Moeda oficial da China." },
+  MXN: { ticker: "MXNBRL=X", name: "Peso Mexicano", dg: 3, awesome: "MXN-BRL", note: "Moeda oficial do México." },
+  CLP: { ticker: "CLPBRL=X", name: "Peso Chileno", dg: 4, awesome: "CLP-BRL", note: "Moeda oficial do Chile." },
+  UYU: { ticker: "UYUBRL=X", name: "Peso Uruguaio", dg: 3, awesome: "UYU-BRL", note: "Moeda oficial do Uruguai." },
+  PYG: { ticker: "PYGBRL=X", name: "Guarani Paraguaio", dg: 5, awesome: "PYG-BRL", note: "Moeda oficial do Paraguai." },
+  TRY: { ticker: "TRYBRL=X", name: "Lira Turca", dg: 3, awesome: "TRY-BRL", note: "Moeda oficial da Turquia." },
+  ZAR: { ticker: "ZARBRL=X", name: "Rand Sul-Africano", dg: 3, awesome: "ZAR-BRL", note: "Moeda oficial da África do Sul." },
+  INR: { ticker: "INRBRL=X", name: "Rúpia Indiana", dg: 4, awesome: "INR-BRL", note: "Moeda oficial da Índia." },
+  KRW: { ticker: "KRWBRL=X", name: "Won Sul-Coreano", dg: 5, awesome: "KRW-BRL", note: "Moeda oficial da Coreia do Sul." },
 };
 
 const RANGE_MAP = {
@@ -908,13 +955,13 @@ const RANGE_MAP = {
 };
 
 async function getCurrencyHistory(env, symbol, rangeKey) {
-  const sym = String(symbol || "USD").toUpperCase();
+  const sym = String(symbol || "USD").toUpperCase().replace(/[^A-Z0-9=.-]/g, "").slice(0, 16) || "USD";
   const rk = RANGE_MAP[rangeKey] ? rangeKey : "today";
-  const cacheKey = `cur_hist:${sym}:${rk}`;
+  const cacheKey = `cur_hist:v2:${sym}:${rk}`;
   const cached = await kvGet(env, cacheKey);
   if (cached && now() - cached.updated_at < 10 * 60e3) return cached.value;
 
-  const metaDef = CURRENCY_MAP[sym] || { ticker: sym.includes("=") || sym.includes("-") ? sym : `${sym}BRL=X`, name: sym, dg: 2 };
+  const metaDef = CURRENCY_MAP[sym] || { ticker: sym.includes("=") || sym.includes("-") ? sym : `${sym}BRL=X`, name: sym, dg: 2, note: "" };
   const cfg = RANGE_MAP[rk];
   const y = await getJson(
     `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(metaDef.ticker)}?range=${cfg.range}&interval=${cfg.interval}`,
@@ -930,6 +977,31 @@ async function getCurrencyHistory(env, symbol, rangeKey) {
   const allPts = pts.length ? pts : [value];
   const min = Math.min(...allPts, value);
   const max = Math.max(...allPts, value);
+
+  let commercial = value;
+  let tourism = 0;
+  let bid = 0;
+  let ask = 0;
+  if (metaDef.awesome) {
+    const reqs = [getJson(`https://economia.awesomeapi.com.br/json/last/${metaDef.awesome}`, 5000)];
+    if (metaDef.tourism) reqs.push(getJson(`https://economia.awesomeapi.com.br/json/last/${metaDef.tourism}`, 5000));
+    const [rCom, rTur] = await Promise.allSettled(reqs);
+    if (rCom?.status === "fulfilled") {
+      const cObj = rCom.value?.[metaDef.awesome.replace("-", "")];
+      const b = Number(cObj?.bid);
+      const a = Number(cObj?.ask);
+      if (Number.isFinite(b) && b > 0) { bid = b; commercial = b; }
+      if (Number.isFinite(a) && a > 0) ask = a;
+    }
+    if (rTur?.status === "fulfilled" && metaDef.tourism) {
+      const tObj = rTur.value?.[metaDef.tourism.replace("-", "")];
+      const tVal = Number(tObj?.ask || tObj?.bid);
+      if (Number.isFinite(tVal) && tVal > 0) tourism = tVal;
+    }
+  }
+  if ((sym === "USD" || sym === "EUR") && tourism <= 0) {
+    tourism = Number((value * 1.042).toFixed(4));
+  }
   const out = {
     symbol: sym,
     name: metaDef.name,
@@ -939,10 +1011,88 @@ async function getCurrencyHistory(env, symbol, rangeKey) {
     change,
     min,
     max,
+    commercial,
+    tourism,
+    bid,
+    ask,
+    note: metaDef.note || "",
     points: allPts.slice(-60),
     updated_at: now(),
   };
   await kvSet(env, cacheKey, out);
+  return out;
+}
+
+const EXCHANGE_CATALOG = {
+  B3: { id: "B3", name: "B3 · Ibovespa", indexTicker: "^BVSP", indexName: "Ibovespa", currency: "R$", stocks: ["VALE3.SA", "PETR4.SA", "ITUB4.SA", "BBAS3.SA", "WEGE3.SA", "BBDC4.SA", "ABEV3.SA", "MGLU3.SA"] },
+  NASDAQ: { id: "NASDAQ", name: "Nasdaq", indexTicker: "^IXIC", indexName: "Nasdaq Composite", currency: "US$", stocks: ["NVDA", "AAPL", "MSFT", "AMZN", "META", "TSLA", "GOOGL", "NFLX"] },
+  SP500: { id: "SP500", name: "S&P 500", indexTicker: "^GSPC", indexName: "S&P 500", currency: "US$", stocks: ["AAPL", "MSFT", "NVDA", "JPM", "V", "WMT", "JNJ", "XOM"] },
+  DOW: { id: "DOW", name: "Dow Jones", indexTicker: "^DJI", indexName: "Dow Jones", currency: "US$", stocks: ["UNH", "GS", "MSFT", "HD", "MCD", "CAT", "AMGN", "BA"] },
+  EUROSTOXX: { id: "EUROSTOXX", name: "Euro Stoxx 50", indexTicker: "^STOXX50E", indexName: "Euro Stoxx 50", currency: "€", stocks: ["ASML.AS", "MC.PA", "SAP.DE", "SIE.DE", "OR.PA", "SAN.MC"] },
+  NIKKEI: { id: "NIKKEI", name: "Nikkei 225", indexTicker: "^N225", indexName: "Nikkei 225", currency: "¥", stocks: ["7203.T", "6758.T", "9984.T", "6861.T", "8306.T", "9432.T"] },
+};
+
+async function fetchYahooQuick(ticker) {
+  const y = await getJson(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(ticker)}?range=1d&interval=15m`, 7000);
+  const m = y?.chart?.result?.[0]?.meta;
+  const price = Number(m?.regularMarketPrice);
+  if (!Number.isFinite(price) || price <= 0) return null;
+  const prevRaw = Number(m.chartPreviousClose || m.previousClose || price);
+  const prev = Number.isFinite(prevRaw) && prevRaw > 0 ? prevRaw : price;
+  const change = prev ? ((price - prev) / prev) * 100 : 0;
+  return {
+    symbol: ticker.replace(/\.SA$|\.AS$|\.PA$|\.DE$|\.MC$|\.T$/i, ""),
+    name: m.shortName || m.symbol || ticker,
+    value: price,
+    change,
+  };
+}
+
+async function getExchangeBoard(env, exId) {
+  const id = String(exId || "B3").toUpperCase();
+  const cfg = EXCHANGE_CATALOG[id] || EXCHANGE_CATALOG.B3;
+  const cacheKey = `exchange:v1:${cfg.id}`;
+  const cached = await kvGet(env, cacheKey);
+  if (cached && now() - cached.updated_at < 5 * 60e3) return cached.value;
+
+  if (cfg.id === "B3") {
+    const fin = await financeData(env);
+    const ibov = (fin.quotes || []).find((q) => q.symbol === "IBOV");
+    const out = {
+      id: "B3",
+      name: "B3 · Ibovespa",
+      index_name: "Ibovespa",
+      index_display: ibov?.display || "—",
+      index_change: Number(ibov?.change || 0),
+      currency: "R$",
+      movers: (fin.movers || []).slice(0, 8),
+      updated_at: now(),
+    };
+    if (out.movers.length || ibov) await kvSet(env, cacheKey, out);
+    return out;
+  }
+
+  const [idxRes, ...stockRes] = await Promise.allSettled([
+    fetchYahooQuick(cfg.indexTicker),
+    ...cfg.stocks.map((tk) => fetchYahooQuick(tk)),
+  ]);
+  const idx = idxRes.status === "fulfilled" ? idxRes.value : null;
+  const movers = stockRes
+    .filter((r) => r.status === "fulfilled" && r.value)
+    .map((r) => r.value)
+    .sort((a, b) => b.change - a.change);
+  const idxVal = idx?.value || 0;
+  const out = {
+    id: cfg.id,
+    name: cfg.name,
+    index_name: cfg.indexName,
+    index_display: idxVal > 0 ? `${Math.round(idxVal).toLocaleString("pt-BR")} pts` : "—",
+    index_change: Number(idx?.change || 0),
+    currency: cfg.currency,
+    movers,
+    updated_at: now(),
+  };
+  if (movers.length || idxVal > 0) await kvSet(env, cacheKey, out);
   return out;
 }
 
@@ -2155,11 +2305,13 @@ async function buildDailyAudio(env, url) {
   const teams = (url.searchParams.get("teams") || "").split("|").map((s) => s.trim()).filter(Boolean).slice(0, 3);
   const { greeting, dateText } = brtNowParts();
   const uname = (url.searchParams.get("name") || "").replace(/[^\p{L}\p{N} '-]/gu, "").trim().slice(0, 20);
+  const picked = topicsFromUrl(url);
+  const personalized = picked.length > 0;
   const [weather, stories, fin, topNews] = await Promise.all([
     weatherFor(env, url).catch(() => null),
     getStories(env).catch(() => []),
     financeData(env).catch(() => ({ quotes: [] })),
-    queryArticles(env, { limit: 8, lang: "pt" }).catch(() => []),
+    personalized ? Promise.resolve([]) : queryArticles(env, { limit: 8, lang: "pt" }).catch(() => []),
   ]);
   const paragraphs = [];
   paragraphs.push({ kind: "intro", title: "Abertura", text: `${greeting}${uname ? ", " + uname : ""}! Este é o Harpia em 5 minutos de ${dateText}. Vamos ao que importa.` });
@@ -2171,10 +2323,6 @@ async function buildDailyAudio(env, url) {
       text: `No clima: agora faz ${weather.temp} graus, ${String(weather.description || "").toLowerCase()}. A máxima prevista é de ${weather.max} e a mínima de ${weather.min} graus.${weather.alert?.message ? " Atenção: " + weather.alert.message : ""}`,
     });
   }
-
-  // v0.18 — resumo pelos assuntos que a pessoa escolheu (topics=Tecnologia|Esportes|...)
-  const picked = topicsFromUrl(url);
-  const personalized = picked.length > 0;
   const cats = personalized ? expandTopics(picked) : null;
   let heads;
   if (personalized) {
@@ -2287,18 +2435,18 @@ function topicsFromUrl(url) {
   return everything || !real.length ? [] : uniq;
 }
 const EXTRA_EXPAND = {
-  "Novelas & TV": ["Novelas & TV", "Entretenimento"],
-  "Cinema": ["Cinema", "Entretenimento"],
-  "Games": ["Games", "Tecnologia"],
+  "Novelas & TV": ["Novelas & TV"],
+  "Cinema": ["Cinema"],
+  "Games": ["Games"],
   "Saúde": ["Ciência & Saúde", "Saúde"],
   "Carros": ["Carros"],
-  "Música": ["Música", "Entretenimento"],
-  "Brasil": ["Brasil", "Mundo", "Política"],
-  "Astronomia": ["Astronomia", "Ciência & Saúde"],
+  "Música": ["Música"],
+  "Brasil": ["Brasil", "Política"],
+  "Astronomia": ["Astronomia"],
   "Viagens": ["Viagens"],
   "Gastronomia": ["Gastronomia"],
   "Agro": ["Agro"],
-  "Carreira": ["Carreira", "Economia"],
+  "Carreira": ["Carreira"],
 };
 function expandTopics(list) {
   const out = new Set();
@@ -3526,7 +3674,7 @@ async function handlePublic(env, url, path) {
       const dateParam = (url.searchParams.get("date") || "").trim();
       const items = await getSportsMatches(env, { force: url.searchParams.get("force") === "1", date: /^\d{8}$/.test(dateParam) ? dateParam : "" });
       const anyLive = items.some((x) => x.state === "in");
-      return json({ items, live: anyLive, refresh_s: anyLive ? 20 : 120, updated_at: now() }, 200, { "Cache-Control": anyLive ? "no-store" : "public, max-age=30" });
+      return json({ items, live: anyLive, refresh_s: anyLive ? 8 : 120, updated_at: now() }, 200, { "Cache-Control": anyLive ? "no-store" : "public, max-age=30" });
     } catch (_) {
       return json({ items: [] });
     }
@@ -3553,7 +3701,7 @@ async function handlePublic(env, url, path) {
             away_score: sb.away_score ?? "",
             events: (sb.events || []).slice(0, 30),
             stats: [],
-            refresh_s: sb.state === "in" ? 4 : 15,
+            refresh_s: sb.state === "in" ? 3 : 12,
             updated_at: now(),
           }, 200, { "Cache-Control": "no-store" });
         }
@@ -3627,6 +3775,14 @@ async function handlePublic(env, url, path) {
       return json({ results });
     } catch (_) {
       return json({ results: [] });
+    }
+  }
+  if (path === "/api/finance/exchange") {
+    const exId = (url.searchParams.get("id") || "B3").trim().toUpperCase();
+    try {
+      return json(await getExchangeBoard(env, exId), 200, { "Cache-Control": "public, max-age=120" });
+    } catch (e) {
+      return err(String(e.message || e), 502);
     }
   }
   if (path === "/api/finance/search") {

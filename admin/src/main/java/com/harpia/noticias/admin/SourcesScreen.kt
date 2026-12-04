@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -84,7 +85,7 @@ fun SourcesScreen(snack: (String) -> Unit) {
         (filter == null || it.category == filter) &&
             (langFilter == "all" || it.lang.equals(langFilter, true)) &&
             (statusFilter == "all" || (statusFilter == "active" && it.enabled) || (statusFilter == "catalog" && !it.enabled)) &&
-            (query.isBlank() || it.name.contains(query, true) || it.url.contains(query, true))
+            (query.isBlank() || it.name.contains(query, true) || it.url.contains(query, true) || it.category.contains(query, true))
     }
 
     Box(Modifier.fillMaxSize()) {
@@ -118,7 +119,7 @@ fun SourcesScreen(snack: (String) -> Unit) {
                 }
             }
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 2.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 listOf("all" to "Todos", "pt" to "PT", "en" to "EN", "es" to "ES").forEach { (code, lbl) ->
@@ -131,7 +132,7 @@ fun SourcesScreen(snack: (String) -> Unit) {
                 }
             }
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 2.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 val activeN = sources.count { it.enabled }
@@ -306,7 +307,7 @@ private fun SourceDialog(initial: Source?, onDismiss: () -> Unit, onSaved: (Stri
                             AdminApi.addSource(name.trim(), url.trim(), category, lang)
                             onSaved("Fonte adicionada")
                         } else {
-                            AdminApi.updateSource(initial.id, name.trim(), url.trim(), category)
+                            AdminApi.updateSource(initial.id, name.trim(), url.trim(), category, lang = lang)
                             onSaved("Fonte atualizada")
                         }
                     } catch (e: Exception) {

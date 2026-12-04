@@ -105,8 +105,9 @@ fun timeAgo(ms: Long): String {
 }
 
 fun pct(v: Double): String {
+    if (!v.isFinite() || abs(v) < 0.05) return "0,0%"
     val s = String.format(Locale("pt", "BR"), "%.1f%%", abs(v))
-    return (if (v >= 0) "+" else "-") + s
+    return (if (v > 0) "+" else "-") + s
 }
 
 fun parseHex(hex: String, fallback: Color = Color(0xFF3F5878)): Color =

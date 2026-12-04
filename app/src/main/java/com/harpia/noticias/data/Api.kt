@@ -59,6 +59,21 @@ data class CurrencyHistory(
     val min: Double,
     val max: Double,
     val points: List<Double>,
+    val commercial: Double = 0.0,
+    val tourism: Double = 0.0,
+    val bid: Double = 0.0,
+    val ask: Double = 0.0,
+    val note: String = "",
+)
+
+data class ExchangeBoard(
+    val id: String,
+    val name: String,
+    val indexName: String,
+    val indexDisplay: String,
+    val indexChange: Double,
+    val currency: String,
+    val movers: List<Mover>,
 )
 
 data class TeamSearchResult(val name: String, val league: String, val badge: String)
@@ -420,12 +435,40 @@ object Api {
             symbol = j.optString("symbol"),
             name = j.optString("name"),
             range = j.optString("range"),
-            value = j.optDouble("value"),
+            value = j.optDouble("value").takeIf { it.isFinite() } ?: 0.0,
             display = j.optString("display"),
-            change = j.optDouble("change"),
-            min = j.optDouble("min"),
-            max = j.optDouble("max"),
-            points = (0 until pa.length()).map { i -> pa.optDouble(i) },
+            change = j.optDouble("change").takeIf { it.isFinite() } ?: 0.0,
+            min = j.optDouble("min").takeIf { it.isFinite() } ?: 0.0,
+            max = j.optDouble("max").takeIf { it.isFinite() } ?: 0.0,
+            points = (0 until pa.length()).mapNotNull { i -> pa.optDouble(i).takeIf { it.isFinite() } },
+            commercial = j.optDouble("commercial", 0.0).takeIf { it.isFinite() } ?: 0.0,
+            tourism = j.optDouble("tourism", 0.0).takeIf { it.isFinite() } ?: 0.0,
+            bid = j.optDouble("bid", 0.0).takeIf { it.isFinite() } ?: 0.0,
+            ask = j.optDouble("ask", 0.0).takeIf { it.isFinite() } ?: 0.0,
+            note = j.optString("note"),
+        )
+    }
+
+    suspend fun exchangeBoard(id: String): ExchangeBoard {
+        val j = get("/api/finance/exchange?id=${enc(id)}")
+        val ma = j.optJSONArray("movers") ?: JSONArray()
+        val movers = (0 until ma.length()).mapNotNull { i ->
+            val o = ma.optJSONObject(i) ?: return@mapNotNull null
+            Mover(
+                symbol = o.optString("symbol"),
+                name = o.optString("name"),
+                value = o.optDouble("value").takeIf { it.isFinite() } ?: 0.0,
+                change = o.optDouble("change").takeIf { it.isFinite() } ?: 0.0,
+            )
+        }
+        return ExchangeBoard(
+            id = j.optString("id", id),
+            name = j.optString("name", id),
+            indexName = j.optString("index_name", id),
+            indexDisplay = j.optString("index_display", "—"),
+            indexChange = j.optDouble("index_change", 0.0).takeIf { it.isFinite() } ?: 0.0,
+            currency = j.optString("currency", "R$"),
+            movers = movers,
         )
     }
 

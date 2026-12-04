@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -21,7 +22,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -33,8 +35,6 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.outlined.NotificationsNone
 import androidx.compose.material.icons.outlined.Search
@@ -54,9 +54,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -69,12 +69,16 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.harpia.noticias.data.Api
 import com.harpia.noticias.data.Article
 import com.harpia.noticias.data.CurrencyHistory
+import com.harpia.noticias.data.ExchangeBoard
 import com.harpia.noticias.data.FinanceSearchItem
 import com.harpia.noticias.data.Mover
 import com.harpia.noticias.data.PriceAlert
@@ -85,35 +89,38 @@ import kotlinx.coroutines.launch
 import java.util.Locale
 
 /*
- * v0.40 — Tela Finanças redesenhada em estilo fosco limpo e organizado (sem cara de formulário):
- *  - Faixa compacta de cotações no topo + botão "+" no cabeçalho;
- *  - Termômetro de Moedas com barra segmentada e conversor sob demanda;
- *  - Destaques da B3 em tabela limpa com filtro inline (Tudo | Altas | Baixas);
- *  - Mercado e economia logo abaixo, mantendo 100% das funções de alertas e busca.
+ * v0.41 — Tela Finanças separando Moedas de Bolsas (estilo escuro fosco limpo):
+ *  - Termômetro de Moedas dedicado a moedas/cripto com detalhes didáticos (Comercial, Turismo, Compra/Venda),
+ *    conversor sob demanda (com opção Comercial/Turismo) e novo modal pesquisável "Escolher moedas";
+ *  - Carrossel deslizável de Bolsas (B3 · Ibovespa, Nasdaq, S&P 500, Dow Jones, Euro Stoxx, Nikkei)
+ *    com pontinhos indicadores e modal "+ Bolsa" pesquisável;
+ *  - Mercado e economia logo abaixo, mantendo 100% dos alertas e busca de ativos.
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun FinanceScreen(state: FinanceState, onOpen: (Article) -> Unit) {
     LaunchedEffect(state) { if (!state.loadedOnce) state.load() }
     val d = state.data
-    var moversOpen by rememberSaveable { mutableStateOf(true) }
     var showIndicesDialog by remember { mutableStateOf(false) }
+    var showExchangesDialog by remember { mutableStateOf(false) }
     val context = LocalContext.current
-    var alertTarget by remember { mutableStateOf<Triple<String, String, Double>?>(null) }
+    var alertTarget by remember { mutableStateOf<Pair<Triple<String, String, Double>, String>?>(null) }
     var editingAlert by remember { mutableStateOf<PriceAlert?>(null) }
     var showAlertsManager by remember { mutableStateOf(false) }
 
-    fun openAlertFor(sym: String, name: String, curVal: Double) {
+    fun openAlertFor(sym: String, name: String, curVal: Double, currency: String = "R$") {
         val existing = Store.priceAlerts.firstOrNull { it.symbol.equals(sym, ignoreCase = true) }
-        if (existing != null) editingAlert = existing else alertTarget = Triple(sym, name, curVal)
+        if (existing != null) editingAlert = existing else alertTarget = Triple(sym, name, curVal) to currency
     }
     val selectedQuotes = Store.selectedQuotes.value
 
-    alertTarget?.let { (sym, name, curVal) ->
+    alertTarget?.let { (triple, curSym) ->
+        val (sym, name, curVal) = triple
         PriceAlertDialog(
             symbol = sym,
             name = name,
             currentPrice = curVal,
+            currency = curSym,
             existing = null,
             onSaved = { PushWorker.schedule(context) },
             onDismiss = { alertTarget = null },
@@ -187,6 +194,10 @@ fun FinanceScreen(state: FinanceState, onOpen: (Article) -> Unit) {
         )
     }
 
+    if (showExchangesDialog) {
+        ExchangePickerModal(onDismiss = { showExchangesDialog = false })
+    }
+
     if (showIndicesDialog && d != null) {
         val scope = rememberCoroutineScope()
         var searchQuery by remember { mutableStateOf("") }
@@ -195,7 +206,7 @@ fun FinanceScreen(state: FinanceState, onOpen: (Article) -> Unit) {
 
         AlertDialog(
             onDismissRequest = { showIndicesDialog = false },
-            title = { Text(tl("Bolsas e cotações")) },
+            title = { Text(tl("Pesquisar ativo ou bolsa")) },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     OutlinedTextField(
@@ -212,7 +223,7 @@ fun FinanceScreen(state: FinanceState, onOpen: (Article) -> Unit) {
                                 searchResults = emptyList()
                             }
                         },
-                        label = { Text(tl("Pesquisar outra bolsa ou ativo")) },
+                        label = { Text(tl("Pesquisar ativo, ação ou índice")) },
                         placeholder = { Text(tl("Ex: Nikkei, FTSE, AAPL, IFIX...")) },
                         leadingIcon = { Icon(Icons.Outlined.Search, null) },
                         singleLine = true,
@@ -249,7 +260,7 @@ fun FinanceScreen(state: FinanceState, onOpen: (Article) -> Unit) {
                         }
                     }
                     Spacer(Modifier.height(12.dp))
-                    Text(tl("Selecionados:"), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(tl("Monitorados:"), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.height(6.dp))
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         d.quotes.forEach { q ->
@@ -313,7 +324,7 @@ fun FinanceScreen(state: FinanceState, onOpen: (Article) -> Unit) {
                                 modifier = Modifier.size(38.dp),
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
-                                    Icon(Icons.Filled.Add, tl("Adicionar bolsa ou ativo"), Modifier.size(20.dp))
+                                    Icon(Icons.Outlined.Search, tl("Pesquisar ativo"), Modifier.size(19.dp))
                                 }
                             }
                         }
@@ -321,43 +332,7 @@ fun FinanceScreen(state: FinanceState, onOpen: (Article) -> Unit) {
                 }
             }
 
-            // 1. Faixa compacta de cotações no topo
-            if (!d?.quotes.isNullOrEmpty()) {
-                val visibleQuotes = d!!.quotes.filter { it.symbol in selectedQuotes }.ifEmpty { d.quotes.take(1) }
-                item(key = "quotes") {
-                    val quoteRowState = rememberLazyListState()
-                    val showRightHint by remember { derivedStateOf { quoteRowState.canScrollForward } }
-                    Box(Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 10.dp)) {
-                        LazyRow(
-                            state = quoteRowState,
-                            contentPadding = PaddingValues(horizontal = 16.dp),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            items(visibleQuotes, key = { it.symbol }) { q ->
-                                CompactQuoteChipCard(
-                                    q = q,
-                                    onAlert = { openAlertFor(q.symbol, q.name, q.value) },
-                                )
-                            }
-                        }
-                        if (showRightHint) {
-                            Box(
-                                Modifier
-                                    .align(Alignment.CenterEnd)
-                                    .padding(end = 6.dp)
-                                    .size(26.dp)
-                                    .clip(CircleShape)
-                                    .background(cardBg.copy(alpha = 0.88f)),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text("›", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        }
-                    }
-                }
-            }
-
-            // 2. Termômetro de Moedas organizado (com conversor sob demanda)
+            // 1. Termômetro de Moedas (separado das Bolsas, com Comercial/Turismo/Compra/Venda)
             item(key = "currency_thermometer") {
                 CurrencyThermometerCard(
                     fallbackUsd = d?.quotes?.firstOrNull { it.symbol == "USD" },
@@ -366,20 +341,18 @@ fun FinanceScreen(state: FinanceState, onOpen: (Article) -> Unit) {
                 )
             }
 
-            // 3. Destaques da B3 em tabela limpa
-            if (!d?.movers.isNullOrEmpty()) {
-                item(key = "movers") {
-                    MoversCard(
-                        movers = d!!.movers,
-                        open = moversOpen,
-                        onToggle = { moversOpen = !moversOpen },
-                        onAlert = { m -> openAlertFor(m.symbol, m.name, m.value) },
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                    )
-                }
+            // 2. Carrossel deslizável de Bolsas (B3 · Ibovespa, Nasdaq, S&P 500, Dow, Euro Stoxx, Nikkei)
+            item(key = "exchanges_carousel") {
+                ExchangesCarouselSection(
+                    b3FallbackQuotes = d?.quotes.orEmpty(),
+                    b3FallbackMovers = d?.movers.orEmpty(),
+                    onOpenPicker = { showExchangesDialog = true },
+                    onAlert = { m, cur -> openAlertFor(m.symbol, m.name, m.value, cur) },
+                    modifier = Modifier.padding(top = 10.dp, bottom = 6.dp),
+                )
             }
 
-            // 4. Mercado e economia
+            // 3. Mercado e economia
             if (!d?.news.isNullOrEmpty()) {
                 item(key = "nt") { SectionTitle(tl("Mercado e economia"), Modifier.padding(top = 6.dp)) }
                 items(d!!.news, key = { "f" + it.id }) { a ->
@@ -396,65 +369,230 @@ fun FinanceScreen(state: FinanceState, onOpen: (Article) -> Unit) {
     }
 }
 
-@Composable
-private fun CompactQuoteChipCard(q: Quote, onAlert: () -> Unit) {
-    val colors = LocalNewsColors.current
-    val up = q.change >= 0
-    val badgeBg = if (up) colors.up.copy(alpha = 0.18f) else colors.down.copy(alpha = 0.18f)
-    val badgeFg = if (up) colors.up else colors.down
-    val hasAlert = Store.hasActiveAlert(q.symbol)
-    val borderColor = if (hasAlert) MaterialTheme.colorScheme.primary.copy(alpha = 0.65f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+private val PERIODS = listOf("today" to "Hoje", "7d" to "7d", "30d" to "30d", "90d" to "90d", "1y" to "1A")
 
-    Surface(
-        onClick = onAlert,
-        shape = RoundedCornerShape(16.dp),
-        color = colors.card,
-        border = BorderStroke(1.dp, borderColor),
+@Composable
+private fun CurrencyPickerModal(onDismiss: () -> Unit) {
+    val colors = LocalNewsColors.current
+    val subtleBorder = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+    val selected = Store.selectedCurrencies.value
+    var query by remember { mutableStateOf("") }
+    val filtered = remember(query) {
+        val q = query.trim().foldAccents()
+        if (q.isBlank()) Store.CURRENCY_PRESETS
+        else Store.CURRENCY_PRESETS.filter {
+            it.name.foldAccents().contains(q) || it.symbol.foldAccents().contains(q)
+        }
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
-        Column(Modifier.padding(horizontal = 13.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    q.name.ifBlank { q.symbol },
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (hasAlert) {
-                    Icon(Icons.Filled.NotificationsActive, null, Modifier.size(12.dp), tint = MaterialTheme.colorScheme.primary)
-                }
-            }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    q.display.ifBlank { String.format(Locale("pt", "BR"), "%,.2f", q.value) },
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                )
-                Box(
-                    Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(badgeBg)
-                        .padding(horizontal = 7.dp, vertical = 2.dp),
-                ) {
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = colors.card,
+            border = BorderStroke(1.dp, subtleBorder),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 24.dp),
+        ) {
+            Column(Modifier.padding(20.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        pct(q.change),
-                        color = badgeFg,
-                        fontSize = 11.sp,
+                        tl("Escolher moedas"),
+                        style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
-                        maxLines = 1,
+                        modifier = Modifier.weight(1f),
                     )
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(30.dp)) {
+                        Icon(Icons.Filled.Close, tl("Fechar"), Modifier.size(18.dp))
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it.take(30) },
+                    singleLine = true,
+                    placeholder = { Text(tl("Pesquisar moeda ou cripto..."), fontSize = 13.sp) },
+                    leadingIcon = { Icon(Icons.Outlined.Search, null, Modifier.size(18.dp)) },
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(10.dp))
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 360.dp)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    if (filtered.isEmpty()) {
+                        Text(
+                            tl("Nenhuma moeda encontrada."),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(vertical = 16.dp),
+                        )
+                    }
+                    filtered.forEachIndexed { idx, cur ->
+                        val sel = cur.symbol in selected
+                        if (idx > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                        Surface(
+                            onClick = { Store.toggleCurrency(cur.symbol) },
+                            color = Color.Transparent,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                Modifier.fillMaxWidth().padding(vertical = 12.dp, horizontal = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    cur.symbol,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (sel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.width(52.dp),
+                                )
+                                Text(
+                                    cur.name,
+                                    fontSize = 14.sp,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                if (sel) {
+                                    Icon(Icons.Filled.Check, "Selecionada", tint = colors.up, modifier = Modifier.size(19.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    Surface(
+                        onClick = onDismiss,
+                        shape = RoundedCornerShape(50),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        border = BorderStroke(1.dp, subtleBorder),
+                    ) {
+                        Text(
+                            tl("Concluir"),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 9.dp),
+                        )
+                    }
                 }
             }
         }
     }
 }
 
-private val PERIODS = listOf("today" to "Hoje", "7d" to "7d", "30d" to "30d", "90d" to "90d", "1y" to "1A")
+@Composable
+private fun ExchangePickerModal(onDismiss: () -> Unit) {
+    val colors = LocalNewsColors.current
+    val subtleBorder = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+    val selected = Store.selectedExchanges.value
+    var query by remember { mutableStateOf("") }
+    val filtered = remember(query) {
+        val q = query.trim().foldAccents()
+        if (q.isBlank()) Store.EXCHANGE_PRESETS
+        else Store.EXCHANGE_PRESETS.filter {
+            it.name.foldAccents().contains(q) || it.symbol.foldAccents().contains(q)
+        }
+    }
 
-@OptIn(ExperimentalLayoutApi::class)
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = colors.card,
+            border = BorderStroke(1.dp, subtleBorder),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 24.dp),
+        ) {
+            Column(Modifier.padding(20.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        tl("Escolher bolsas"),
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f),
+                    )
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(30.dp)) {
+                        Icon(Icons.Filled.Close, tl("Fechar"), Modifier.size(18.dp))
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it.take(30) },
+                    singleLine = true,
+                    placeholder = { Text(tl("Pesquisar bolsa..."), fontSize = 13.sp) },
+                    leadingIcon = { Icon(Icons.Outlined.Search, null, Modifier.size(18.dp)) },
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(10.dp))
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 320.dp)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    if (filtered.isEmpty()) {
+                        Text(
+                            tl("Nenhuma bolsa encontrada."),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(vertical = 16.dp),
+                        )
+                    }
+                    filtered.forEachIndexed { idx, ex ->
+                        val sel = ex.symbol in selected
+                        if (idx > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                        Surface(
+                            onClick = { Store.toggleExchange(ex.symbol) },
+                            color = Color.Transparent,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                Modifier.fillMaxWidth().padding(vertical = 13.dp, horizontal = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    ex.name,
+                                    fontSize = 14.sp,
+                                    fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                if (sel) {
+                                    Icon(Icons.Filled.Check, "Selecionada", tint = colors.up, modifier = Modifier.size(19.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    Surface(
+                        onClick = onDismiss,
+                        shape = RoundedCornerShape(50),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        border = BorderStroke(1.dp, subtleBorder),
+                    ) {
+                        Text(
+                            tl("Concluir"),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 9.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun CurrencyThermometerCard(
     fallbackUsd: Quote?,
@@ -470,40 +608,25 @@ private fun CurrencyThermometerCard(
     var loading by remember { mutableStateOf(false) }
     var showAddCurrency by remember { mutableStateOf(false) }
     var showConverter by rememberSaveable { mutableStateOf(false) }
+    var useTourismRate by rememberSaveable { mutableStateOf(false) }
     var brlInput by rememberSaveable { mutableStateOf("100") }
 
-    if (activeSymbol !in currencies && currencies.isNotEmpty()) {
-        activeSymbol = currencies.first()
+    LaunchedEffect(currencies) {
+        if (activeSymbol !in currencies && currencies.isNotEmpty()) {
+            activeSymbol = currencies.first()
+            useTourismRate = false
+        }
     }
 
     LaunchedEffect(activeSymbol, activeRange) {
+        if (hist?.symbol != activeSymbol) hist = null
         loading = true
         hist = runCatching { Api.currencyHistory(activeSymbol, activeRange) }.getOrNull()
         loading = false
     }
 
     if (showAddCurrency) {
-        AlertDialog(
-            onDismissRequest = { showAddCurrency = false },
-            title = { Text(tl("Moedas no Termômetro")) },
-            text = {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Store.CURRENCY_PRESETS.forEach { cur ->
-                        val sel = cur.symbol in currencies
-                        FilterChip(
-                            selected = sel,
-                            onClick = { Store.toggleCurrency(cur.symbol) },
-                            label = { Text("${cur.name} (${cur.symbol})") },
-                            leadingIcon = if (sel) { { Icon(Icons.Filled.Check, null) } } else null,
-                            shape = RoundedCornerShape(50),
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showAddCurrency = false }) { Text(tl("Pronto")) }
-            },
-        )
+        CurrencyPickerModal(onDismiss = { showAddCurrency = false })
     }
 
     val displayName = hist?.name ?: Store.CURRENCY_PRESETS.firstOrNull { it.symbol == activeSymbol }?.name ?: activeSymbol
@@ -513,14 +636,16 @@ private fun CurrencyThermometerCard(
     val pts = hist?.points?.takeIf { it.size >= 2 } ?: if (activeSymbol == "USD") fallbackUsd?.points.orEmpty() else emptyList()
     val minVal = hist?.min ?: pts.minOrNull() ?: curValue
     val maxVal = hist?.max ?: pts.maxOrNull() ?: curValue
+    val commercialVal = hist?.commercial?.takeIf { it > 0.0 } ?: curValue
+    val tourismVal = hist?.tourism?.takeIf { it > 0.0 } ?: 0.0
+    val bidVal = hist?.bid?.takeIf { it > 0.0 } ?: 0.0
+    val askVal = hist?.ask?.takeIf { it > 0.0 } ?: 0.0
+    val note = hist?.note.orEmpty()
 
     val up = changeVal >= 0
-    val trendColor = if (up) colors.up else colors.down
+    val trendColor = if (kotlin.math.abs(changeVal) < 0.05) MaterialTheme.colorScheme.onSurfaceVariant else if (up) colors.up else colors.down
     val rangeLabel = PERIODS.firstOrNull { it.first == activeRange }?.second ?: "Hoje"
-    val changeSummary = when {
-        activeRange == "today" -> "${pct(changeVal)} hoje"
-        else -> "${pct(changeVal)} ($rangeLabel)"
-    }
+    val changeSummary = if (activeRange == "today") "${pct(changeVal)} hoje" else "${pct(changeVal)} ($rangeLabel)"
 
     Surface(
         shape = RoundedCornerShape(22.dp),
@@ -529,7 +654,6 @@ private fun CurrencyThermometerCard(
         modifier = modifier.fillMaxWidth(),
     ) {
         Column(Modifier.padding(18.dp)) {
-            // Cabeçalho do card
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                 Text(
                     tl("Termômetro de Moedas"),
@@ -552,7 +676,7 @@ private fun CurrencyThermometerCard(
 
             Spacer(Modifier.height(12.dp))
 
-            // Barra segmentada limpa de moedas (USD | EUR | BTC | +)
+            // Barra segmentada fosca de moedas (sem azul forte!)
             Surface(
                 shape = RoundedCornerShape(50),
                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
@@ -566,16 +690,17 @@ private fun CurrencyThermometerCard(
                     items(currencies) { sym ->
                         val sel = activeSymbol == sym
                         Surface(
-                            onClick = { activeSymbol = sym },
+                            onClick = { activeSymbol = sym; useTourismRate = false },
                             shape = RoundedCornerShape(50),
-                            color = if (sel) MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f) else Color.Transparent,
+                            color = if (sel) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent,
+                            border = if (sel) BorderStroke(1.dp, subtleBorder) else null,
                         ) {
                             Text(
                                 sym,
                                 fontSize = 13.sp,
                                 fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
-                                color = if (sel) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 7.dp),
+                                color = if (sel) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 15.dp, vertical = 7.dp),
                             )
                         }
                     }
@@ -599,13 +724,14 @@ private fun CurrencyThermometerCard(
 
             Spacer(Modifier.height(14.dp))
 
-            // Preço em destaque + botão compacto Converter
+            // Cotação principal + botão Converter
             Row(
                 Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Column(Modifier.weight(1f)) {
+                    Text(displayName, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
                             displayPrice,
@@ -615,72 +741,111 @@ private fun CurrencyThermometerCard(
                         )
                         if (loading) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
                     }
-                    Text(
-                        changeSummary,
-                        color = trendColor,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium,
-                    )
+                    Text(changeSummary, color = trendColor, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                 }
                 if (curValue > 0) {
                     Surface(
                         onClick = { showConverter = !showConverter },
                         shape = RoundedCornerShape(50),
-                        color = if (showConverter) MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.8f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                        color = if (showConverter) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
                         border = BorderStroke(1.dp, subtleBorder),
                     ) {
                         Text(
                             tl("Converter"),
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = if (showConverter) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface,
+                            color = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
                         )
                     }
                 }
             }
 
-            // Conversor expansível sob demanda (tira a cara de formulário fixo!)
-            AnimatedVisibility(showConverter && curValue > 0) {
-                val brlNum = brlInput.replace(",", ".").toDoubleOrNull() ?: 0.0
-                val converted = if (curValue > 0) brlNum / curValue else 0.0
+            // Detalhes didáticos automáticos em letras miúdas (Comercial · Turismo · Compra/Venda)
+            if (tourismVal > 0.0 || (bidVal > 0.0 && askVal > 0.0)) {
+                Spacer(Modifier.height(10.dp))
                 Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(top = 12.dp),
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    OutlinedTextField(
-                        value = brlInput,
-                        onValueChange = { if (it.length <= 10) brlInput = it },
-                        label = { Text("Valor em R$") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        modifier = Modifier.width(130.dp),
-                    )
-                    Text(
-                        "= ${String.format(Locale("pt", "BR"), if (activeSymbol == "BTC") "%.6f" else "%.2f", converted)} $activeSymbol",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                    )
+                    if (tourismVal > 0.0) {
+                        DetailMiniPill("Comercial R$ ${fmtCurrencyValue(commercialVal)}")
+                        DetailMiniPill("Turismo R$ ${fmtCurrencyValue(tourismVal)}")
+                    } else if (bidVal > 0.0 && askVal > 0.0) {
+                        DetailMiniPill("Compra R$ ${fmtCurrencyValue(bidVal)}")
+                        DetailMiniPill("Venda R$ ${fmtCurrencyValue(askVal)}")
+                    }
+                }
+            }
+            if (note.isNotBlank()) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    note,
+                    fontSize = 11.sp,
+                    lineHeight = 15.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            // Conversor expansível sob demanda (com opção Comercial/Turismo quando disponível)
+            AnimatedVisibility(showConverter && curValue > 0) {
+                val effectiveRate = if (useTourismRate && tourismVal > 0.0) tourismVal else curValue
+                val brlNum = brlInput.replace(",", ".").toDoubleOrNull() ?: 0.0
+                val converted = if (effectiveRate > 0) brlNum / effectiveRate else 0.0
+                Column(Modifier.fillMaxWidth().padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (tourismVal > 0.0) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            FilterChip(
+                                selected = !useTourismRate,
+                                onClick = { useTourismRate = false },
+                                label = { Text("Comercial", fontSize = 11.sp) },
+                                shape = RoundedCornerShape(50),
+                            )
+                            FilterChip(
+                                selected = useTourismRate,
+                                onClick = { useTourismRate = true },
+                                label = { Text("Turismo", fontSize = 11.sp) },
+                                shape = RoundedCornerShape(50),
+                            )
+                        }
+                    }
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        OutlinedTextField(
+                            value = brlInput,
+                            onValueChange = { if (it.length <= 10) brlInput = it },
+                            label = { Text("Valor em R$") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            modifier = Modifier.width(130.dp),
+                        )
+                        Text(
+                            "= ${String.format(Locale("pt", "BR"), if (activeSymbol == "BTC" || activeSymbol == "ETH") "%.6f" else "%.2f", converted)} $activeSymbol",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
                 }
             }
 
             // Gráfico + Mín / Máx
             if (pts.size >= 2) {
                 Spacer(Modifier.height(14.dp))
-                Sparkline(pts, height = 64.dp)
+                Sparkline(pts, height = 62.dp)
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "${tl("Mín")} ${String.format(Locale("pt", "BR"), "%.2f", minVal)} · ${tl("Máx")} ${String.format(Locale("pt", "BR"), "%.2f", maxVal)}",
+                    "${tl("Mín")} ${fmtCurrencyValue(minVal)} · ${tl("Máx")} ${fmtCurrencyValue(maxVal)}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.align(Alignment.CenterHorizontally),
                 )
             }
 
-            // Períodos limpos (Hoje · 7d · 30d · 90d · 1A)
+            // Períodos
             Spacer(Modifier.height(12.dp))
             Row(
                 Modifier.fillMaxWidth(),
@@ -705,7 +870,7 @@ private fun CurrencyThermometerCard(
                 }
             }
 
-            // Alertas ativos (se houver)
+            // Alertas ativos
             val alerts = Store.priceAlerts.toList()
             if (alerts.isNotEmpty()) {
                 Spacer(Modifier.height(12.dp))
@@ -733,11 +898,292 @@ private fun CurrencyThermometerCard(
     }
 }
 
+private fun fmtCurrencyValue(v: Double): String {
+    val loc = Locale("pt", "BR")
+    return when {
+        v > 0 && v < 0.01 -> String.format(loc, "%.5f", v)
+        v > 0 && v < 0.1 -> String.format(loc, "%.4f", v)
+        v > 0 && v < 1.0 -> String.format(loc, "%.3f", v)
+        else -> String.format(loc, "%,.2f", v)
+    }
+}
+
+@Composable
+private fun DetailMiniPill(text: String) {
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+    ) {
+        Text(
+            text,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun ExchangesCarouselSection(
+    b3FallbackQuotes: List<Quote>,
+    b3FallbackMovers: List<Mover>,
+    onOpenPicker: () -> Unit,
+    onAlert: (Mover, String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val exchanges = Store.selectedExchanges.value.ifEmpty { Store.DEFAULT_EXCHANGES }
+    val pagerState = rememberPagerState(pageCount = { exchanges.size })
+    val boards = remember { mutableStateMapOf<String, ExchangeBoard>() }
+    val loadingIds = remember { mutableStateMapOf<String, Boolean>() }
+
+    LaunchedEffect(exchanges.size) {
+        if (pagerState.currentPage >= exchanges.size) {
+            pagerState.scrollToPage((exchanges.size - 1).coerceAtLeast(0))
+        }
+    }
+
+    // Preenche/atualiza B3 com os dados do /api/finance (inclusive em pull-to-refresh)
+    LaunchedEffect(b3FallbackQuotes, b3FallbackMovers) {
+        if (b3FallbackMovers.isNotEmpty()) {
+            val ibov = b3FallbackQuotes.firstOrNull { it.symbol == "IBOV" }
+            boards["B3"] = ExchangeBoard(
+                id = "B3",
+                name = "B3 · Ibovespa",
+                indexName = "Ibovespa",
+                indexDisplay = ibov?.display ?: "—",
+                indexChange = ibov?.change ?: 0.0,
+                currency = "R$",
+                movers = b3FallbackMovers,
+            )
+        }
+    }
+
+    val currentExId = exchanges.getOrNull(pagerState.currentPage) ?: exchanges.firstOrNull() ?: "B3"
+    LaunchedEffect(currentExId) {
+        if (currentExId !in boards) {
+            loadingIds[currentExId] = true
+            runCatching { Api.exchangeBoard(currentExId) }.getOrNull()?.let { boards[currentExId] = it }
+            loadingIds[currentExId] = false
+        }
+    }
+
+    Column(modifier.fillMaxWidth()) {
+        HorizontalPager(
+            state = pagerState,
+            key = { idx -> exchanges.getOrNull(idx) ?: idx },
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            pageSpacing = 12.dp,
+            modifier = Modifier.fillMaxWidth(),
+        ) { page ->
+            val exId = exchanges.getOrNull(page) ?: return@HorizontalPager
+            val presetName = Store.EXCHANGE_PRESETS.firstOrNull { it.symbol == exId }?.name?.substringBefore(" (") ?: exId
+            val board = boards[exId]
+            val curSym = board?.currency ?: "R$"
+            val isLoading = loadingIds[exId] == true && board == null
+            ExchangeBoardCard(
+                title = board?.name ?: presetName,
+                indexDisplay = board?.indexDisplay ?: "—",
+                indexChange = board?.indexChange ?: 0.0,
+                currency = curSym,
+                movers = board?.movers.orEmpty(),
+                loading = isLoading,
+                onOpenPicker = onOpenPicker,
+                onAlert = { m -> onAlert(m, curSym) },
+            )
+        }
+
+        if (exchanges.size > 1) {
+            Spacer(Modifier.height(10.dp))
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                repeat(exchanges.size) { idx ->
+                    val active = idx == pagerState.currentPage
+                    Box(
+                        Modifier
+                            .padding(horizontal = 3.dp)
+                            .size(width = if (active) 16.dp else 6.dp, height = 6.dp)
+                            .clip(CircleShape)
+                            .background(if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExchangeBoardCard(
+    title: String,
+    indexDisplay: String,
+    indexChange: Double,
+    currency: String,
+    movers: List<Mover>,
+    loading: Boolean,
+    onOpenPicker: () -> Unit,
+    onAlert: (Mover) -> Unit,
+) {
+    val colors = LocalNewsColors.current
+    val subtleBorder = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+    var filterTab by rememberSaveable(title) { mutableIntStateOf(0) }
+    val filtered = when (filterTab) {
+        1 -> movers.filter { it.change > 0 }
+        2 -> movers.filter { it.change < 0 }.sortedBy { it.change }
+        else -> movers
+    }
+    val idxUp = indexChange >= 0
+    val idxBadgeBg = if (kotlin.math.abs(indexChange) < 0.05) MaterialTheme.colorScheme.surfaceVariant else if (idxUp) colors.up.copy(alpha = 0.18f) else colors.down.copy(alpha = 0.18f)
+    val idxBadgeFg = if (kotlin.math.abs(indexChange) < 0.05) MaterialTheme.colorScheme.onSurfaceVariant else if (idxUp) colors.up else colors.down
+
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = colors.card,
+        border = BorderStroke(1.dp, subtleBorder),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(horizontal = 18.dp, vertical = 14.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Surface(
+                    onClick = onOpenPicker,
+                    shape = RoundedCornerShape(50),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                    border = BorderStroke(1.dp, subtleBorder),
+                ) {
+                    Text(
+                        "+ ${tl("Bolsa")}",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(8.dp))
+
+            // Linha do índice + filtro inline Tudo | Altas | Baixas
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(idxBadgeBg)
+                        .padding(horizontal = 7.dp, vertical = 3.dp),
+                ) {
+                    Text(pct(indexChange), color = idxBadgeFg, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                }
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    indexDisplay,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    modifier = Modifier.weight(1f),
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    listOf("Tudo", "Altas", "Baixas").forEachIndexed { i, label ->
+                        val sel = filterTab == i
+                        Surface(
+                            onClick = { filterTab = i },
+                            shape = RoundedCornerShape(50),
+                            color = if (sel) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent,
+                        ) {
+                            Text(
+                                tl(label),
+                                fontSize = 11.sp,
+                                fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                                color = if (sel) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(8.dp))
+
+            if (loading) {
+                Box(Modifier.fillMaxWidth().padding(vertical = 24.dp), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+                }
+            } else if (filtered.isEmpty()) {
+                Text(
+                    when (filterTab) {
+                        1 -> "Nenhuma ação em alta nesta bolsa no momento."
+                        2 -> "Nenhuma ação em baixa nesta bolsa no momento."
+                        else -> "Cotações indisponíveis no momento."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(vertical = 14.dp),
+                )
+            } else {
+                filtered.take(6).forEachIndexed { i, m ->
+                    if (i > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                    Row(
+                        Modifier.fillMaxWidth().padding(vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            m.symbol,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            "$currency " + String.format(Locale("pt", "BR"), "%,.2f", m.value),
+                            fontSize = 13.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        val up = m.change >= 0
+                        Text(
+                            pct(m.change),
+                            color = if (kotlin.math.abs(m.change) < 0.05) MaterialTheme.colorScheme.onSurfaceVariant else if (up) colors.up else colors.down,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.widthIn(min = 54.dp),
+                            textAlign = TextAlign.End,
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        val hasMoverAlert = Store.hasActiveAlert(m.symbol)
+                        IconButton(onClick = { onAlert(m) }, modifier = Modifier.size(28.dp)) {
+                            Icon(
+                                if (hasMoverAlert) Icons.Filled.NotificationsActive else Icons.Outlined.NotificationsNone,
+                                "Alerta de preço",
+                                Modifier.size(16.dp),
+                                tint = if (hasMoverAlert) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun PriceAlertDialog(
     symbol: String,
     name: String,
     currentPrice: Double,
+    currency: String = "R$",
     existing: PriceAlert?,
     onSaved: () -> Unit,
     onDismiss: () -> Unit,
@@ -756,7 +1202,7 @@ private fun PriceAlertDialog(
         text = {
             Column {
                 Text(
-                    "Valor atual: R$ " + String.format(Locale("pt", "BR"), "%,.2f", currentPrice),
+                    "Valor atual: $currency " + fmtCurrencyValue(currentPrice),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -779,7 +1225,7 @@ private fun PriceAlertDialog(
                 OutlinedTextField(
                     value = targetText,
                     onValueChange = { targetText = it },
-                    label = { Text("Valor alvo (R$)") },
+                    label = { Text("Valor alvo ($currency)") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     modifier = Modifier.fillMaxWidth(),
@@ -804,120 +1250,4 @@ private fun PriceAlertDialog(
             TextButton(onClick = onDismiss) { Text(tl("Cancelar")) }
         },
     )
-}
-
-@Composable
-private fun MoversCard(
-    movers: List<Mover>,
-    open: Boolean,
-    onToggle: () -> Unit,
-    onAlert: (Mover) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val colors = LocalNewsColors.current
-    val subtleBorder = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
-    var filterTab by rememberSaveable { mutableIntStateOf(0) }
-    val filtered = when (filterTab) {
-        1 -> movers.filter { it.change > 0 }
-        2 -> movers.filter { it.change < 0 }.sortedBy { it.change }
-        else -> movers
-    }
-
-    Surface(
-        shape = RoundedCornerShape(22.dp),
-        color = colors.card,
-        border = BorderStroke(1.dp, subtleBorder),
-        modifier = modifier.fillMaxWidth(),
-    ) {
-        Column(Modifier.padding(horizontal = 18.dp, vertical = 12.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    tl("Destaques da B3"),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.weight(1f),
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
-                    listOf("Tudo", "Altas", "Baixas").forEachIndexed { i, label ->
-                        val sel = filterTab == i
-                        Surface(
-                            onClick = { filterTab = i; if (!open) onToggle() },
-                            shape = RoundedCornerShape(50),
-                            color = if (sel) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent,
-                        ) {
-                            Text(
-                                tl(label),
-                                fontSize = 11.sp,
-                                fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
-                                color = if (sel) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                            )
-                        }
-                    }
-                    IconButton(onClick = onToggle, modifier = Modifier.size(28.dp)) {
-                        Icon(
-                            if (open) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
-                            if (open) "Recolher" else "Expandir",
-                            Modifier.size(18.dp),
-                        )
-                    }
-                }
-            }
-            AnimatedVisibility(open) {
-                Column(Modifier.padding(top = 6.dp)) {
-                    if (filtered.isEmpty()) {
-                        Text(
-                            if (filterTab == 1) "Nenhuma ação monitorada em alta no momento." else "Nenhuma ação monitorada em baixa no momento.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(vertical = 12.dp),
-                        )
-                    } else {
-                        filtered.take(8).forEachIndexed { i, m ->
-                            if (i > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
-                            Row(
-                                Modifier.fillMaxWidth().padding(vertical = 11.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    m.symbol,
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                Text(
-                                    "R$ " + String.format(Locale("pt", "BR"), "%,.2f", m.value),
-                                    fontSize = 14.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                Spacer(Modifier.width(12.dp))
-                                val up = m.change >= 0
-                                Text(
-                                    pct(m.change),
-                                    color = if (up) colors.up else colors.down,
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    modifier = Modifier.widthIn(min = 56.dp),
-                                    textAlign = androidx.compose.ui.text.style.TextAlign.End,
-                                )
-                                Spacer(Modifier.width(4.dp))
-                                val hasMoverAlert = Store.hasActiveAlert(m.symbol)
-                                IconButton(onClick = { onAlert(m) }, modifier = Modifier.size(28.dp)) {
-                                    Icon(
-                                        if (hasMoverAlert) Icons.Filled.NotificationsActive else Icons.Outlined.NotificationsNone,
-                                        "Alerta de preço",
-                                        Modifier.size(16.dp),
-                                        tint = if (hasMoverAlert) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
 }

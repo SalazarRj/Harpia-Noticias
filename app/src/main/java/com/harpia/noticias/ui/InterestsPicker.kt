@@ -57,8 +57,15 @@ import androidx.compose.material.icons.outlined.SportsEsports
 import androidx.compose.material.icons.outlined.SportsSoccer
 import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material.icons.outlined.TrendingUp
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Tv
 import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -95,7 +102,7 @@ val ALL_INTEREST_OPTIONS = listOf(
     InterestOption("Cinema", "🎬", "Cinema & Séries", "Cinema", listOf("Cinema", "Entretenimento"), Icons.Outlined.Movie, Icons.Filled.Movie),
     InterestOption("Games", "🎮", "Games", "Games", listOf("Games", "Tecnologia"), Icons.Outlined.SportsEsports, Icons.Filled.SportsEsports),
     InterestOption("Tecnologia", "💻", "Tecnologia & IA", "Tech", listOf("Tecnologia"), Icons.Outlined.Memory, Icons.Filled.Memory),
-    InterestOption("Saúde", "🏥", "Saúde & Ciência", "Saúde", listOf("Ciência & Saúde", "Saúde"), Icons.Outlined.FavoriteBorder, Icons.Filled.Favorite),
+    InterestOption("Saúde", "🏥", "Saúde & Medicina", "Saúde", listOf("Ciência & Saúde", "Saúde"), Icons.Outlined.FavoriteBorder, Icons.Filled.Favorite),
     InterestOption("Carros", "🚗", "Carros & Motos", "Carros", listOf("Carros"), Icons.Outlined.DirectionsCar, Icons.Filled.DirectionsCar),
     InterestOption("Música", "🎵", "Música & Cultura", "Música", listOf("Música", "Entretenimento"), Icons.Outlined.MusicNote, Icons.Filled.MusicNote),
     InterestOption("Brasil", "📰", "Brasil & Mundo", "Brasil", listOf("Brasil", "Mundo", "Política"), Icons.Outlined.Public, Icons.Filled.Public),
@@ -126,22 +133,65 @@ fun dynamicInterestOptions(): List<InterestOption> {
                 selectedIcon = Icons.Filled.AutoAwesome,
             )
         }
-    return ALL_INTEREST_OPTIONS + extras
+    val collator = java.text.Collator.getInstance(java.util.Locale("pt", "BR")).apply {
+        strength = java.text.Collator.PRIMARY
+    }
+    return (ALL_INTEREST_OPTIONS + extras).sortedWith { a, b -> collator.compare(a.label, b.label) }
 }
 
 /**
  * v0.39 — Lista Glassmorphism de interesses com ícone único limpo, destaque ciano nos marcados,
  * estrela dourada na categoria fixada na barra inferior e legenda resumida.
  */
+internal fun String.foldAccents(): String =
+    java.text.Normalizer.normalize(this, java.text.Normalizer.Form.NFD)
+        .replace(Regex("\p{Mn}+"), "")
+        .lowercase()
+
 @Composable
 fun InterestsSelectorList(showInfoCard: Boolean = true) {
     val g = glassPalette()
     val orderList = Store.userInterestsOrder.value
     val favId = Store.favoriteInterest.value
-    val options = dynamicInterestOptions()
+    val options = remember(Store.dynamicCategories.value) { dynamicInterestOptions() }
+    var query by remember { mutableStateOf("") }
+    val shown = remember(options, query) {
+        val q = query.trim().foldAccents()
+        if (q.isBlank()) options
+        else options.filter { opt ->
+            opt.label.foldAccents().contains(q) ||
+                opt.id.foldAccents().contains(q) ||
+                opt.categories.any { it.foldAccents().contains(q) }
+        }
+    }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        options.forEach { opt ->
+        OutlinedTextField(
+            value = query,
+            onValueChange = { query = it.take(40) },
+            singleLine = true,
+            placeholder = { Text(tl("Pesquisar categoria..."), fontSize = 13.sp, color = g.textMuted) },
+            leadingIcon = { Icon(Icons.Outlined.Search, null, tint = g.textMuted, modifier = Modifier.size(18.dp)) },
+            shape = RoundedCornerShape(14.dp),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = g.accent,
+                unfocusedBorderColor = g.border,
+                focusedContainerColor = g.surface,
+                unfocusedContainerColor = g.surface,
+                focusedTextColor = g.textPrimary,
+                unfocusedTextColor = g.textPrimary,
+            ),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        if (shown.isEmpty()) {
+            Text(
+                tl("Nenhuma categoria encontrada para essa busca."),
+                color = g.textMuted,
+                fontSize = 13.sp,
+                modifier = Modifier.padding(vertical = 8.dp),
+            )
+        }
+        shown.forEach { opt ->
             val orderPos = orderList.indexOf(opt.id)
             val isSel = orderPos >= 0
             val isFav = favId == opt.id

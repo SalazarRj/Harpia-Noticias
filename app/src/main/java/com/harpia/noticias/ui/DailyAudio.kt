@@ -820,24 +820,26 @@ fun buildDailyWhatsAppText(a: DailyAudio): String {
     val sb = StringBuilder()
     sb.append("📰 *").append(a.title.ifBlank { "Harpia em 5 minutos" }).append("*\n")
     var newsHeaderDone = false
+    var lastNewsHeader = ""
+    val seenHeads = mutableSetOf<String>()
     a.paragraphs.forEach { p ->
         when (p.kind) {
-            "weather" -> sb.append("\n☀️ *").append(tl("Clima")).append(":* ").append(p.text.removePrefix("No clima: ").trim()).append("\n")
+            "weather" -> sb.append("\n☀️ *").append(tl("Clima")).append(":* ").append(sanitizeForTts(p.text).removePrefix("No clima: ").trim()).append("\n")
             "news" -> {
-                if (p.title.isNotBlank()) {
-                    sb.append("\n*").append(tl(p.title)).append("*\n")
-                    newsHeaderDone = true
-                } else if (!newsHeaderDone) {
-                    sb.append("\n*").append(tl("Manchetes")).append("*\n")
+                val head = sanitizeForTts(p.headline.ifBlank { p.text.substringBefore(". ").removePrefix("Nas manchetes").trim(' ', '.') })
+                if (head.isBlank() || !seenHeads.add(head.lowercase())) return@forEach
+                val header = if (p.title.isNotBlank()) tl(p.title) else if (!newsHeaderDone) tl("Manchetes") else ""
+                if (header.isNotBlank() && header != lastNewsHeader) {
+                    sb.append("\n*").append(header).append("*\n")
+                    lastNewsHeader = header
                     newsHeaderDone = true
                 }
-                val head = p.headline.ifBlank { p.text.substringBefore(". ").removePrefix("Nas manchetes").trim(' ', '.') }
                 sb.append("• ").append(head)
                 if (p.link.isNotBlank()) sb.append("\n  ").append(p.link)
                 sb.append("\n")
             }
-            "market" -> sb.append("\n📈 *").append(tl("Mercado")).append(":* ").append(p.text.removePrefix("No mercado: ").trim()).append("\n")
-            "team" -> sb.append("\n⚽ *").append(p.title).append(":* ").append(p.text.substringAfter(": ", p.text).trim()).append("\n")
+            "market" -> if (Store.hasFinanceInterest()) sb.append("\n📈 *").append(tl("Mercado")).append(":* ").append(sanitizeForTts(p.text).removePrefix("No mercado: ").trim()).append("\n")
+            "team" -> if (Store.hasSportsInterest()) sb.append("\n⚽ *").append(p.title).append(":* ").append(sanitizeForTts(p.text).substringAfter(": ", sanitizeForTts(p.text)).trim()).append("\n")
         }
     }
     sb.append("\n").append(tl("Ouça o resumo completo no app Harpia Notícias")).append(" 👇\n")

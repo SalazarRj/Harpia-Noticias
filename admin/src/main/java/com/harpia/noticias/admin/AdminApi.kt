@@ -170,8 +170,8 @@ object AdminPrefs {
 
 object AdminApi {
 
-    val CATEGORIES = listOf("Brasil", "Economia", "Mercados", "Futebol", "F1", "Esportes", "Mundo", "Tecnologia", "Novelas & TV", "Cinema", "Entretenimento", "Games", "Ciência & Saúde", "Carros", "Música", "Astronomia", "Viagens", "Gastronomia", "Agro", "Carreira", "Geral")
-    val TOPICS = listOf("Geral", "Brasil", "Economia", "Mercados", "Finanças", "Futebol", "F1", "Esportes", "Mundo", "Tecnologia", "Novelas & TV", "Cinema", "Entretenimento", "Games", "Ciência & Saúde", "Carros", "Música", "Astronomia", "Viagens", "Gastronomia", "Agro", "Carreira")
+    val CATEGORIES = listOf("Agro", "Astronomia", "Brasil", "Carreira", "Carros", "Ciência & Saúde", "Cinema", "Economia", "Entretenimento", "Esportes", "F1", "Futebol", "Games", "Gastronomia", "Geral", "Mercados", "Mundo", "Música", "Novelas & TV", "Tecnologia", "Viagens")
+    val TOPICS = listOf("Agro", "Astronomia", "Brasil", "Carreira", "Carros", "Ciência & Saúde", "Cinema", "Economia", "Entretenimento", "Esportes", "F1", "Finanças", "Futebol", "Games", "Gastronomia", "Geral", "Mercados", "Mundo", "Música", "Novelas & TV", "Tecnologia", "Viagens")
 
     private suspend fun call(method: String, path: String, body: JSONObject? = null): JSONObject = withContext(Dispatchers.IO) {
         val conn = URL(AdminPrefs.workerUrl.trimEnd('/') + path).openConnection() as HttpURLConnection

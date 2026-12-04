@@ -51,14 +51,35 @@ object Store {
     val DEFAULT_QUOTES = setOf("IBOV", "USD", "BTC", "EUR")
     val DEFAULT_CURRENCIES = listOf("USD", "EUR", "BTC")
     val CURRENCY_PRESETS = listOf(
-        CurrencyOption("USD", "Dólar"),
+        CurrencyOption("USD", "Dólar Americano"),
         CurrencyOption("EUR", "Euro"),
         CurrencyOption("BTC", "Bitcoin"),
-        CurrencyOption("GBP", "Libra"),
-        CurrencyOption("ARS", "Peso Arg."),
-        CurrencyOption("JPY", "Iene"),
-        CurrencyOption("CAD", "Dólar Can."),
+        CurrencyOption("ETH", "Ethereum"),
+        CurrencyOption("SOL", "Solana"),
+        CurrencyOption("GBP", "Libra Esterlina"),
+        CurrencyOption("ARS", "Peso Argentino"),
+        CurrencyOption("JPY", "Iene Japonês"),
+        CurrencyOption("CAD", "Dólar Canadense"),
         CurrencyOption("CHF", "Franco Suíço"),
+        CurrencyOption("AUD", "Dólar Australiano"),
+        CurrencyOption("CNY", "Yuan Chinês"),
+        CurrencyOption("MXN", "Peso Mexicano"),
+        CurrencyOption("CLP", "Peso Chileno"),
+        CurrencyOption("UYU", "Peso Uruguaio"),
+        CurrencyOption("PYG", "Guarani Paraguaio"),
+        CurrencyOption("TRY", "Lira Turca"),
+        CurrencyOption("ZAR", "Rand Sul-Africano"),
+        CurrencyOption("INR", "Rúpia Indiana"),
+        CurrencyOption("KRW", "Won Sul-Coreano"),
+    )
+    val DEFAULT_EXCHANGES = listOf("B3", "NASDAQ", "SP500")
+    val EXCHANGE_PRESETS = listOf(
+        CurrencyOption("B3", "B3 · Ibovespa (Brasil)"),
+        CurrencyOption("NASDAQ", "Nasdaq (EUA · Tech)"),
+        CurrencyOption("SP500", "S&P 500 (EUA)"),
+        CurrencyOption("DOW", "Dow Jones (EUA)"),
+        CurrencyOption("EUROSTOXX", "Euro Stoxx 50 (Europa)"),
+        CurrencyOption("NIKKEI", "Nikkei 225 (Japão)"),
     )
 
     val TEAM_LEAGUES = listOf("Todos", "Série A", "Série B", "Europa")
@@ -100,6 +121,7 @@ object Store {
     val selectedQuotes = mutableStateOf<Set<String>>(DEFAULT_QUOTES)
     val customQuoteSymbols = mutableStateOf<Set<String>>(emptySet())
     val selectedCurrencies = mutableStateOf<List<String>>(DEFAULT_CURRENCIES)
+    val selectedExchanges = mutableStateOf<List<String>>(DEFAULT_EXCHANGES)
     val priceAlerts = mutableStateListOf<PriceAlert>()
     val favoriteTeams = mutableStateOf<Set<String>>(emptySet())
     // v0.21 — Modo Secador e som personalizado de gols
@@ -168,7 +190,9 @@ object Store {
         selectedQuotes.value = prefs.getStringSet("selected_quotes", null)?.toSet() ?: DEFAULT_QUOTES
         customQuoteSymbols.value = prefs.getStringSet("custom_quotes", null)?.toSet() ?: emptySet()
         val curStr = prefs.getString("selected_currencies", null)
-        selectedCurrencies.value = if (!curStr.isNullOrBlank()) curStr.split(",").filter { it.isNotBlank() } else DEFAULT_CURRENCIES
+        selectedCurrencies.value = if (!curStr.isNullOrBlank()) curStr.split(",").filter { it.isNotBlank() }.ifEmpty { DEFAULT_CURRENCIES } else DEFAULT_CURRENCIES
+        val exStr = prefs.getString("selected_exchanges", null)
+        selectedExchanges.value = if (!exStr.isNullOrBlank()) exStr.split(",").filter { it.isNotBlank() }.ifEmpty { DEFAULT_EXCHANGES } else DEFAULT_EXCHANGES
 
         priceAlerts.clear()
         runCatching {
@@ -401,6 +425,7 @@ object Store {
         selectedQuotes.value = DEFAULT_QUOTES
         customQuoteSymbols.value = emptySet()
         selectedCurrencies.value = DEFAULT_CURRENCIES
+        selectedExchanges.value = DEFAULT_EXCHANGES
         priceAlerts.clear()
         favoriteTeams.value = emptySet()
         jinxTeams.value = emptySet()
@@ -669,10 +694,20 @@ object Store {
 
     fun toggleCurrency(symbol: String) {
         val sym = symbol.trim().uppercase()
+        if (sym.isBlank()) return
         val cur = selectedCurrencies.value.toMutableList()
         if (sym in cur && cur.size > 1) cur.remove(sym) else if (sym !in cur) cur.add(sym)
         selectedCurrencies.value = cur
         prefs.edit().putString("selected_currencies", cur.joinToString(",")).apply()
+    }
+
+    fun toggleExchange(id: String) {
+        val norm = id.trim().uppercase()
+        if (norm.isBlank()) return
+        val cur = selectedExchanges.value.toMutableList()
+        if (norm in cur && cur.size > 1) cur.remove(norm) else if (norm !in cur) cur.add(norm)
+        selectedExchanges.value = cur
+        prefs.edit().putString("selected_exchanges", cur.joinToString(",")).apply()
     }
 
     private fun saveAlerts() {
