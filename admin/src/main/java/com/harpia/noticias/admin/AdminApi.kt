@@ -170,8 +170,8 @@ object AdminPrefs {
 
 object AdminApi {
 
-    val CATEGORIES = listOf("Brasil", "Economia", "Mercados", "Futebol", "F1", "Esportes", "Mundo", "Tecnologia", "Novelas & TV", "Cinema", "Entretenimento", "Games", "Ciência & Saúde", "Carros", "Música", "Geral")
-    val TOPICS = listOf("Geral", "Brasil", "Economia", "Mercados", "Finanças", "Futebol", "F1", "Esportes", "Mundo", "Tecnologia", "Novelas & TV", "Cinema", "Entretenimento", "Games", "Ciência & Saúde", "Carros", "Música")
+    val CATEGORIES = listOf("Brasil", "Economia", "Mercados", "Futebol", "F1", "Esportes", "Mundo", "Tecnologia", "Novelas & TV", "Cinema", "Entretenimento", "Games", "Ciência & Saúde", "Carros", "Música", "Astronomia", "Viagens", "Gastronomia", "Agro", "Carreira", "Geral")
+    val TOPICS = listOf("Geral", "Brasil", "Economia", "Mercados", "Finanças", "Futebol", "F1", "Esportes", "Mundo", "Tecnologia", "Novelas & TV", "Cinema", "Entretenimento", "Games", "Ciência & Saúde", "Carros", "Música", "Astronomia", "Viagens", "Gastronomia", "Agro", "Carreira")
 
     private suspend fun call(method: String, path: String, body: JSONObject? = null): JSONObject = withContext(Dispatchers.IO) {
         val conn = URL(AdminPrefs.workerUrl.trimEnd('/') + path).openConnection() as HttpURLConnection

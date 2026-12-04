@@ -25,7 +25,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DirectionsCar
+import androidx.compose.material.icons.filled.Eco
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Flight
+import androidx.compose.material.icons.filled.Restaurant
+import androidx.compose.material.icons.filled.RocketLaunch
+import androidx.compose.material.icons.filled.Work
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Movie
@@ -38,7 +43,12 @@ import androidx.compose.material.icons.filled.TrendingUp
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.DirectionsCar
+import androidx.compose.material.icons.outlined.Eco
 import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.Flight
+import androidx.compose.material.icons.outlined.Restaurant
+import androidx.compose.material.icons.outlined.RocketLaunch
+import androidx.compose.material.icons.outlined.WorkOutline
 import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.MusicNote
@@ -89,6 +99,11 @@ val ALL_INTEREST_OPTIONS = listOf(
     InterestOption("Carros", "🚗", "Carros & Motos", "Carros", listOf("Carros"), Icons.Outlined.DirectionsCar, Icons.Filled.DirectionsCar),
     InterestOption("Música", "🎵", "Música & Cultura", "Música", listOf("Música", "Entretenimento"), Icons.Outlined.MusicNote, Icons.Filled.MusicNote),
     InterestOption("Brasil", "📰", "Brasil & Mundo", "Brasil", listOf("Brasil", "Mundo", "Política"), Icons.Outlined.Public, Icons.Filled.Public),
+    InterestOption("Astronomia", "🔭", "Astronomia & Espaço", "Espaço", listOf("Astronomia", "Ciência & Saúde"), Icons.Outlined.RocketLaunch, Icons.Filled.RocketLaunch),
+    InterestOption("Viagens", "✈️", "Viagens & Turismo", "Viagens", listOf("Viagens"), Icons.Outlined.Flight, Icons.Filled.Flight),
+    InterestOption("Gastronomia", "🍽️", "Gastronomia", "Culinária", listOf("Gastronomia"), Icons.Outlined.Restaurant, Icons.Filled.Restaurant),
+    InterestOption("Agro", "🌱", "Agro & Natureza", "Agro", listOf("Agro"), Icons.Outlined.Eco, Icons.Filled.Eco),
+    InterestOption("Carreira", "💼", "Carreira & Negócios", "Carreira", listOf("Carreira", "Economia"), Icons.Outlined.WorkOutline, Icons.Filled.Work),
 )
 
 /**
@@ -121,13 +136,14 @@ fun dynamicInterestOptions(): List<InterestOption> {
 @Composable
 fun InterestsSelectorList(showInfoCard: Boolean = true) {
     val g = glassPalette()
-    val selected = Store.userInterests.value
+    val orderList = Store.userInterestsOrder.value
     val favId = Store.favoriteInterest.value
     val options = dynamicInterestOptions()
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         options.forEach { opt ->
-            val isSel = opt.id in selected
+            val orderPos = orderList.indexOf(opt.id)
+            val isSel = orderPos >= 0
             val isFav = favId == opt.id
             val canStar = opt.id != "Esportes" && opt.id != "Finanças"
 
@@ -141,16 +157,34 @@ fun InterestsSelectorList(showInfoCard: Boolean = true) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 14.dp, end = 6.dp, top = 11.dp, bottom = 11.dp),
+                        .padding(start = 12.dp, end = 6.dp, top = 11.dp, bottom = 11.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    if (isSel) {
+                        Box(
+                            Modifier
+                                .size(22.dp)
+                                .clip(CircleShape)
+                                .background(g.accentSoft)
+                                .border(1.dp, g.borderActive, CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                "${orderPos + 1}",
+                                color = g.accent,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                    }
                     Icon(
                         imageVector = if (isSel) opt.selectedIcon else opt.icon,
                         contentDescription = null,
                         tint = if (isSel) g.accent else g.textSecondary,
                         modifier = Modifier.size(20.dp),
                     )
-                    Spacer(Modifier.width(12.dp))
+                    Spacer(Modifier.width(10.dp))
                     Text(
                         text = opt.label,
                         color = if (isSel) g.textPrimary else g.textSecondary,
@@ -294,7 +328,7 @@ fun InterestsPickerDialog(onDismiss: () -> Unit) {
                 }
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    tl("Marque o que você acompanha na Home e fixe 1 favorita com ★ na barra inferior."),
+                    tl("Marque na ordem que quiser ver na Home (1, 2, 3...) e fixe 1 favorita com ★ na barra inferior."),
                     color = g.textMuted,
                     fontSize = 12.sp,
                     lineHeight = 17.sp,

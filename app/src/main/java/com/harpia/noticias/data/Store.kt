@@ -106,9 +106,11 @@ object Store {
     val jinxTeams = mutableStateOf<Set<String>>(emptySet())
     val goalSoundMode = mutableStateOf("cheer")
     val preferredVoiceName = mutableStateOf("")
-    // v0.24 — App Dinâmico por Interesses (Home e abas se montam conforme escolha do usuário)
-    val DEFAULT_INTERESTS = setOf("Esportes", "Finanças", "Brasil", "Tecnologia")
+    // v0.24/v0.40 — App Dinâmico por Interesses com ordem numerada das fileiras na Home
+    val DEFAULT_INTERESTS_ORDER = listOf("Esportes", "Finanças", "Brasil", "Tecnologia")
+    val DEFAULT_INTERESTS = DEFAULT_INTERESTS_ORDER.toSet()
     val userInterests = mutableStateOf<Set<String>>(DEFAULT_INTERESTS)
+    val userInterestsOrder = mutableStateOf<List<String>>(DEFAULT_INTERESTS_ORDER)
     val favoriteInterest = mutableStateOf("")
     val lastGpsCity = mutableStateOf("")
     val teamBadges = mutableStateOf<Map<String, String>>(emptyMap())
@@ -219,8 +221,21 @@ object Store {
         jinxTeams.value = prefs.getStringSet("jinx_teams", emptySet())?.toSet().orEmpty()
         goalSoundMode.value = prefs.getString("goal_sound_mode", "cheer").orEmpty().ifBlank { "cheer" }
         preferredVoiceName.value = prefs.getString("tts_voice_name", "").orEmpty()
+        val savedOrderStr = prefs.getString("user_interests_order", null)
         val savedInt = prefs.getStringSet("user_interests", null)
-        userInterests.value = if (savedInt != null && savedInt.isNotEmpty()) savedInt.toSet() else DEFAULT_INTERESTS
+        val parsedOrder = savedOrderStr?.split(",")?.map { it.trim() }?.filter { it.isNotBlank() }?.distinct().orEmpty()
+        if (parsedOrder.isNotEmpty()) {
+            userInterestsOrder.value = parsedOrder
+            userInterests.value = parsedOrder.toSet()
+        } else if (savedInt != null && savedInt.isNotEmpty()) {
+            val s = savedInt.toSet()
+            val ordered = DEFAULT_INTERESTS_ORDER.filter { it in s } + s.filter { it !in DEFAULT_INTERESTS_ORDER }
+            userInterestsOrder.value = ordered
+            userInterests.value = s
+        } else {
+            userInterestsOrder.value = DEFAULT_INTERESTS_ORDER
+            userInterests.value = DEFAULT_INTERESTS
+        }
         favoriteInterest.value = prefs.getString("favorite_interest", "").orEmpty()
         lastGpsCity.value = prefs.getString("last_gps_city", "").orEmpty()
         updateChannel.value = prefs.getString("update_channel", "stable").orEmpty().ifBlank { "stable" }
@@ -392,6 +407,7 @@ object Store {
         goalSoundMode.value = "cheer"
         preferredVoiceName.value = ""
         userInterests.value = DEFAULT_INTERESTS
+        userInterestsOrder.value = DEFAULT_INTERESTS_ORDER
         favoriteInterest.value = ""
         lastGpsCity.value = ""
         teamBadges.value = emptyMap()
@@ -808,22 +824,27 @@ object Store {
     }
 
     fun toggleUserInterest(id: String) {
-        val cur = userInterests.value.toMutableSet()
-        if (id in cur) {
-            if (cur.size > 1) {
-                cur.remove(id)
+        val order = userInterestsOrder.value.toMutableList()
+        if (id in order) {
+            if (order.size > 1) {
+                order.remove(id)
                 if (favoriteInterest.value == id) {
                     favoriteInterest.value = ""
                     prefs.edit().putString("favorite_interest", "").apply()
                 }
             }
         } else {
-            cur.add(id)
+            order.add(id)
         }
+        userInterestsOrder.value = order
+        val cur = order.toSet()
         userInterests.value = cur
-        prefs.edit().putStringSet("user_interests", cur).apply()
-        // Sincroniza fileiras da Home com as categorias escolhidas
-        val shelfKeys = cur.filter { it !in setOf("Esportes", "Finanças") }.ifEmpty { listOf("Brasil", "Tecnologia") }
+        prefs.edit()
+            .putString("user_interests_order", order.joinToString(","))
+            .putStringSet("user_interests", cur)
+            .apply()
+        // Sincroniza fileiras da Home na ordem exata escolhida pelo usuário
+        val shelfKeys = order.filter { it !in setOf("Esportes", "Finanças") }.ifEmpty { listOf("Brasil", "Tecnologia") }
         homeShelves.value = shelfKeys
         prefs.edit().putString("home_shelves", shelfKeys.joinToString(",")).apply()
     }

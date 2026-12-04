@@ -313,8 +313,8 @@ fun ProfileScreen(
                     item {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             GlassStatTile(Icons.Filled.Bookmark, "${Store.saved.size}", tl("Salvas"), Modifier.weight(1f)) { onOpenSaved() }
-                            GlassStatTile(Icons.Filled.Notifications, "$activeAlertsCount", tl("Alertas"), Modifier.weight(1f)) { onBack(); onJumpTab(3) }
-                            GlassStatTile(Icons.Filled.Groups, "$favTeamsCount", tl("Times"), Modifier.weight(1f)) { onBack(); onJumpTab(2) }
+                            GlassStatTile(Icons.Filled.Notifications, "$activeAlertsCount", tl("Alertas"), Modifier.weight(1f)) { onJumpTab(3) }
+                            GlassStatTile(Icons.Filled.Groups, "$favTeamsCount", tl("Times"), Modifier.weight(1f)) { onJumpTab(2) }
                         }
                     }
 

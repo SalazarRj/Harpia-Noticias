@@ -108,8 +108,12 @@ fun HomeScreen(
     var showAlertsCenter by remember { mutableStateOf(false) }
     var showInterestsPicker by remember { mutableStateOf(false) }
     val selectedInterestIds = Store.userInterests.value
-    val activeInterests = remember(selectedInterestIds, Store.dynamicCategories.value) {
-        dynamicInterestOptions().filter { it.id in selectedInterestIds }
+    val interestOrder = Store.userInterestsOrder.value
+    val activeInterests = remember(selectedInterestIds, interestOrder, Store.dynamicCategories.value) {
+        val byId = dynamicInterestOptions().associateBy { it.id }
+        val ordered = interestOrder.mapNotNull { byId[it] }
+        val extras = dynamicInterestOptions().filter { it.id in selectedInterestIds && it.id !in interestOrder }
+        (ordered + extras).ifEmpty { dynamicInterestOptions().filter { it.id in selectedInterestIds } }
     }
 
     LaunchedEffect(selectedInterestIds, Store.dynamicCategories.value) {

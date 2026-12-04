@@ -4,8 +4,8 @@
 
 import { parseFeed } from "./rss.js";
 
-const VERSION = "0.38";
-const CATEGORIES = ["Brasil", "Economia", "Mercados", "Futebol", "F1", "Esportes", "Mundo", "Tecnologia", "Novelas & TV", "Cinema", "Entretenimento", "Games", "Ciência & Saúde", "Carros", "Música", "Geral"];
+const VERSION = "0.40";
+const CATEGORIES = ["Brasil", "Economia", "Mercados", "Futebol", "F1", "Esportes", "Mundo", "Tecnologia", "Novelas & TV", "Cinema", "Entretenimento", "Games", "Ciência & Saúde", "Carros", "Música", "Astronomia", "Viagens", "Gastronomia", "Agro", "Carreira", "Geral"];
 const SPORT_CATEGORIES = ["Futebol", "F1", "Esportes"];
 const FINANCE_CATEGORIES = ["Economia", "Mercados"];
 const PUSH_TOPICS = ["Geral", ...CATEGORIES.filter((c) => c !== "Geral"), "Finanças"];
@@ -220,6 +220,39 @@ async function ensureSchema(env) {
         ),
       ]);
       await kvSet(env, "niche_defaults_enabled:v28", true);
+    }
+  } catch (_) {}
+  try {
+    const mig40 = await kvGet(env, "extra_catalog_v40");
+    if (!mig40) {
+      const t = now();
+      // v0.40 — Novas categorias e fontes extras no retaguarda (TODAS inativas por padrão: enabled = 0)
+      const EXTRA_SOURCES_V40 = [
+        ["Space Today", "https://spacetoday.com.br/feed/", "Astronomia", 0, "pt"],
+        ["Canaltech - Espaço", "https://canaltech.com.br/rss/espaco/", "Astronomia", 0, "pt"],
+        ["Olhar Digital - Ciência e Espaço", "https://olhardigital.com.br/editorias/ciencia-e-espaco/feed/", "Astronomia", 0, "pt"],
+        ["NASA Breaking News", "https://www.nasa.gov/rss/dyn/breaking_news.rss", "Astronomia", 0, "en"],
+        ["Melhores Destinos", "https://www.melhoresdestinos.com.br/feed", "Viagens", 0, "pt"],
+        ["Viaje na Viagem", "https://www.viajenaviagem.com/feed/", "Viagens", 0, "pt"],
+        ["Panelinha", "https://www.panelinha.com.br/rss", "Gastronomia", 0, "pt"],
+        ["TudoGostoso Blog", "https://blog.tudogostoso.com.br/feed/", "Gastronomia", 0, "pt"],
+        ["Canal Rural", "https://www.canalrural.com.br/feed/", "Agro", 0, "pt"],
+        ["Globo Rural", "https://globorural.globo.com/rss/globorural", "Agro", 0, "pt"],
+        ["Exame Carreira", "https://exame.com/carreira/feed/", "Carreira", 0, "pt"],
+        ["Você S/A", "https://vocesa.abril.com.br/feed/", "Carreira", 0, "pt"],
+        ["TecMundo", "https://rss.tecmundo.com.br/feed", "Tecnologia", 0, "pt"],
+        ["Canaltech", "https://canaltech.com.br/rss/", "Tecnologia", 0, "pt"],
+        ["Olhar Digital", "https://olhardigital.com.br/feed/", "Tecnologia", 0, "pt"],
+        ["CNN Brasil", "https://www.cnnbrasil.com.br/feed/", "Brasil", 0, "pt"],
+        ["BBC Brasil", "https://feeds.bbci.co.uk/portuguese/rss.xml", "Mundo", 0, "pt"],
+        ["Metrópoles Brasil", "https://www.metropoles.com/brasil/feed", "Brasil", 0, "pt"],
+      ];
+      await db.batch(
+        EXTRA_SOURCES_V40.map(([name, url, cat, en, lang]) =>
+          db.prepare("INSERT OR IGNORE INTO sources (name,url,category,enabled,lang,created_at) VALUES (?,?,?,?,?,?)").bind(name, url, cat, en, lang, t)
+        )
+      );
+      await kvSet(env, "extra_catalog_v40", true);
     }
   } catch (_) {}
   schemaReady = true;
@@ -2261,6 +2294,11 @@ const EXTRA_EXPAND = {
   "Carros": ["Carros"],
   "Música": ["Música", "Entretenimento"],
   "Brasil": ["Brasil", "Mundo", "Política"],
+  "Astronomia": ["Astronomia", "Ciência & Saúde"],
+  "Viagens": ["Viagens"],
+  "Gastronomia": ["Gastronomia"],
+  "Agro": ["Agro"],
+  "Carreira": ["Carreira", "Economia"],
 };
 function expandTopics(list) {
   const out = new Set();

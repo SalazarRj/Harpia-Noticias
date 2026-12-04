@@ -53,6 +53,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -210,32 +211,76 @@ private suspend fun resolveCurrentLocation(ctx: Context, forceFresh: Boolean): L
     return cached
 }
 
+private sealed interface AppRoute {
+    data object Profile : AppRoute
+    data object Pro : AppRoute
+    data object Weather : AppRoute
+    data object Audio : AppRoute
+    data object MyTeam : AppRoute
+    data object Saved : AppRoute
+    data class Bolao(val joinCode: String? = null) : AppRoute
+    data class RoundPanel(val league: String = "bra.1") : AppRoute
+    data class ArticleDetail(val article: Article) : AppRoute
+    data class MatchDetail(val match: SportMatch) : AppRoute
+    data class StoryDetail(val story: Story) : AppRoute
+}
+
 @Composable
 private fun NewsRoot(deepIntent: Intent?, onDeepIntentConsumed: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var tab by rememberSaveable { mutableIntStateOf(0) }
-    var showProfile by rememberSaveable { mutableStateOf(false) }
-    var showPro by rememberSaveable { mutableStateOf(false) }
-    var showWeather by rememberSaveable { mutableStateOf(false) }
-    var readingArticle by remember { mutableStateOf<Article?>(null) }
-    var selectedMatch by remember { mutableStateOf<SportMatch?>(null) }
+    // v0.40 — Pilha real de navegação (Back Stack) para Voltar sempre retornar à tela anterior exata
+    val navStack = remember { mutableStateListOf<AppRoute>() }
+    val tabHistory = remember { mutableStateListOf<Int>() }
+    var returnTabForProfile by remember { mutableStateOf<Int?>(null) }
+
+    fun pushRoute(route: AppRoute) {
+        if (navStack.lastOrNull() != route) navStack.add(route)
+    }
+
+    fun selectTab(nextTab: Int, fromProfile: Boolean = false) {
+        if (fromProfile) {
+            returnTabForProfile = tab
+            navStack.clear()
+            tab = nextTab
+        } else {
+            returnTabForProfile = null
+            if (tab != nextTab) {
+                tabHistory.removeAll { it == nextTab }
+                tabHistory.add(tab)
+                if (tabHistory.size > 10) tabHistory.removeAt(0)
+                tab = nextTab
+            }
+        }
+    }
+
+    fun popRoute() {
+        if (navStack.isNotEmpty()) {
+            navStack.removeAt(navStack.lastIndex)
+            return
+        }
+        returnTabForProfile?.let { prevTab ->
+            returnTabForProfile = null
+            tab = prevTab
+            pushRoute(AppRoute.Profile)
+            return
+        }
+        if (tabHistory.isNotEmpty()) {
+            tab = tabHistory.removeAt(tabHistory.lastIndex)
+        } else if (tab != 0) {
+            tab = 0
+        }
+    }
+
     var updateInfo by remember { mutableStateOf<UpdateInfo?>(null) }
     var lastAutoRefresh by remember { mutableStateOf(0L) }
     var expandWeatherSignal by remember { mutableIntStateOf(0) }
-    // v0.15
-    var showMyTeam by rememberSaveable { mutableStateOf(false) }
-    var showRoundPanel by rememberSaveable { mutableStateOf(false) }
-    var roundPanelLeague by rememberSaveable { mutableStateOf("") }
-    var showAudio by rememberSaveable { mutableStateOf(false) }
-    var showBolao by rememberSaveable { mutableStateOf(false) }
-    var openStory by remember { mutableStateOf<Story?>(null) }
     var showSplash by rememberSaveable { mutableStateOf(true) }
     var showOnboarding by remember { mutableStateOf(Onboarding.needed(context)) }
     var showExitDialog by remember { mutableStateOf(false) }
     var vipCode by remember { mutableStateOf<String?>(null) }
     var vipAskFirst by remember { mutableStateOf(false) }
-    var bolaoJoinCode by remember { mutableStateOf<String?>(null) }
 
     val home = remember { HomeState(scope) }
     val news = remember(Store.userInterests.value, Store.dynamicCategories.value) {
@@ -365,10 +410,7 @@ private fun NewsRoot(deepIntent: Intent?, onDeepIntentConsumed: () -> Unit) {
             when (link.host) {
                 "vip" -> VipInvite.extract(code)?.let { vipCode = it; vipAskFirst = false }
                 "bolao" -> if (code.isNotBlank()) {
-                    readingArticle = null
-                    selectedMatch = null
-                    bolaoJoinCode = code.uppercase()
-                    showBolao = true
+                    pushRoute(AppRoute.Bolao(code.uppercase()))
                 }
             }
             onDeepIntentConsumed()
@@ -376,21 +418,18 @@ private fun NewsRoot(deepIntent: Intent?, onDeepIntentConsumed: () -> Unit) {
         }
         // v0.17 — notificação "Resumo da noite" abre direto o jogo
         com.harpia.noticias.data.sportMatchFromJson(itx.getStringExtra("open_match_json"))?.let { m ->
-            readingArticle = null
-            showProfile = false
-            showPro = false
+            navStack.clear()
+            returnTabForProfile = null
             tab = 2
-            selectedMatch = m
+            pushRoute(AppRoute.MatchDetail(m))
             onDeepIntentConsumed()
             return@LaunchedEffect
         }
         if (itx.getBooleanExtra("open_round_panel", false)) {
-            readingArticle = null
-            selectedMatch = null
-            showProfile = false
-            showPro = false
-            roundPanelLeague = itx.getStringExtra("round_league").orEmpty().ifBlank { "bra.1" }
-            showRoundPanel = true
+            navStack.clear()
+            returnTabForProfile = null
+            val league = itx.getStringExtra("round_league").orEmpty().ifBlank { "bra.1" }
+            pushRoute(AppRoute.RoundPanel(league))
             onDeepIntentConsumed()
             return@LaunchedEffect
         }
@@ -398,8 +437,8 @@ private fun NewsRoot(deepIntent: Intent?, onDeepIntentConsumed: () -> Unit) {
         val expW = itx.getBooleanExtra("expand_weather", false)
         val artUrl = itx.getStringExtra("article_url").orEmpty()
         if (dt.isNotBlank() || expW || artUrl.isNotBlank()) {
-            showProfile = false
-            showPro = false
+            navStack.clear()
+            returnTabForProfile = null
             when {
                 dt == "reader" && artUrl.isNotBlank() -> {
                     val art = Article(
@@ -416,16 +455,15 @@ private fun NewsRoot(deepIntent: Intent?, onDeepIntentConsumed: () -> Unit) {
                         color = "#2962FF",
                     )
                     Store.markArticleOpened(art)
-                    readingArticle = art
+                    pushRoute(AppRoute.ArticleDetail(art))
                 }
-                dt == "myteam" -> { readingArticle = null; selectedMatch = null; showMyTeam = true }
-                dt == "finance" -> { readingArticle = null; tab = 3 }
-                dt == "sports" -> { readingArticle = null; tab = 2 }
-                dt == "news" -> { readingArticle = null; tab = 1 }
+                dt == "myteam" -> pushRoute(AppRoute.MyTeam)
+                dt == "finance" -> tab = 3
+                dt == "sports" -> tab = 2
+                dt == "news" -> tab = 1
                 else -> {
-                    readingArticle = null
                     tab = 0
-                    if (expW) { expandWeatherSignal++; showWeather = true }
+                    if (expW) { expandWeatherSignal++; pushRoute(AppRoute.Weather) }
                 }
             }
             onDeepIntentConsumed()
@@ -470,28 +508,14 @@ private fun NewsRoot(deepIntent: Intent?, onDeepIntentConsumed: () -> Unit) {
         }
     }
 
-    val onOpen: (Article) -> Unit = { Store.markArticleOpened(it); readingArticle = it }
+    val onOpen: (Article) -> Unit = { Store.markArticleOpened(it); pushRoute(AppRoute.ArticleDetail(it)) }
 
-    BackHandler(enabled = readingArticle != null || selectedMatch != null || openStory != null || showRoundPanel || showMyTeam || showAudio || showBolao || showWeather || showPro || showProfile || tab != 0) {
-        when {
-            readingArticle != null -> readingArticle = null
-            selectedMatch != null -> selectedMatch = null
-            openStory != null -> openStory = null
-            showRoundPanel -> showRoundPanel = false
-            showAudio -> showAudio = false
-            showBolao -> showBolao = false
-            showMyTeam -> showMyTeam = false
-            showWeather -> showWeather = false
-            showPro -> showPro = false
-            showProfile -> showProfile = false
-            else -> tab = 0
-        }
+    BackHandler(enabled = !showSplash && !showOnboarding && (navStack.isNotEmpty() || (returnTabForProfile != null) || tabHistory.isNotEmpty() || tab != 0)) {
+        popRoute()
     }
 
-    // v0.18 — Voltar na tela Início: sempre mostra o modal (segundo plano · encerrar · cancelar).
-    // As notificações continuam chegando em qualquer opção.
-    BackHandler(enabled = readingArticle == null && selectedMatch == null && openStory == null && !showRoundPanel && !showMyTeam && !showAudio &&
-        !showBolao && !showWeather && !showPro && !showProfile && tab == 0 && !showOnboarding) {
+    // v0.18 — Voltar na tela Início (pilha vazia): mostra o modal (segundo plano · encerrar · cancelar).
+    BackHandler(enabled = !showSplash && !showOnboarding && navStack.isEmpty() && returnTabForProfile == null && tabHistory.isEmpty() && tab == 0) {
         showExitDialog = true
     }
 
@@ -556,98 +580,102 @@ private fun NewsRoot(deepIntent: Intent?, onDeepIntentConsumed: () -> Unit) {
         UpdateDialog(info = info, onDismiss = { updateInfo = null })
     }
 
-    readingArticle?.let { art ->
-        ArticleReaderScreen(article = art, onBack = { readingArticle = null })
-        return
-    }
-
-    selectedMatch?.let { m ->
-        MatchDetailScreen(match = m, onBack = { selectedMatch = null })
-        return
-    }
-
-    openStory?.let { st ->
-        StoryScreen(story = st, onBack = { openStory = null }, onOpen = onOpen)
-        return
-    }
-
-    if (showPro) {
-        ProScreen(onBack = { showPro = false })
-        return
-    }
-
-    if (showAudio) {
-        DailyAudioScreen(lat = home.lat, lon = home.lon, onBack = { showAudio = false }, onPro = { showPro = true })
-        return
-    }
-
-    if (showBolao) {
-        BolaoScreen(
-            onBack = { showBolao = false; bolaoJoinCode = null },
-            onPro = { showPro = true },
-            initialJoinCode = bolaoJoinCode,
-        )
-        return
-    }
-
-    if (showRoundPanel) {
-        RoundPanelScreen(
-            initialLeague = roundPanelLeague,
-            onBack = { showRoundPanel = false },
-            onOpenMatch = { selectedMatch = it },
-        )
-        return
-    }
-
-    if (showMyTeam) {
-        MyTeamScreen(
-            onBack = { showMyTeam = false },
-            onOpenMatch = { selectedMatch = it },
-            onOpen = onOpen,
-            onPro = { showPro = true },
-        )
-        return
-    }
-
-    if (showWeather) {
-        WeatherDetailScreen(
-            weather = home.data?.weather,
-            lat = home.lat,
-            lon = home.lon,
-            onBack = { showWeather = false },
-        )
-        return
-    }
-
-    if (showProfile) {
-        Scaffold { pad ->
-            Box(Modifier.padding(pad)) {
-                ProfileScreen(
-                    onBack = { showProfile = false },
-                    onPro = { showProfile = false; showPro = true },
-                    onOpen = onOpen,
-                    onEnableNotifications = { askNotifications(true) },
-                    onServerChanged = {
-                        reloadHome()
-                        news.load(); sports.load(); finance.load()
-                        PushWorker.schedule(context)
-                    },
-                    onJumpTab = { targetTab -> tab = targetTab },
-                    onOpenSaved = { showProfile = false; tab = 4 },
-                    onResetApp = {
-                        LiveMatchService.stopAll(context)
-                        home.lat = null
-                        home.lon = null
-                        ScoreWidgetProvider.refresh(context)
-                        com.harpia.noticias.widget.HarpiaWidgetProvider.refresh(context)
-                        showProfile = false
-                        tab = 0
-                        showOnboarding = true
-                    },
-                )
-            }
+    when (val topRoute = navStack.lastOrNull()) {
+        is AppRoute.ArticleDetail -> {
+            ArticleReaderScreen(article = topRoute.article, onBack = { popRoute() })
+            return
         }
-        return
+        is AppRoute.MatchDetail -> {
+            MatchDetailScreen(match = topRoute.match, onBack = { popRoute() })
+            return
+        }
+        is AppRoute.StoryDetail -> {
+            StoryScreen(story = topRoute.story, onBack = { popRoute() }, onOpen = onOpen)
+            return
+        }
+        is AppRoute.Pro -> {
+            ProScreen(onBack = { popRoute() })
+            return
+        }
+        is AppRoute.Audio -> {
+            DailyAudioScreen(lat = home.lat, lon = home.lon, onBack = { popRoute() }, onPro = { pushRoute(AppRoute.Pro) })
+            return
+        }
+        is AppRoute.Bolao -> {
+            BolaoScreen(
+                onBack = { popRoute() },
+                onPro = { pushRoute(AppRoute.Pro) },
+                initialJoinCode = topRoute.joinCode,
+            )
+            return
+        }
+        is AppRoute.RoundPanel -> {
+            RoundPanelScreen(
+                initialLeague = topRoute.league,
+                onBack = { popRoute() },
+                onOpenMatch = { pushRoute(AppRoute.MatchDetail(it)) },
+            )
+            return
+        }
+        is AppRoute.MyTeam -> {
+            MyTeamScreen(
+                onBack = { popRoute() },
+                onOpenMatch = { pushRoute(AppRoute.MatchDetail(it)) },
+                onOpen = onOpen,
+                onPro = { pushRoute(AppRoute.Pro) },
+            )
+            return
+        }
+        is AppRoute.Weather -> {
+            WeatherDetailScreen(
+                weather = home.data?.weather,
+                lat = home.lat,
+                lon = home.lon,
+                onBack = { popRoute() },
+            )
+            return
+        }
+        is AppRoute.Saved -> {
+            Scaffold { pad ->
+                Box(Modifier.padding(pad)) {
+                    SavedScreen(onBack = { popRoute() }, onOpen = onOpen, showBack = true)
+                }
+            }
+            return
+        }
+        is AppRoute.Profile -> {
+            Scaffold { pad ->
+                Box(Modifier.padding(pad)) {
+                    ProfileScreen(
+                        onBack = { popRoute() },
+                        onPro = { pushRoute(AppRoute.Pro) },
+                        onOpen = onOpen,
+                        onEnableNotifications = { askNotifications(true) },
+                        onServerChanged = {
+                            reloadHome()
+                            news.load(); sports.load(); finance.load()
+                            PushWorker.schedule(context)
+                        },
+                        onJumpTab = { targetTab -> selectTab(targetTab, fromProfile = true) },
+                        onOpenSaved = { pushRoute(AppRoute.Saved) },
+                        onResetApp = {
+                            LiveMatchService.stopAll(context)
+                            home.lat = null
+                            home.lon = null
+                            ScoreWidgetProvider.refresh(context)
+                            com.harpia.noticias.widget.HarpiaWidgetProvider.refresh(context)
+                            navStack.clear()
+                            tabHistory.clear()
+                            returnTabForProfile = null
+                            tab = 0
+                            showOnboarding = true
+                        },
+                    )
+                }
+            }
+            return
+        }
+        null -> Unit
     }
 
     val showSportsTab = Store.hasSportsInterest()
@@ -680,64 +708,68 @@ private fun NewsRoot(deepIntent: Intent?, onDeepIntentConsumed: () -> Unit) {
         if (favCustom != null && size < 4) add(5)
         add(4)
     }
-    LaunchedEffect(visibleTabIds) { if (tab !in visibleTabIds) tab = 0 }
+    LaunchedEffect(visibleTabIds) {
+        tabHistory.removeAll { it !in visibleTabIds }
+        if (tab !in visibleTabIds && returnTabForProfile == null) tab = 0
+    }
 
     Scaffold(
         bottomBar = {
-            val g = com.harpia.noticias.ui.glassPalette()
             Surface(
-                color = g.surfaceElevated.copy(alpha = 0.95f),
-                border = androidx.compose.foundation.BorderStroke(1.dp, g.border),
-                shape = androidx.compose.foundation.shape.RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+                color = LocalNewsColors.current.card,
+                tonalElevation = 0.dp,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .navigationBarsPadding()
-                        .padding(horizontal = 8.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceAround,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    visibleTabIds.forEach { tabId ->
-                        val sel = tab == tabId
-                        val dynLabel = when (tabId) {
-                            5 -> favCustom?.shortTab ?: "Favorita"
-                            else -> tr(TAB_KEYS[tabId])
-                        }
-                        val dynIcon = when (tabId) {
-                            5 -> if (sel) (favCustom?.selectedIcon ?: Icons.Outlined.AutoAwesome) else (favCustom?.icon ?: Icons.Outlined.AutoAwesome)
-                            else -> if (sel) TABS[tabId].selectedIcon else TABS[tabId].icon
-                        }
-                        val pending = if (tabId == 4) Store.saved.count { !Store.isRead(it.link) } else 0
-                        Surface(
-                            onClick = { tab = tabId },
-                            shape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp),
-                            color = if (sel) g.surfaceActive else androidx.compose.ui.graphics.Color.Transparent,
-                            border = if (sel) androidx.compose.foundation.BorderStroke(1.dp, g.borderActive) else null,
-                            modifier = Modifier.weight(1f).padding(horizontal = 2.dp),
-                        ) {
-                            Column(
-                                Modifier.padding(vertical = 6.dp, horizontal = 2.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(3.dp),
+                Column(Modifier.fillMaxWidth()) {
+                    androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 6.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceAround,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        visibleTabIds.forEach { tabId ->
+                            val sel = tab == tabId
+                            val dynLabel = when (tabId) {
+                                5 -> favCustom?.shortTab ?: "Favorita"
+                                else -> tr(TAB_KEYS[tabId])
+                            }
+                            val dynIcon = when (tabId) {
+                                5 -> if (sel) (favCustom?.selectedIcon ?: Icons.Outlined.AutoAwesome) else (favCustom?.icon ?: Icons.Outlined.AutoAwesome)
+                                else -> if (sel) TABS[tabId].selectedIcon else TABS[tabId].icon
+                            }
+                            val pending = if (tabId == 4) Store.saved.count { !Store.isRead(it.link) } else 0
+                            val tint = if (sel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                            Surface(
+                                onClick = { selectTab(tabId) },
+                                shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
+                                color = androidx.compose.ui.graphics.Color.Transparent,
+                                modifier = Modifier.weight(1f),
                             ) {
-                                if (pending > 0) {
-                                    BadgedBox(badge = { Badge { Text(if (pending > 99) "99+" else pending.toString()) } }) {
-                                        Icon(dynIcon, dynLabel, tint = if (sel) g.accent else g.textMuted, modifier = Modifier.size(21.dp))
+                                Column(
+                                    Modifier.padding(vertical = 5.dp, horizontal = 2.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                                ) {
+                                    if (pending > 0) {
+                                        BadgedBox(badge = { Badge { Text(if (pending > 99) "99+" else pending.toString()) } }) {
+                                            Icon(dynIcon, dynLabel, tint = tint, modifier = Modifier.size(22.dp))
+                                        }
+                                    } else {
+                                        Icon(dynIcon, dynLabel, tint = tint, modifier = Modifier.size(22.dp))
                                     }
-                                } else {
-                                    Icon(dynIcon, dynLabel, tint = if (sel) g.accent else g.textMuted, modifier = Modifier.size(21.dp))
+                                    Text(
+                                        dynLabel,
+                                        color = tint,
+                                        fontSize = 11.sp,
+                                        fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
                                 }
-                                Text(
-                                    dynLabel,
-                                    color = if (sel) g.accent else g.textMuted,
-                                    fontSize = 11.sp,
-                                    fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
                             }
                         }
                     }
@@ -747,19 +779,19 @@ private fun NewsRoot(deepIntent: Intent?, onDeepIntentConsumed: () -> Unit) {
     ) { pad ->
         Box(Modifier.fillMaxSize().padding(pad)) {
             when (tab) {
-                0 -> HomeScreen(home, hasLocation, expandWeatherSignal = expandWeatherSignal, onReloadHome = { forceGps -> reloadHome(forceGps) }, onProfile = { showProfile = true }, onPro = { showPro = true }, onOpen = onOpen,
-                    onOpenWeather = { showWeather = true },
-                    onOpenMatch = { selectedMatch = it },
-                    onOpenMyTeam = { showMyTeam = true },
-                    onOpenStory = { openStory = it },
-                    onOpenAudio = { showAudio = true },
-                    onOpenSaved = { tab = 4 },
-                    onOpenRoundPanel = { slug -> roundPanelLeague = slug; showRoundPanel = true },
+                0 -> HomeScreen(home, hasLocation, expandWeatherSignal = expandWeatherSignal, onReloadHome = { forceGps -> reloadHome(forceGps) }, onProfile = { pushRoute(AppRoute.Profile) }, onPro = { pushRoute(AppRoute.Pro) }, onOpen = onOpen,
+                    onOpenWeather = { pushRoute(AppRoute.Weather) },
+                    onOpenMatch = { pushRoute(AppRoute.MatchDetail(it)) },
+                    onOpenMyTeam = { pushRoute(AppRoute.MyTeam) },
+                    onOpenStory = { pushRoute(AppRoute.StoryDetail(it)) },
+                    onOpenAudio = { pushRoute(AppRoute.Audio) },
+                    onOpenSaved = { selectTab(4) },
+                    onOpenRoundPanel = { slug -> pushRoute(AppRoute.RoundPanel(slug)) },
                     onAlertClick = { al ->
                         when {
-                            al.expandWeather -> showWeather = true
-                            al.deepTab == "finance" && 3 in visibleTabIds -> tab = 3
-                            al.deepTab == "sports" && 2 in visibleTabIds -> tab = 2
+                            al.expandWeather -> pushRoute(AppRoute.Weather)
+                            al.deepTab == "finance" && 3 in visibleTabIds -> selectTab(3)
+                            al.deepTab == "sports" && 2 in visibleTabIds -> selectTab(2)
                             al.link.isNotBlank() -> onOpen(
                                 Article(
                                     id = System.currentTimeMillis(),
@@ -783,10 +815,10 @@ private fun NewsRoot(deepIntent: Intent?, onDeepIntentConsumed: () -> Unit) {
                 1 -> NewsScreen(tr("news_and_sports"), news, onOpen)
                 2 -> NewsScreen(
                     tr("tab_sports"), sports, onOpen,
-                    onOpenMatch = { selectedMatch = it },
-                    onOpenMyTeam = { showMyTeam = true },
-                    onOpenBolao = { showBolao = true },
-                    onOpenRoundPanel = { slug -> roundPanelLeague = slug; showRoundPanel = true },
+                    onOpenMatch = { pushRoute(AppRoute.MatchDetail(it)) },
+                    onOpenMyTeam = { pushRoute(AppRoute.MyTeam) },
+                    onOpenBolao = { pushRoute(AppRoute.Bolao()) },
+                    onOpenRoundPanel = { slug -> pushRoute(AppRoute.RoundPanel(slug)) },
                 )
                 3 -> FinanceScreen(finance, onOpen)
                 5 -> if (favCustom != null && favTabState != null) {
@@ -794,7 +826,7 @@ private fun NewsRoot(deepIntent: Intent?, onDeepIntentConsumed: () -> Unit) {
                 } else {
                     NewsScreen(tr("news_and_sports"), news, onOpen)
                 }
-                else -> SavedScreen(onBack = { tab = 0 }, onOpen = onOpen, showBack = false)
+                else -> SavedScreen(onBack = { popRoute() }, onOpen = onOpen, showBack = false)
             }
         }
     }
