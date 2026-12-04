@@ -1,0 +1,689 @@
+package com.harpia.noticias.ui
+
+import android.speech.tts.TextToSpeech
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.VolumeOff
+import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material.icons.outlined.Article
+import androidx.compose.material.icons.outlined.Cloud
+import androidx.compose.material.icons.outlined.SportsSoccer
+import androidx.compose.material.icons.outlined.TrendingUp
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.harpia.noticias.data.Api
+import com.harpia.noticias.data.Article
+import com.harpia.noticias.data.CurrencyHistory
+import com.harpia.noticias.data.FinanceData
+import com.harpia.noticias.data.HomeData
+import com.harpia.noticias.data.Store
+import kotlinx.coroutines.launch
+import java.util.Locale
+
+/*
+ * v0.42 — Harpia Copiloto Proativo (Exclusivo VIP ★):
+ *  - Botão flutuante discreto fosco no canto inferior direito com contador de avisos;
+ *  - Gatilhos determinísticos custo zero (meta de moeda/ação + mínima/máxima na janela configurável
+ *    de 7d / 15d / 30d [padrão] / 90d, notícias ligadas aos ativos monitorados, clima/radar e time);
+ *  - Modo híbrido com perguntas rápidas respondidas pelo Cloudflare Workers AI (/api/copilot/ask).
+ */
+
+private data class CopilotInsight(
+    val id: String,
+    val icon: ImageVector,
+    val accent: Color,
+    val message: String,
+    val primaryLabel: String,
+    val onPrimary: () -> Unit,
+    val secondaryLabel: String? = null,
+    val onSecondary: (() -> Unit)? = null,
+)
+
+@Composable
+fun CopilotFab(
+    badgeCount: Int,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = LocalNewsColors.current
+    val border = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+    Box(modifier) {
+        Surface(
+            onClick = onClick,
+            shape = CircleShape,
+            color = colors.card,
+            border = BorderStroke(1.2.dp, border),
+            shadowElevation = 6.dp,
+            modifier = Modifier.size(52.dp),
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    Icons.Filled.AutoAwesome,
+                    contentDescription = "Harpia Copiloto",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(24.dp),
+                )
+            }
+        }
+        if (badgeCount > 0) {
+            Box(
+                Modifier
+                    .align(Alignment.TopEnd)
+                    .size(20.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primary),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    if (badgeCount > 9) "9+" else "$badgeCount",
+                    color = MaterialTheme.colorScheme.onPrimary,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+        }
+    }
+}
+
+fun countProactiveInsights(home: HomeData?, finance: FinanceData?): Int {
+    if (!Store.isVip()) return 0
+    var cnt = 0
+    val prices = mutableMapOf<String, Double>()
+    finance?.quotes?.forEach { prices[it.symbol.uppercase()] = it.value }
+    finance?.movers?.forEach { prices[it.symbol.uppercase()] = it.value }
+    if (Store.priceAlerts.any { al ->
+            val p = prices[al.symbol.uppercase()] ?: return@any false
+            al.enabled && (if (al.isBuyBelow) p <= al.targetPrice * 1.015 else p >= al.targetPrice * 0.985)
+        }
+    ) cnt++
+    val w = home?.weather
+    val rainSoon = w?.hourly?.take(3)?.maxOfOrNull { it.rain } ?: 0
+    if (w?.alert != null || rainSoon >= 70) cnt++
+    if (Store.favoriteTeams.value.isNotEmpty()) cnt++
+    return cnt
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun CopilotSheetDialog(
+    home: HomeData?,
+    finance: FinanceData?,
+    lat: Double?,
+    lon: Double?,
+    speakOnOpen: Boolean = false,
+    triggeredAlertMessage: String = "",
+    onDismiss: () -> Unit,
+    onOpenPro: () -> Unit,
+    onOpenFinance: () -> Unit,
+    onOpenWeather: () -> Unit,
+    onOpenMyTeam: () -> Unit,
+    onOpenArticle: (Article) -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val colors = LocalNewsColors.current
+    val subtleBorder = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+    val isVip = Store.isVip()
+    val windowDays = Store.copilotWindowDays.value
+    val voiceOn = Store.copilotVoiceAlerts.value
+    val userName = Store.userName.value.trim().ifBlank { "você" }
+
+    var usdHist by remember { mutableStateOf<CurrencyHistory?>(null) }
+    var question by remember { mutableStateOf("") }
+    var asking by remember { mutableStateOf(false) }
+    var aiAnswer by remember { mutableStateOf("") }
+    var aiError by remember { mutableStateOf("") }
+
+    val apiRange = when (windowDays) {
+        7 -> "7d"
+        15 -> "30d"
+        90 -> "90d"
+        else -> "30d"
+    }
+
+    LaunchedEffect(isVip, apiRange) {
+        if (isVip) {
+            usdHist = runCatching { Api.currencyHistory("USD", apiRange) }.getOrNull()
+        }
+    }
+
+    // TTS opcional para falar a saudação/meta quando aberto via notificação do Copiloto
+    var ttsEngine by remember { mutableStateOf<TextToSpeech?>(null) }
+    var ttsDisposed by remember { mutableStateOf(false) }
+    DisposableEffect(Unit) {
+        onDispose {
+            ttsDisposed = true
+            runCatching { ttsEngine?.stop(); ttsEngine?.shutdown() }
+            ttsEngine = null
+        }
+    }
+
+    fun speakText(msg: String) {
+        if (msg.isBlank() || ttsDisposed) return
+        runCatching {
+            val existing = ttsEngine
+            if (existing != null) {
+                existing.speak(msg, TextToSpeech.QUEUE_FLUSH, null, "copilot_msg")
+            } else {
+                var eng: TextToSpeech? = null
+                eng = TextToSpeech(context.applicationContext) { st ->
+                    if (ttsDisposed) {
+                        runCatching { eng?.stop(); eng?.shutdown() }
+                        return@TextToSpeech
+                    }
+                    if (st == TextToSpeech.SUCCESS) {
+                        eng?.language = I18n.ttsLocale()
+                        eng?.speak(msg, TextToSpeech.QUEUE_FLUSH, null, "copilot_msg")
+                    } else {
+                        runCatching { eng?.shutdown() }
+                        if (ttsEngine === eng) ttsEngine = null
+                    }
+                }
+                ttsEngine = eng
+            }
+        }
+    }
+
+    fun askCopilot(prompt: String) {
+        val clean = prompt.trim()
+        if (clean.isBlank() || asking) return
+        asking = true
+        aiError = ""
+        scope.launch {
+            val res = runCatching {
+                Api.copilotAsk(
+                    prompt = clean,
+                    lat = lat,
+                    lon = lon,
+                    windowDays = windowDays,
+                    teams = Store.favoriteTeams.value.toList(),
+                )
+            }
+            asking = false
+            res.onSuccess { ans ->
+                aiAnswer = ans
+                question = ""
+            }.onFailure { err ->
+                aiError = err.message ?: "Não foi possível consultar o Copiloto agora."
+            }
+        }
+    }
+
+    // Monta os insights proativos determinísticos (custo R$ 0)
+    val insights = mutableListOf<CopilotInsight>()
+    if (isVip) {
+        val prices = mutableMapOf<String, Double>()
+        finance?.quotes?.forEach { prices[it.symbol.uppercase()] = it.value }
+        finance?.movers?.forEach { prices[it.symbol.uppercase()] = it.value }
+
+        // 0) Alerta disparado em segundo plano que acabou de abrir o Copiloto
+        if (triggeredAlertMessage.isNotBlank()) {
+            insights += CopilotInsight(
+                id = "triggered_alert",
+                icon = Icons.Outlined.TrendingUp,
+                accent = colors.up,
+                message = triggeredAlertMessage,
+                primaryLabel = "Abrir Finanças",
+                onPrimary = { onDismiss(); onOpenFinance() },
+                secondaryLabel = "Simular no conversor",
+                onSecondary = { onDismiss(); onOpenFinance() },
+            )
+        }
+
+        // 1) Finanças — Meta atingida ou mínima histórica na janela configurada (7/15/30/90d)
+        val hitAlert = Store.priceAlerts.firstOrNull { al ->
+            val p = prices[al.symbol.uppercase()] ?: return@firstOrNull false
+            al.enabled && (if (al.isBuyBelow) p <= al.targetPrice * 1.015 else p >= al.targetPrice * 0.985)
+        }
+        val usdVal = usdHist?.value ?: prices["USD"] ?: 0.0
+        val usdMin = when {
+            windowDays == 15 && (usdHist?.points?.size ?: 0) >= 4 -> {
+                val pts = usdHist!!.points
+                pts.takeLast((pts.size / 2).coerceAtLeast(2)).minOrNull() ?: usdHist!!.min
+            }
+            else -> usdHist?.min ?: 0.0
+        }
+        val usdNearLow = usdVal > 0 && usdMin > 0 && usdVal <= usdMin * 1.015
+
+        if (hitAlert != null) {
+            val p = prices[hitAlert.symbol.uppercase()] ?: hitAlert.targetPrice
+            val fmt = String.format(Locale("pt", "BR"), "%,.2f", p)
+            val kind = if (hitAlert.isBuyBelow) "meta de compra" else "meta de venda"
+            val lowExtra = if (hitAlert.symbol.equals("USD", true) && usdNearLow) " e perto da mínima dos últimos $windowDays dias" else ""
+            insights += CopilotInsight(
+                id = "fin_alert",
+                icon = Icons.Outlined.TrendingUp,
+                accent = colors.up,
+                message = "${hitAlert.name} (${hitAlert.symbol}) a R$ $fmt — atingiu sua $kind$lowExtra.",
+                primaryLabel = "Simular no conversor",
+                onPrimary = { onDismiss(); onOpenFinance() },
+                secondaryLabel = "Ver gráfico",
+                onSecondary = { onDismiss(); onOpenFinance() },
+            )
+        } else if (usdNearLow) {
+            val fmt = String.format(Locale("pt", "BR"), "%,.2f", usdVal)
+            insights += CopilotInsight(
+                id = "usd_low",
+                icon = Icons.Outlined.TrendingUp,
+                accent = colors.up,
+                message = "Dólar a R$ $fmt — próximo da mínima dos últimos $windowDays dias.",
+                primaryLabel = "Simular no conversor",
+                onPrimary = { onDismiss(); onOpenFinance() },
+                secondaryLabel = "Ver gráfico",
+                onSecondary = { onDismiss(); onOpenFinance() },
+            )
+        }
+
+        // 2) Notícia conectada aos ativos monitorados
+        val watchedTerms = buildList {
+            Store.priceAlerts.forEach { add(it.symbol); add(it.name) }
+            add("Dólar"); add("Petrobras"); add("PETR4"); add("Vale"); add("VALE3"); add("Bitcoin")
+        }.map { it.trim() }.filter { it.length >= 3 }.distinct()
+        val allArticles = (finance?.news.orEmpty() + home?.featured.orEmpty() + home?.latest.orEmpty()).distinctBy { it.link }
+        val matchedArticle = allArticles.firstOrNull { art ->
+            watchedTerms.any { term -> art.title.contains(term, ignoreCase = true) }
+        }
+        if (matchedArticle != null) {
+            insights += CopilotInsight(
+                id = "fin_news",
+                icon = Icons.Outlined.Article,
+                accent = MaterialTheme.colorScheme.primary,
+                message = "Notícia relevante para o seu radar: \"${matchedArticle.title}\"",
+                primaryLabel = "Ler agora",
+                onPrimary = { onDismiss(); onOpenArticle(matchedArticle) },
+                secondaryLabel = "Resumir em 15s",
+                onSecondary = { askCopilot("Resuma em 2 frases diretas a notícia: ${matchedArticle.title}") },
+            )
+        }
+
+        // 3) Clima & Radar
+        val w = home?.weather
+        val rainSoon = w?.hourly?.take(3)?.maxOfOrNull { it.rain } ?: 0
+        if (w != null && (w.alert != null || rainSoon >= 70)) {
+            val city = w.city.ifBlank { Store.manualCity.value.ifBlank { "sua região" } }
+            val msg = if (w.alert != null) "${w.alert.title} em $city: ${w.alert.message}"
+            else "Chance de $rainSoon% de chuva em $city nas próximas horas."
+            insights += CopilotInsight(
+                id = "weather",
+                icon = Icons.Outlined.Cloud,
+                accent = Color(0xFFF59E0B),
+                message = msg,
+                primaryLabel = "Abrir Radar",
+                onPrimary = { onDismiss(); onOpenWeather() },
+            )
+        }
+
+        // 4) Esportes / Meu Time
+        val favTeam = Store.favoriteTeams.value.firstOrNull()
+        if (!favTeam.isNullOrBlank()) {
+            insights += CopilotInsight(
+                id = "team",
+                icon = Icons.Outlined.SportsSoccer,
+                accent = colors.up,
+                message = "Acompanhe próximos jogos, transmissão e placar ao vivo do $favTeam.",
+                primaryLabel = "Abrir Meu Time",
+                onPrimary = { onDismiss(); onOpenMyTeam() },
+            )
+        }
+    }
+
+    LaunchedEffect(speakOnOpen, isVip, voiceOn, insights.size) {
+        if (isVip && speakOnOpen && voiceOn && insights.isNotEmpty()) {
+            val greet = if (Store.userName.value.isNotBlank()) "Oi, ${Store.userName.value}! " else "Oi! "
+            speakText(greet + insights.first().message)
+        }
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 16.dp)
+                .navigationBarsPadding(),
+            contentAlignment = Alignment.BottomCenter,
+        ) {
+            Surface(
+                shape = RoundedCornerShape(26.dp),
+                color = colors.card,
+                border = BorderStroke(1.dp, subtleBorder),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(18.dp),
+                ) {
+                    // Header
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.surfaceVariant),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.Filled.AutoAwesome, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("Harpia Copiloto", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = MaterialTheme.colorScheme.surfaceVariant,
+                                    border = BorderStroke(1.dp, subtleBorder),
+                                ) {
+                                    Text(
+                                        "VIP ★",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFFF59E0B),
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                    )
+                                }
+                            }
+                            Text(
+                                if (isVip) "Oi, $userName · ${insights.size} avisos para você agora"
+                                else "Assistente proativo exclusivo para assinantes VIP",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        if (isVip) {
+                            IconButton(
+                                onClick = {
+                                    val next = !voiceOn
+                                    Store.setCopilotVoiceAlerts(next)
+                                    if (!next) {
+                                        runCatching { ttsEngine?.stop() }
+                                    } else if (insights.isNotEmpty()) {
+                                        speakText("Oi, $userName! ${insights.first().message}")
+                                    }
+                                },
+                                modifier = Modifier.size(32.dp),
+                            ) {
+                                Icon(
+                                    if (voiceOn) Icons.Filled.VolumeUp else Icons.Filled.VolumeOff,
+                                    "Falar avisos em voz alta",
+                                    tint = if (voiceOn) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                        IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
+                            Icon(Icons.Filled.Close, "Fechar", Modifier.size(18.dp))
+                        }
+                    }
+
+                    Spacer(Modifier.height(12.dp))
+
+                    if (!isVip) {
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                            border = BorderStroke(1.dp, subtleBorder),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Icon(Icons.Filled.Lock, null, tint = Color(0xFFF59E0B), modifier = Modifier.size(18.dp))
+                                    Text("Exclusivo do plano VIP ★", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                                }
+                                Text(
+                                    "O Harpia Copiloto monitora suas metas de moedas e ações, avisa quando atingem a mínima de 7/15/30/90 dias, cruza notícias ligadas ao seu bolso, avisa de chuva forte e responde perguntas rápidas com IA.",
+                                    fontSize = 13.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    lineHeight = 19.sp,
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                Surface(
+                                    onClick = { onDismiss(); onOpenPro() },
+                                    shape = RoundedCornerShape(50),
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text(
+                                        "Conhecer plano VIP",
+                                        color = MaterialTheme.colorScheme.onPrimary,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 14.sp,
+                                        modifier = Modifier.padding(vertical = 11.dp).fillMaxWidth(),
+                                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        // Seletor de janela histórica configurável (7d · 15d · 30d padrão · 90d)
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text("Mínima/máxima:", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            listOf(7, 15, 30, 90).forEach { days ->
+                                val sel = windowDays == days
+                                Surface(
+                                    onClick = { Store.setCopilotWindowDays(days) },
+                                    shape = RoundedCornerShape(50),
+                                    color = if (sel) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent,
+                                    border = BorderStroke(1.dp, if (sel) MaterialTheme.colorScheme.primary.copy(alpha = 0.65f) else subtleBorder),
+                                ) {
+                                    Text(
+                                        "${days}d",
+                                        fontSize = 11.sp,
+                                        fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (sel) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                    )
+                                }
+                            }
+                        }
+
+                        Spacer(Modifier.height(10.dp))
+
+                        // Lista rolável de insights + resposta da IA
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 360.dp)
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            if (aiAnswer.isNotBlank() || asking || aiError.isNotBlank()) {
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Column(Modifier.padding(13.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Icon(Icons.Filled.AutoAwesome, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(15.dp))
+                                            Text("Resposta do Harpia", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                                        }
+                                        when {
+                                            asking -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                                                Text("Analisando dados de hoje...", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            }
+                                            aiError.isNotBlank() -> Text(aiError, fontSize = 13.sp, color = MaterialTheme.colorScheme.error)
+                                            else -> Text(aiAnswer, fontSize = 13.sp, lineHeight = 19.sp, color = MaterialTheme.colorScheme.onSurface)
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (insights.isEmpty()) {
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                                    border = BorderStroke(1.dp, subtleBorder),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text(
+                                        "Tudo tranquilo por aqui, $userName. Crie alertas de preço em Finanças ou escolha seu time para receber avisos proativos.",
+                                        fontSize = 13.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(14.dp),
+                                    )
+                                }
+                            } else {
+                                insights.forEach { ins ->
+                                    Surface(
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f),
+                                        border = BorderStroke(1.dp, subtleBorder),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Column(Modifier.padding(13.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                                Icon(ins.icon, null, tint = ins.accent, modifier = Modifier.size(18.dp).padding(top = 2.dp))
+                                                Text(
+                                                    ins.message,
+                                                    fontSize = 13.sp,
+                                                    lineHeight = 18.sp,
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    modifier = Modifier.weight(1f),
+                                                )
+                                            }
+                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                Surface(
+                                                    onClick = ins.onPrimary,
+                                                    shape = RoundedCornerShape(50),
+                                                    color = colors.card,
+                                                    border = BorderStroke(1.dp, subtleBorder),
+                                                ) {
+                                                    Text(
+                                                        ins.primaryLabel,
+                                                        fontSize = 12.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                                    )
+                                                }
+                                                if (ins.secondaryLabel != null && ins.onSecondary != null) {
+                                                    Surface(
+                                                        onClick = ins.onSecondary,
+                                                        shape = RoundedCornerShape(50),
+                                                        color = Color.Transparent,
+                                                        border = BorderStroke(1.dp, subtleBorder),
+                                                    ) {
+                                                        Text(
+                                                            ins.secondaryLabel,
+                                                            fontSize = 12.sp,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Spacer(Modifier.height(10.dp))
+
+                        // Atalhos de perguntas rápidas
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            listOf("Resumo do dia", "Por que o dólar mexeu?", "Vai chover hoje?").forEach { q ->
+                                Surface(
+                                    onClick = { askCopilot(q) },
+                                    shape = RoundedCornerShape(50),
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                    border = BorderStroke(1.dp, subtleBorder),
+                                ) {
+                                    Text(q, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp))
+                                }
+                            }
+                        }
+
+                        Spacer(Modifier.height(8.dp))
+
+                        // Campo de pergunta livre
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = question,
+                                onValueChange = { question = it.take(180) },
+                                singleLine = true,
+                                placeholder = { Text("Pergunte algo ao Harpia...", fontSize = 13.sp) },
+                                shape = RoundedCornerShape(16.dp),
+                                modifier = Modifier.weight(1f),
+                            )
+                            Surface(
+                                onClick = { askCopilot(question) },
+                                enabled = question.isNotBlank() && !asking,
+                                shape = CircleShape,
+                                color = if (question.isNotBlank()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                                modifier = Modifier.size(44.dp),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        Icons.AutoMirrored.Filled.Send,
+                                        "Enviar",
+                                        tint = if (question.isNotBlank()) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(19.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

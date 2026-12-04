@@ -4,6 +4,15 @@ import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.ui.layout.ContentScale
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -108,6 +117,17 @@ fun ProfileScreen(
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var showResetConfirm by remember { mutableStateOf(false) }
     var showNameDialog by remember { mutableStateOf(false) }
+    var showPhotoOptions by remember { mutableStateOf(false) }
+    val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) {
+            scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                Store.saveProfilePhoto(context, uri)
+            }
+        }
+    }
+    val openPhotoPicker = {
+        photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+    }
 
     val notifOn = Store.notificationsOn.value
     val isPro = Store.isPro.value
@@ -166,6 +186,7 @@ fun ProfileScreen(
                         Store.clearContinueReading()
                         Store.clearAllSaved()
                         Store.clearFavoriteTeams()
+                        Store.clearProfilePhoto(context)
                         showDeleteConfirm = false
                         privacyMsg = "Dados da conta removidos."
                     }
@@ -173,6 +194,28 @@ fun ProfileScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showDeleteConfirm = false }) { Text(tl("Cancelar")) }
+            },
+        )
+    }
+
+    if (showPhotoOptions) {
+        AlertDialog(
+            onDismissRequest = { showPhotoOptions = false },
+            title = { Text(tl("Foto de perfil")) },
+            text = {
+                Text(tl("Sua foto fica salva apenas na memória deste celular e nunca é enviada para o servidor."))
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showPhotoOptions = false
+                    openPhotoPicker()
+                }) { Text(tl("Trocar foto")) }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    showPhotoOptions = false
+                    Store.clearProfilePhoto(context)
+                }) { Text(tl("Remover foto"), color = MaterialTheme.colorScheme.error) }
             },
         )
     }
@@ -243,14 +286,50 @@ fun ProfileScreen(
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                                val avatarPath = Store.profilePhotoPath.value
+                                val avatarTick = Store.profilePhotoTick.value
                                 Box(
                                     Modifier
-                                        .size(54.dp)
-                                        .clip(CircleShape)
-                                        .background(Brush.radialGradient(listOf(g.accent.copy(alpha = 0.45f), g.accentSoft))),
-                                    contentAlignment = Alignment.Center,
+                                        .size(58.dp)
+                                        .clickable {
+                                            if (avatarPath.isNotBlank()) showPhotoOptions = true else openPhotoPicker()
+                                        },
                                 ) {
-                                    Icon(Icons.Outlined.Person, null, tint = g.textPrimary, modifier = Modifier.size(30.dp))
+                                    Box(
+                                        Modifier
+                                            .size(54.dp)
+                                            .clip(CircleShape)
+                                            .background(Brush.radialGradient(listOf(g.accent.copy(alpha = 0.45f), g.accentSoft))),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        if (avatarPath.isNotBlank()) {
+                                            val req = remember(avatarPath, avatarTick) {
+                                                ImageRequest.Builder(context)
+                                                    .data(java.io.File(avatarPath))
+                                                    .memoryCacheKey("profile_avatar_$avatarTick")
+                                                    .diskCacheKey("profile_avatar_$avatarTick")
+                                                    .build()
+                                            }
+                                            AsyncImage(
+                                                model = req,
+                                                contentDescription = tl("Foto de perfil"),
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize().clip(CircleShape),
+                                            )
+                                        } else {
+                                            Icon(Icons.Outlined.Person, null, tint = g.textPrimary, modifier = Modifier.size(30.dp))
+                                        }
+                                    }
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = g.surfaceActive,
+                                        border = BorderStroke(1.dp, g.borderActive),
+                                        modifier = Modifier.align(Alignment.BottomEnd).size(22.dp),
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(Icons.Filled.CameraAlt, tl("Alterar foto"), tint = g.accent, modifier = Modifier.size(12.dp))
+                                        }
+                                    }
                                 }
                                 Spacer(Modifier.width(12.dp))
                                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -544,6 +623,59 @@ fun ProfileScreen(
                                             leadingIcon = checkIcon(sel),
                                             shape = RoundedCornerShape(50),
                                         )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    item {
+                        val isVip = Store.isVip()
+                        val copVisible = Store.copilotVisible.value
+                        val copVoice = Store.copilotVoiceAlerts.value
+                        val copWindow = Store.copilotWindowDays.value
+                        GlassCard(shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Icon(Icons.Filled.AutoAwesome, null, tint = g.accent, modifier = Modifier.size(18.dp))
+                                    Text(tl("Harpia Copiloto Proativo"), color = g.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                                    Surface(shape = RoundedCornerShape(50), color = g.surfaceActive, border = BorderStroke(1.dp, g.borderActive)) {
+                                        Text("VIP ★", color = g.accent, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp))
+                                    }
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(tl("Botão flutuante na tela"), color = g.textPrimary, fontSize = 14.sp)
+                                        Text(tl("Mostra o atalho discreto no canto inferior direito"), color = g.textMuted, fontSize = 12.sp)
+                                    }
+                                    Switch(checked = copVisible, onCheckedChange = { Store.setCopilotVisible(it) })
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(tl("Falar aviso ao abrir notificação"), color = g.textPrimary, fontSize = 14.sp)
+                                        Text(tl("Lê em voz alta a saudação quando sua meta é atingida"), color = g.textMuted, fontSize = 12.sp)
+                                    }
+                                    Switch(
+                                        checked = copVoice && isVip,
+                                        onCheckedChange = { on ->
+                                            if (!isVip) onPro() else Store.setCopilotVoiceAlerts(on)
+                                        },
+                                    )
+                                }
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(tl("Janela de mínima/máxima das moedas"), color = g.textMuted, fontSize = 12.sp)
+                                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        listOf(7, 15, 30, 90).forEach { days ->
+                                            val sel = copWindow == days
+                                            FilterChip(
+                                                selected = sel,
+                                                onClick = {
+                                                    if (!isVip) onPro() else Store.setCopilotWindowDays(days)
+                                                },
+                                                label = { Text("${days}d") },
+                                                leadingIcon = checkIcon(sel),
+                                                shape = RoundedCornerShape(50),
+                                            )
+                                        }
                                     }
                                 }
                             }

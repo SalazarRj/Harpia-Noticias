@@ -4,7 +4,7 @@
 
 import { parseFeed } from "./rss.js";
 
-const VERSION = "0.41";
+const VERSION = "0.42";
 const CATEGORIES = ["Brasil", "Economia", "Mercados", "Futebol", "F1", "Esportes", "Mundo", "Tecnologia", "Novelas & TV", "Cinema", "Entretenimento", "Games", "Ciência & Saúde", "Carros", "Música", "Astronomia", "Viagens", "Gastronomia", "Agro", "Carreira", "Geral"];
 const SPORT_CATEGORIES = ["Futebol", "F1", "Esportes"];
 const FINANCE_CATEGORIES = ["Economia", "Mercados"];
@@ -4357,6 +4357,102 @@ async function handleAdmin(env, request, url, path) {
   return err("Rota não encontrada", 404);
 }
 
+// ---------------------------------------------------------------- v0.42 Harpia Copiloto Proativo (Exclusivo VIP)
+
+async function handleCopilotAsk(env, request) {
+  await ensureProSchema(env);
+  const token = request.headers.get("X-Pro-Token") || "";
+  const check = await verifyProToken(env, token);
+  if (!check.valid || !check.subscriber) {
+    return err("Sessão inválida. Ative seu plano VIP para usar o Harpia Copiloto.", 401);
+  }
+  if (String(check.subscriber.plan || "").toLowerCase() !== "vip") {
+    return err("O Harpia Copiloto é exclusivo para assinantes VIP.", 403);
+  }
+
+  const b = await readBody(request);
+  const prompt = String(b.prompt || "").trim().slice(0, 280);
+  if (!prompt) return err("Digite uma pergunta para o Copiloto.", 400);
+
+  const windowDays = [7, 15, 30, 90].includes(Number(b.window_days)) ? Number(b.window_days) : 30;
+  const userName = String(b.user_name || "").trim().slice(0, 40);
+  const teams = Array.isArray(b.teams) ? b.teams.map((t) => String(t || "").trim()).filter(Boolean).slice(0, 5) : [];
+  const hasLat = b.lat != null && String(b.lat).trim() !== "" && Number.isFinite(Number(b.lat));
+  const hasLon = b.lon != null && String(b.lon).trim() !== "" && Number.isFinite(Number(b.lon));
+  const lat = hasLat ? Number(b.lat) : null;
+  const lon = hasLon ? Number(b.lon) : null;
+
+  // Limite diário generoso por assinante VIP (50 perguntas/dia) persistido em D1
+  const dayKey = new Date(now() - 3 * 3600e3).toISOString().slice(0, 10);
+  const rlKey = `copilot:rl:${check.subscriber.id}:${dayKey}`;
+  const rlRec = (await kvGet(env, rlKey))?.value || { count: 0 };
+  if ((rlRec.count || 0) >= 50) {
+    return err("Você atingiu o limite diário de 50 perguntas ao Copiloto. Volte amanhã!", 429);
+  }
+
+  // Coleta contexto real e fresco do próprio Harpia Notícias (sem inventar números)
+  const [fin, topNews, weather] = await Promise.all([
+    financeData(env).catch(() => null),
+    env.DB.prepare(
+      `SELECT title, category FROM articles WHERE hidden=0 ORDER BY pinned DESC, published DESC LIMIT 8`
+    ).all().then((r) => r.results || []).catch(() => []),
+    lat != null && lon != null ? getWeather(env, lat, lon).catch(() => null) : Promise.resolve(null),
+  ]);
+
+  const quotesSummary = (fin?.quotes || [])
+    .slice(0, 6)
+    .map((q) => `${q.symbol} (${q.name}): ${q.display} (${Number(q.change || 0) >= 0 ? "+" : ""}${Number(q.change || 0).toFixed(2)}%)`)
+    .join(" | ");
+  const headlinesSummary = topNews.map((a) => `[${a.category}] ${a.title}`).join("\n");
+  const wDesc = weather?.description ? `, ${weather.description}` : "";
+  const weatherSummary = weather
+    ? `${weather.city || "Cidade"}: ${weather.temp}°C${wDesc}${weather.alert ? ` (Alerta: ${weather.alert.title})` : ""}`
+    : "Não informado";
+
+  if (!env.AI) {
+    const fallback = [
+      userName ? `Oi, ${userName}!` : "Oi!",
+      quotesSummary ? `Cotações agora: ${quotesSummary}.` : "",
+      weather ? `Tempo: ${weatherSummary}.` : "",
+      topNews.length ? `Destaque do dia: ${topNews[0].title}.` : "",
+    ].filter(Boolean).join(" ");
+    return json({ ok: true, answer: fallback || "Dados carregados, mas a IA está temporariamente indisponível." });
+  }
+
+  const sysPrompt = [
+    "Você é o Harpia Copiloto, assistente pessoal VIP do app Harpia Notícias.",
+    "Responda SEMPRE em português do Brasil, de forma curta, direta, acolhedora e útil (máximo 4 frases).",
+    "Use APENAS os dados reais fornecidos no contexto abaixo. Nunca invente cotações, placares, datas ou notícias.",
+    "Sobre finanças e moedas: seja informativo e educativo (explique o movimento e o contexto da janela configurada), NUNCA dê recomendação direta de compra ou venda nem promessa de lucro.",
+    `Janela histórica preferida pelo usuário: últimos ${windowDays} dias.`,
+    userName ? `Nome do usuário: ${userName}.` : "",
+    teams.length ? `Times favoritos: ${teams.join(", ")}.` : "",
+  ].filter(Boolean).join(" ");
+
+  const ctxBlock = [
+    `Cotações atuais: ${quotesSummary || "indisponíveis"}`,
+    `Clima: ${weatherSummary}`,
+    `Principais manchetes agora:\n${headlinesSummary || "nenhuma"}`,
+  ].join("\n\n");
+
+  try {
+    const out = await env.AI.run("@cf/meta/llama-3.1-8b-instruct", {
+      messages: [
+        { role: "system", content: sysPrompt },
+        { role: "user", content: `Contexto em tempo real:\n${ctxBlock}\n\nPergunta do usuário: ${prompt}` },
+      ],
+      max_tokens: 260,
+      temperature: 0.25,
+    });
+    const answer = String(out?.response || out?.result?.response || "").trim();
+    if (!answer) return err("Não foi possível gerar resposta agora. Tente novamente.", 502);
+    await kvSet(env, rlKey, { count: (rlRec.count || 0) + 1 }).catch(() => {});
+    return json({ ok: true, answer });
+  } catch (e) {
+    return err("Copiloto ocupado no momento. Tente novamente em instantes.", 503);
+  }
+}
+
 export default {
   async fetch(request, env, ctx) {
     if (request.method === "OPTIONS") return new Response(null, { headers: CORS });
@@ -4420,6 +4516,9 @@ export default {
           : `<p class="muted">Checkout em configuração. Em breve disponível.</p>`;
         const html = `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Assinar Harpia Pro</title><style>body{font-family:system-ui,sans-serif;background:#111318;color:#e3e5ea;margin:0;padding:24px;display:flex;justify-content:center}.card{max-width:460px;width:100%;background:#1e2128;border-radius:24px;padding:28px;border:1px solid #30343c}h1{margin:0 0 8px;font-size:26px}.tag{display:inline-block;background:#a8c7fa;color:#0b2342;font-weight:700;padding:4px 12px;border-radius:99px;font-size:12px;margin-bottom:12px}ul{padding-left:20px;line-height:1.7;color:#c7cdd6}.btn{display:block;text-align:center;background:#a8c7fa;color:#0b2342;text-decoration:none;font-weight:700;padding:15px 18px;border-radius:14px;margin-top:20px}.muted{color:#aeb5c0;font-size:13px;margin-top:14px}</style></head><body><div class="card"><span class="tag">HARPIA PRO ★</span><h1>Notícias limpas, alertas e resumo diário</h1><ul><li>Acompanhe até 5 jogos ao vivo com alerta de gol</li><li>Harpia em 5 minutos completo, com todas as manchetes e seus times</li><li>Bolões ilimitados com os amigos</li><li>Resumo automático do mercado e boletins exclusivos</li><li>Envio do resumo diário direto no seu e-mail</li><li>Alertas ilimitados de compra e venda (Dólar, Euro, B3)</li><li>Múltiplos times em Esportes e leitura offline ilimitada</li></ul>${btnHtml}<p class="muted">Após o pagamento, seu código de acesso (HRPA-XXXX-XXXX-XXXX) chega automaticamente no e-mail informado.</p></div></body></html>`;
         return new Response(html, { headers: { "Content-Type": "text/html; charset=utf-8" } });
+      }
+      if (path === "/api/copilot/ask" && request.method === "POST") {
+        return await handleCopilotAsk(env, request);
       }
       if (path === "/api/tts" && request.method === "POST") {
         const b = await readBody(request);

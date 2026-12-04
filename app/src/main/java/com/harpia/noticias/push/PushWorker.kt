@@ -79,13 +79,28 @@ class PushWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
             if (hit) {
                 val valStr = "R$ " + String.format(Locale("pt", "BR"), "%,.2f", cur)
                 val kind = if (alert.isBuyBelow) "compra" else "venda"
-                notify(
-                    alert.id.hashCode().toLong(),
-                    "Alerta de preço: ${alert.name}",
-                    "${alert.symbol} atingiu $valStr (sua meta de $kind).",
-                    "",
-                    deepTab = "finance",
-                )
+                if (Store.isVip()) {
+                    val userName = Store.userName.value.trim()
+                    val greet = if (userName.isNotBlank()) "Oi, $userName! " else "Oi! "
+                    val msg = "${alert.name} (${alert.symbol}) atingiu $valStr (sua meta de $kind)."
+                    notify(
+                        alert.id.hashCode().toLong(),
+                        "Harpia Copiloto · Meta atingida",
+                        "${greet}$msg Toque para ver a análise.",
+                        "",
+                        deepTab = "finance",
+                        openCopilot = true,
+                        copilotAlertMsg = msg,
+                    )
+                } else {
+                    notify(
+                        alert.id.hashCode().toLong(),
+                        "Alerta de preço: ${alert.name}",
+                        "${alert.symbol} atingiu $valStr (sua meta de $kind).",
+                        "",
+                        deepTab = "finance",
+                    )
+                }
                 Store.disablePriceAlert(alert.id)
             }
         }
@@ -171,6 +186,8 @@ class PushWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
         source: String = "Harpia Notícias",
         followMatch: com.harpia.noticias.data.SportMatch? = null,
         openMatch: com.harpia.noticias.data.SportMatch? = null,
+        openCopilot: Boolean = false,
+        copilotAlertMsg: String = "",
     ) {
         val kind = when {
             expandWeather -> "weather"
@@ -187,6 +204,10 @@ class PushWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             putExtra("deep_tab", deepTab)
             putExtra("expand_weather", expandWeather)
+            if (openCopilot) {
+                putExtra("open_copilot", true)
+                if (copilotAlertMsg.isNotBlank()) putExtra("copilot_alert_msg", copilotAlertMsg)
+            }
             if (openMatch != null) putExtra("open_match_json", openMatch.toJsonString())
             if (link.isNotBlank()) {
                 putExtra("article_url", link)

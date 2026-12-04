@@ -83,7 +83,10 @@ import com.harpia.noticias.ui.FinanceState
 import com.harpia.noticias.ui.HomeScreen
 import com.harpia.noticias.ui.HomeState
 import com.harpia.noticias.ui.LocalNewsColors
+import com.harpia.noticias.ui.CopilotFab
+import com.harpia.noticias.ui.CopilotSheetDialog
 import com.harpia.noticias.ui.NewsScreen
+import com.harpia.noticias.ui.countProactiveInsights
 import com.harpia.noticias.ui.NewsState
 import com.harpia.noticias.ui.NewsTheme
 import com.harpia.noticias.ui.ArticleReaderScreen
@@ -281,6 +284,9 @@ private fun NewsRoot(deepIntent: Intent?, onDeepIntentConsumed: () -> Unit) {
     var showExitDialog by remember { mutableStateOf(false) }
     var vipCode by remember { mutableStateOf<String?>(null) }
     var vipAskFirst by remember { mutableStateOf(false) }
+    var showCopilot by remember { mutableStateOf(false) }
+    var copilotSpeakOnOpen by remember { mutableStateOf(false) }
+    var copilotAlertMsg by remember { mutableStateOf("") }
 
     val home = remember { HomeState(scope) }
     val news = remember(Store.userInterests.value, Store.dynamicCategories.value) {
@@ -430,6 +436,16 @@ private fun NewsRoot(deepIntent: Intent?, onDeepIntentConsumed: () -> Unit) {
             returnTabForProfile = null
             val league = itx.getStringExtra("round_league").orEmpty().ifBlank { "bra.1" }
             pushRoute(AppRoute.RoundPanel(league))
+            onDeepIntentConsumed()
+            return@LaunchedEffect
+        }
+        if (itx.getBooleanExtra("open_copilot", false)) {
+            navStack.clear()
+            returnTabForProfile = null
+            if (itx.getStringExtra("deep_tab") == "finance" && Store.hasFinanceInterest()) tab = 3
+            copilotAlertMsg = itx.getStringExtra("copilot_alert_msg").orEmpty()
+            copilotSpeakOnOpen = true
+            showCopilot = true
             onDeepIntentConsumed()
             return@LaunchedEffect
         }
@@ -828,7 +844,56 @@ private fun NewsRoot(deepIntent: Intent?, onDeepIntentConsumed: () -> Unit) {
                 }
                 else -> SavedScreen(onBack = { popRoute() }, onOpen = onOpen, showBack = false)
             }
+            if (Store.copilotVisible.value) {
+                val badgeCnt = countProactiveInsights(home.data, finance.data)
+                CopilotFab(
+                    badgeCount = badgeCnt,
+                    onClick = {
+                        copilotAlertMsg = ""
+                        copilotSpeakOnOpen = false
+                        showCopilot = true
+                    },
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = 16.dp, bottom = 14.dp),
+                )
+            }
         }
+    }
+    if (showCopilot) {
+        CopilotSheetDialog(
+            home = home.data,
+            finance = finance.data,
+            lat = home.lat,
+            lon = home.lon,
+            speakOnOpen = copilotSpeakOnOpen,
+            triggeredAlertMessage = copilotAlertMsg,
+            onDismiss = {
+                showCopilot = false
+                copilotSpeakOnOpen = false
+                copilotAlertMsg = ""
+            },
+            onOpenPro = {
+                showCopilot = false
+                pushRoute(AppRoute.Pro)
+            },
+            onOpenFinance = {
+                showCopilot = false
+                if (3 in visibleTabIds) selectTab(3)
+            },
+            onOpenWeather = {
+                showCopilot = false
+                pushRoute(AppRoute.Weather)
+            },
+            onOpenMyTeam = {
+                showCopilot = false
+                pushRoute(AppRoute.MyTeam)
+            },
+            onOpenArticle = { art ->
+                showCopilot = false
+                onOpen(art)
+            },
+        )
     }
 }
 

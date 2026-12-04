@@ -169,6 +169,13 @@ object Store {
     val continueReading = mutableStateListOf<Article>()
     /** v0.16 — nome que o leitor informa (aparece no Admin e na saudação do áudio). */
     val userName = mutableStateOf("")
+    /** v0.42 — Foto de perfil salva apenas localmente no aparelho (nunca sobe para o servidor). */
+    val profilePhotoPath = mutableStateOf("")
+    val profilePhotoTick = mutableStateOf(0L)
+    /** v0.42 — Harpia Copiloto Proativo (Exclusivo VIP). */
+    val copilotWindowDays = mutableStateOf(30)
+    val copilotVisible = mutableStateOf(true)
+    val copilotVoiceAlerts = mutableStateOf(false)
 
     fun init(context: Context) {
         if (::prefs.isInitialized) return
@@ -185,6 +192,13 @@ object Store {
             savedAt.value = m
         }
         userName.value = prefs.getString("user_name", "").orEmpty()
+        val avatarFile = java.io.File(context.applicationContext.filesDir, "profile_avatar.jpg")
+        profilePhotoPath.value = if (avatarFile.exists() && avatarFile.length() > 0L) avatarFile.absolutePath else ""
+        profilePhotoTick.value = if (avatarFile.exists()) avatarFile.lastModified() else 0L
+        val savedWin = prefs.getInt("copilot_window_days", 30)
+        copilotWindowDays.value = if (savedWin in listOf(7, 15, 30, 90)) savedWin else 30
+        copilotVisible.value = prefs.getBoolean("copilot_visible", true)
+        copilotVoiceAlerts.value = prefs.getBoolean("copilot_voice_alerts", false)
         topics.value = prefs.getStringSet("topics", null)?.toSet() ?: ALL_TOPICS.toSet()
         notificationsOn.value = prefs.getBoolean("notifications_on", true)
         selectedQuotes.value = prefs.getStringSet("selected_quotes", null)?.toSet() ?: DEFAULT_QUOTES
@@ -334,10 +348,81 @@ object Store {
 
     fun proToken(): String = prefs.getString("pro_token", "").orEmpty()
 
+    fun isVip(): Boolean = isPro.value && proPlan.value.equals("vip", ignoreCase = true)
+
     fun planBadgeLabel(): String = when {
         !isPro.value -> "Gratuito"
         proPlan.value.equals("vip", ignoreCase = true) -> "VIP ★"
         else -> "Pro ★"
+    }
+
+    /** v0.42 — Salva a foto de perfil reduzida (máx 512px) somente no armazenamento interno do celular. */
+    fun saveProfilePhoto(context: Context, uri: android.net.Uri): Boolean = runCatching {
+        val appCtx = context.applicationContext
+        val maxDim = 512
+        val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        appCtx.contentResolver.openInputStream(uri)?.use {
+            android.graphics.BitmapFactory.decodeStream(it, null, bounds)
+        }
+        var sample = 1
+        if (bounds.outWidth > 0 && bounds.outHeight > 0) {
+            while (maxOf(bounds.outWidth / sample, bounds.outHeight / sample) > maxDim * 2) {
+                sample *= 2
+            }
+        }
+        val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }
+        val raw = appCtx.contentResolver.openInputStream(uri)?.use {
+            android.graphics.BitmapFactory.decodeStream(it, null, opts)
+        } ?: return@runCatching false
+        var scaled: android.graphics.Bitmap? = null
+        val dest = java.io.File(appCtx.filesDir, "profile_avatar.jpg")
+        try {
+            val w = raw.width
+            val h = raw.height
+            scaled = if (w > maxDim || h > maxDim) {
+                val ratio = maxDim.toFloat() / maxOf(w, h).toFloat()
+                val nw = (w * ratio).toInt().coerceAtLeast(1)
+                val nh = (h * ratio).toInt().coerceAtLeast(1)
+                android.graphics.Bitmap.createScaledBitmap(raw, nw, nh, true)
+            } else {
+                raw
+            }
+            dest.outputStream().use { out ->
+                scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, 86, out)
+            }
+        } finally {
+            if (scaled != null && scaled !== raw && !scaled.isRecycled) scaled.recycle()
+            if (!raw.isRecycled) raw.recycle()
+        }
+        val absPath = dest.absolutePath
+        val ts = System.currentTimeMillis()
+        android.os.Handler(android.os.Looper.getMainLooper()).post {
+            profilePhotoPath.value = absPath
+            profilePhotoTick.value = ts
+        }
+        true
+    }.getOrDefault(false)
+
+    fun clearProfilePhoto(context: Context) {
+        runCatching { java.io.File(context.applicationContext.filesDir, "profile_avatar.jpg").delete() }
+        profilePhotoPath.value = ""
+        profilePhotoTick.value = System.currentTimeMillis()
+    }
+
+    fun setCopilotWindowDays(days: Int) {
+        val norm = if (days in listOf(7, 15, 30, 90)) days else 30
+        copilotWindowDays.value = norm
+        prefs.edit().putInt("copilot_window_days", norm).apply()
+    }
+
+    fun setCopilotVisible(on: Boolean) {
+        copilotVisible.value = on
+        prefs.edit().putBoolean("copilot_visible", on).apply()
+    }
+
+    fun setCopilotVoiceAlerts(on: Boolean) {
+        copilotVoiceAlerts.value = on
+        prefs.edit().putBoolean("copilot_voice_alerts", on).apply()
     }
 
     fun saveProSession(token: String, email: String, expiresAt: Long, plan: String = "pro") {
@@ -416,6 +501,12 @@ object Store {
             runCatching { appCtx.getSharedPreferences(name, Context.MODE_PRIVATE).edit().clear().commit() }
         }
         runCatching { java.io.File(appCtx.cacheDir, "narration").deleteRecursively() }
+        runCatching { java.io.File(appCtx.filesDir, "profile_avatar.jpg").delete() }
+        profilePhotoPath.value = ""
+        profilePhotoTick.value = 0L
+        copilotWindowDays.value = 30
+        copilotVisible.value = true
+        copilotVoiceAlerts.value = false
         AppUpdater.cleanupOldApks(appCtx)
 
         saved.clear()

@@ -145,7 +145,7 @@ fun dynamicInterestOptions(): List<InterestOption> {
  */
 internal fun String.foldAccents(): String =
     java.text.Normalizer.normalize(this, java.text.Normalizer.Form.NFD)
-        .replace(Regex("\p{Mn}+"), "")
+        .replace(Regex("""\p{Mn}+"""), "")
         .lowercase()
 
 @Composable

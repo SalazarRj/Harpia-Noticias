@@ -942,6 +942,27 @@ object Api {
         color = o.optString("color", "#3F5878"),
     )
 
+    /** v0.42 — Harpia Copiloto Proativo (Exclusivo VIP): pergunta contextualizada ao Worker IA. */
+    suspend fun copilotAsk(
+        prompt: String,
+        lat: Double? = null,
+        lon: Double? = null,
+        windowDays: Int = 30,
+        teams: List<String> = emptyList(),
+    ): String {
+        val body = JSONObject()
+            .put("prompt", prompt.trim().take(280))
+            .put("window_days", windowDays)
+            .put("user_name", Store.userName.value.trim().take(40))
+            .put("teams", JSONArray(teams.take(5)))
+        if (lat != null && lon != null) {
+            body.put("lat", lat)
+            body.put("lon", lon)
+        }
+        val j = postJson("/api/copilot/ask", body, proToken = Store.proToken())
+        return j.optString("answer").ifBlank { throw ApiException(j.optString("error").ifBlank { "Sem resposta do Copiloto." }) }
+    }
+
     fun articleToJson(a: Article): JSONObject = JSONObject()
         .put("id", a.id).put("title", a.title).put("link", a.link).put("summary", a.summary)
         .put("image", a.image).put("category", a.category).put("published", a.published)
