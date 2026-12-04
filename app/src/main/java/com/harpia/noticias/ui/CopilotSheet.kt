@@ -2,6 +2,7 @@ package com.harpia.noticias.ui
 
 import android.speech.tts.TextToSpeech
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -52,13 +53,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.harpia.noticias.R
 import com.harpia.noticias.data.Api
 import com.harpia.noticias.data.Article
 import com.harpia.noticias.data.CurrencyHistory
@@ -93,40 +97,37 @@ fun CopilotFab(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val colors = LocalNewsColors.current
-    val border = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+    val rimColor = Color(0xFF38BDF8).copy(alpha = 0.65f)
     Box(modifier) {
         Surface(
             onClick = onClick,
             shape = CircleShape,
-            color = colors.card,
-            border = BorderStroke(1.2.dp, border),
-            shadowElevation = 6.dp,
-            modifier = Modifier.size(52.dp),
+            color = Color(0xFF0F172A),
+            border = BorderStroke(1.5.dp, rimColor),
+            shadowElevation = 8.dp,
+            modifier = Modifier.size(56.dp),
         ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    Icons.Filled.AutoAwesome,
-                    contentDescription = "Harpia Copiloto",
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(24.dp),
-                )
-            }
+            Image(
+                painter = painterResource(R.drawable.ic_copilot_harpia),
+                contentDescription = "Harpia Copiloto",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxWidth().clip(CircleShape),
+            )
         }
         if (badgeCount > 0) {
             Box(
                 Modifier
                     .align(Alignment.TopEnd)
-                    .size(20.dp)
+                    .size(21.dp)
                     .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primary),
+                    .background(Color(0xFF38BDF8)),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     if (badgeCount > 9) "9+" else "$badgeCount",
-                    color = MaterialTheme.colorScheme.onPrimary,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFF081426),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.ExtraBold,
                 )
             }
         }
@@ -393,10 +394,15 @@ fun CopilotSheetDialog(
                 .navigationBarsPadding(),
             contentAlignment = Alignment.BottomCenter,
         ) {
+            val textPri = MaterialTheme.colorScheme.onSurface
+            val textSec = MaterialTheme.colorScheme.onSurfaceVariant
+            val accentBlue = MaterialTheme.colorScheme.primary
             Surface(
                 shape = RoundedCornerShape(26.dp),
                 color = colors.card,
-                border = BorderStroke(1.dp, subtleBorder),
+                contentColor = textPri,
+                border = BorderStroke(1.dp, accentBlue.copy(alpha = 0.30f)),
+                shadowElevation = 12.dp,
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(
@@ -404,32 +410,36 @@ fun CopilotSheetDialog(
                         .fillMaxWidth()
                         .padding(18.dp),
                 ) {
-                    // Header
+                    // Header com emblema oficial do Harpia Copiloto
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            Modifier
-                                .size(34.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.surfaceVariant),
-                            contentAlignment = Alignment.Center,
+                        Surface(
+                            shape = CircleShape,
+                            color = Color(0xFF0F172A),
+                            border = BorderStroke(1.2.dp, Color(0xFF38BDF8).copy(alpha = 0.6f)),
+                            modifier = Modifier.size(42.dp),
                         ) {
-                            Icon(Icons.Filled.AutoAwesome, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                            Image(
+                                painter = painterResource(R.drawable.ic_copilot_harpia),
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxWidth().clip(CircleShape),
+                            )
                         }
-                        Spacer(Modifier.width(10.dp))
+                        Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text("Harpia Copiloto", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                                Text("Harpia Copiloto", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = textPri)
                                 Surface(
                                     shape = RoundedCornerShape(50),
-                                    color = MaterialTheme.colorScheme.surfaceVariant,
-                                    border = BorderStroke(1.dp, subtleBorder),
+                                    color = Color(0xFFF59E0B).copy(alpha = 0.16f),
+                                    border = BorderStroke(1.dp, Color(0xFFF59E0B).copy(alpha = 0.5f)),
                                 ) {
                                     Text(
                                         "VIP ★",
                                         fontSize = 10.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = Color(0xFFF59E0B),
-                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                        color = Color(0xFFFBBF24),
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                                     )
                                 }
                             }
@@ -437,7 +447,7 @@ fun CopilotSheetDialog(
                                 if (isVip) "Oi, $userName · ${insights.size} avisos para você agora"
                                 else "Assistente proativo exclusivo para assinantes VIP",
                                 fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = textSec,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -453,18 +463,18 @@ fun CopilotSheetDialog(
                                         speakText("Oi, $userName! ${insights.first().message}")
                                     }
                                 },
-                                modifier = Modifier.size(32.dp),
+                                modifier = Modifier.size(34.dp),
                             ) {
                                 Icon(
                                     if (voiceOn) Icons.Filled.VolumeUp else Icons.Filled.VolumeOff,
                                     "Falar avisos em voz alta",
-                                    tint = if (voiceOn) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp),
+                                    tint = if (voiceOn) accentBlue else textSec,
+                                    modifier = Modifier.size(20.dp),
                                 )
                             }
                         }
-                        IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
-                            Icon(Icons.Filled.Close, "Fechar", Modifier.size(18.dp))
+                        IconButton(onClick = onDismiss, modifier = Modifier.size(34.dp)) {
+                            Icon(Icons.Filled.Close, "Fechar", tint = textSec, modifier = Modifier.size(20.dp))
                         }
                     }
 
@@ -479,8 +489,8 @@ fun CopilotSheetDialog(
                         ) {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Icon(Icons.Filled.Lock, null, tint = Color(0xFFF59E0B), modifier = Modifier.size(18.dp))
-                                    Text("Exclusivo do plano VIP ★", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                                    Icon(Icons.Filled.Lock, null, tint = Color(0xFFFBBF24), modifier = Modifier.size(18.dp))
+                                    Text("Exclusivo do plano VIP ★", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = textPri)
                                 }
                                 Text(
                                     "O Harpia Copiloto monitora suas metas de moedas e ações, avisa quando atingem a mínima de 7/15/30/90 dias, cruza notícias ligadas ao seu bolso, avisa de chuva forte e responde perguntas rápidas com IA.",
@@ -519,15 +529,15 @@ fun CopilotSheetDialog(
                                 Surface(
                                     onClick = { Store.setCopilotWindowDays(days) },
                                     shape = RoundedCornerShape(50),
-                                    color = if (sel) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent,
-                                    border = BorderStroke(1.dp, if (sel) MaterialTheme.colorScheme.primary.copy(alpha = 0.65f) else subtleBorder),
+                                    color = if (sel) accentBlue.copy(alpha = 0.22f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                                    border = BorderStroke(1.dp, if (sel) accentBlue else subtleBorder),
                                 ) {
                                     Text(
                                         "${days}d",
                                         fontSize = 11.sp,
                                         fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (sel) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                        color = if (sel) accentBlue else textSec,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                                     )
                                 }
                             }
@@ -604,28 +614,30 @@ fun CopilotSheetDialog(
                                                 Surface(
                                                     onClick = ins.onPrimary,
                                                     shape = RoundedCornerShape(50),
-                                                    color = colors.card,
-                                                    border = BorderStroke(1.dp, subtleBorder),
+                                                    color = accentBlue.copy(alpha = 0.18f),
+                                                    border = BorderStroke(1.dp, accentBlue.copy(alpha = 0.55f)),
                                                 ) {
                                                     Text(
                                                         ins.primaryLabel,
                                                         fontSize = 12.sp,
                                                         fontWeight = FontWeight.SemiBold,
-                                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                                        color = accentBlue,
+                                                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
                                                     )
                                                 }
                                                 if (ins.secondaryLabel != null && ins.onSecondary != null) {
                                                     Surface(
                                                         onClick = ins.onSecondary,
                                                         shape = RoundedCornerShape(50),
-                                                        color = Color.Transparent,
+                                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
                                                         border = BorderStroke(1.dp, subtleBorder),
                                                     ) {
                                                         Text(
                                                             ins.secondaryLabel,
                                                             fontSize = 12.sp,
-                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                                            fontWeight = FontWeight.Medium,
+                                                            color = textPri,
+                                                            modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
                                                         )
                                                     }
                                                 }
@@ -638,16 +650,22 @@ fun CopilotSheetDialog(
 
                         Spacer(Modifier.height(10.dp))
 
-                        // Atalhos de perguntas rápidas
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        // Atalhos de perguntas rápidas com alto contraste
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             listOf("Resumo do dia", "Por que o dólar mexeu?", "Vai chover hoje?").forEach { q ->
                                 Surface(
                                     onClick = { askCopilot(q) },
                                     shape = RoundedCornerShape(50),
-                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                                    border = BorderStroke(1.dp, subtleBorder),
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
+                                    border = BorderStroke(1.dp, accentBlue.copy(alpha = 0.35f)),
                                 ) {
-                                    Text(q, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp))
+                                    Text(
+                                        q,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = textPri,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                    )
                                 }
                             }
                         }

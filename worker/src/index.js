@@ -4,7 +4,7 @@
 
 import { parseFeed } from "./rss.js";
 
-const VERSION = "0.42";
+const VERSION = "0.43";
 const CATEGORIES = ["Brasil", "Economia", "Mercados", "Futebol", "F1", "Esportes", "Mundo", "Tecnologia", "Novelas & TV", "Cinema", "Entretenimento", "Games", "Ciência & Saúde", "Carros", "Música", "Astronomia", "Viagens", "Gastronomia", "Agro", "Carreira", "Geral"];
 const SPORT_CATEGORIES = ["Futebol", "F1", "Esportes"];
 const FINANCE_CATEGORIES = ["Economia", "Mercados"];
@@ -4409,14 +4409,43 @@ async function handleCopilotAsk(env, request) {
     ? `${weather.city || "Cidade"}: ${weather.temp}°C${wDesc}${weather.alert ? ` (Alerta: ${weather.alert.title})` : ""}`
     : "Não informado";
 
+  // Montador inteligente determinístico de contingência (garante resposta útil com dados reais mesmo se a IA estiver offline)
+  const buildSmartFallback = () => {
+    const pLow = prompt.toLowerCase();
+    const greet = userName ? `Oi, ${userName}! ` : "";
+    const usd = (fin?.quotes || []).find((q) => String(q.symbol || "").toUpperCase() === "USD");
+    const ibov = (fin?.quotes || []).find((q) => String(q.symbol || "").toUpperCase() === "IBOV");
+    if (/chov|chuva|tempo|clima|calor|frio|guarda-chuva/.test(pLow)) {
+      if (weather) {
+        const maxRain = Math.max(0, ...(weather.hourly || []).slice(0, 6).map((h) => Number(h.rain || 0)));
+        const rainMsg = maxRain >= 50
+          ? `A chance de chuva chega a ${maxRain}% nas próximas horas — vale levar guarda-chuva.`
+          : maxRain > 15
+            ? `Há possibilidade leve de chuva (${maxRain}%) nas próximas horas.`
+            : "Sem previsão de chuva forte nas próximas horas.";
+        return `${greet}Em ${weather.city || "sua cidade"}, agora faz ${weather.temp}°C${wDesc}. ${rainMsg}`;
+      }
+      return `${greet}Ative a localização ou escolha sua cidade no topo da tela Início para eu checar a chuva exata da sua região.`;
+    }
+    if (/d[oó]lar|usd|euro|bolsa|ibov|mercado|a[cç][aã]o|bitcoin|btc|moeda/.test(pLow)) {
+      const parts = [];
+      if (usd) parts.push(`O dólar está em ${usd.display} (${Number(usd.change || 0) >= 0 ? "+" : ""}${Number(usd.change || 0).toFixed(2)}% hoje)`);
+      if (ibov) parts.push(`o Ibovespa marca ${ibov.display} (${Number(ibov.change || 0) >= 0 ? "+" : ""}${Number(ibov.change || 0).toFixed(2)}%)`);
+      const ecoNews = topNews.find((a) => /econom|mercad|d[oó]lar|juros|bc|bolsa|infla/i.test(`${a.category} ${a.title}`));
+      const newsPart = ecoNews ? ` Destaque de mercado agora: "${ecoNews.title}".` : "";
+      if (parts.length) return `${greet}${parts.join(" e ")}.${newsPart} Você pode comparar na janela de ${windowDays} dias na aba Finanças.`;
+      return `${greet}Confira as cotações atualizadas e a janela de ${windowDays} dias na aba Finanças.${newsPart}`;
+    }
+    const bullets = [];
+    if (topNews.length) bullets.push(`Manchete: ${topNews[0].title}`);
+    if (topNews.length > 1) bullets.push(`Também em destaque: ${topNews[1].title}`);
+    if (usd) bullets.push(`Dólar a ${usd.display} (${Number(usd.change || 0) >= 0 ? "+" : ""}${Number(usd.change || 0).toFixed(2)}%)`);
+    if (weather) bullets.push(`${weather.city || "Clima"}: ${weather.temp}°C${wDesc}`);
+    return `${greet}${bullets.join(". ")}.`;
+  };
+
   if (!env.AI) {
-    const fallback = [
-      userName ? `Oi, ${userName}!` : "Oi!",
-      quotesSummary ? `Cotações agora: ${quotesSummary}.` : "",
-      weather ? `Tempo: ${weatherSummary}.` : "",
-      topNews.length ? `Destaque do dia: ${topNews[0].title}.` : "",
-    ].filter(Boolean).join(" ");
-    return json({ ok: true, answer: fallback || "Dados carregados, mas a IA está temporariamente indisponível." });
+    return json({ ok: true, answer: buildSmartFallback(), mode: "live_data" });
   }
 
   const sysPrompt = [
@@ -4435,22 +4464,32 @@ async function handleCopilotAsk(env, request) {
     `Principais manchetes agora:\n${headlinesSummary || "nenhuma"}`,
   ].join("\n\n");
 
-  try {
-    const out = await env.AI.run("@cf/meta/llama-3.1-8b-instruct", {
-      messages: [
-        { role: "system", content: sysPrompt },
-        { role: "user", content: `Contexto em tempo real:\n${ctxBlock}\n\nPergunta do usuário: ${prompt}` },
-      ],
-      max_tokens: 260,
-      temperature: 0.25,
-    });
-    const answer = String(out?.response || out?.result?.response || "").trim();
-    if (!answer) return err("Não foi possível gerar resposta agora. Tente novamente.", 502);
-    await kvSet(env, rlKey, { count: (rlRec.count || 0) + 1 }).catch(() => {});
-    return json({ ok: true, answer });
-  } catch (e) {
-    return err("Copiloto ocupado no momento. Tente novamente em instantes.", 503);
+  const models = [
+    "@cf/meta/llama-3.1-8b-instruct-fast",
+    "@cf/meta/llama-3.2-3b-instruct",
+    "@cf/meta/llama-3.1-8b-instruct",
+  ];
+  for (const model of models) {
+    try {
+      const run = env.AI.run(model, {
+        messages: [
+          { role: "system", content: sysPrompt },
+          { role: "user", content: `Contexto em tempo real:\n${ctxBlock}\n\nPergunta do usuário: ${prompt}` },
+        ],
+        max_tokens: 240,
+        temperature: 0.25,
+      });
+      const out = await Promise.race([run, new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), 11000))]);
+      const answer = String(out?.response || out?.result?.response || "").trim();
+      if (answer) {
+        await kvSet(env, rlKey, { count: (rlRec.count || 0) + 1 }).catch(() => {});
+        return json({ ok: true, answer, mode: "ai" });
+      }
+    } catch (_) {
+      // tenta próximo modelo da cadeia
+    }
   }
+  return json({ ok: true, answer: buildSmartFallback(), mode: "live_data" });
 }
 
 export default {

@@ -1031,11 +1031,16 @@ private fun ExchangeBoardCard(
     val colors = LocalNewsColors.current
     val subtleBorder = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
     var filterTab by rememberSaveable(title) { mutableIntStateOf(0) }
+    var pageIdx by rememberSaveable(title, filterTab) { mutableIntStateOf(0) }
     val filtered = when (filterTab) {
         1 -> movers.filter { it.change > 0 }
         2 -> movers.filter { it.change < 0 }.sortedBy { it.change }
         else -> movers
     }
+    val pageSize = 4
+    val totalPages = ((filtered.size + pageSize - 1) / pageSize).coerceAtLeast(1)
+    val safePage = pageIdx.coerceIn(0, totalPages - 1)
+    val pageItems = filtered.drop(safePage * pageSize).take(pageSize)
     val idxUp = indexChange >= 0
     val idxBadgeBg = if (kotlin.math.abs(indexChange) < 0.05) MaterialTheme.colorScheme.surfaceVariant else if (idxUp) colors.up.copy(alpha = 0.18f) else colors.down.copy(alpha = 0.18f)
     val idxBadgeFg = if (kotlin.math.abs(indexChange) < 0.05) MaterialTheme.colorScheme.onSurfaceVariant else if (idxUp) colors.up else colors.down
@@ -1044,9 +1049,9 @@ private fun ExchangeBoardCard(
         shape = RoundedCornerShape(22.dp),
         color = colors.card,
         border = BorderStroke(1.dp, subtleBorder),
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().height(348.dp),
     ) {
-        Column(Modifier.padding(horizontal = 18.dp, vertical = 14.dp)) {
+        Column(Modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 14.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     title,
@@ -1115,60 +1120,119 @@ private fun ExchangeBoardCard(
 
             Spacer(Modifier.height(8.dp))
 
-            if (loading) {
-                Box(Modifier.fillMaxWidth().padding(vertical = 24.dp), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
-                }
-            } else if (filtered.isEmpty()) {
-                Text(
-                    when (filterTab) {
-                        1 -> "Nenhuma ação em alta nesta bolsa no momento."
-                        2 -> "Nenhuma ação em baixa nesta bolsa no momento."
-                        else -> "Cotações indisponíveis no momento."
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(vertical = 14.dp),
-                )
-            } else {
-                filtered.take(6).forEachIndexed { i, m ->
-                    if (i > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
-                    Row(
-                        Modifier.fillMaxWidth().padding(vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
+            Box(Modifier.fillMaxWidth().weight(1f)) {
+                if (loading) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+                    }
+                } else if (filtered.isEmpty()) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Text(
-                            m.symbol,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.weight(1f),
+                            when (filterTab) {
+                                1 -> "Nenhuma ação em alta nesta bolsa no momento."
+                                2 -> "Nenhuma ação em baixa nesta bolsa no momento."
+                                else -> "Cotações indisponíveis no momento."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
                         )
+                    }
+                } else {
+                    Column(Modifier.fillMaxWidth()) {
+                        pageItems.forEachIndexed { i, m ->
+                            if (i > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                            Row(
+                                Modifier.fillMaxWidth().padding(vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    m.symbol,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Text(
+                                    "$currency " + String.format(Locale("pt", "BR"), "%,.2f", m.value),
+                                    fontSize = 13.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                val up = m.change >= 0
+                                Text(
+                                    pct(m.change),
+                                    color = if (kotlin.math.abs(m.change) < 0.05) MaterialTheme.colorScheme.onSurfaceVariant else if (up) colors.up else colors.down,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.widthIn(min = 54.dp),
+                                    textAlign = TextAlign.End,
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                val hasMoverAlert = Store.hasActiveAlert(m.symbol)
+                                IconButton(onClick = { onAlert(m) }, modifier = Modifier.size(28.dp)) {
+                                    Icon(
+                                        if (hasMoverAlert) Icons.Filled.NotificationsActive else Icons.Outlined.NotificationsNone,
+                                        "Alerta de preço",
+                                        Modifier.size(16.dp),
+                                        tint = if (hasMoverAlert) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Rodapé fixo de paginação interna (mantém todos os cards exatamente do mesmo tamanho)
+            Row(
+                Modifier.fillMaxWidth().padding(top = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    if (filtered.isEmpty()) "" else "${filtered.size} ativos",
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (totalPages > 1) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Surface(
+                            onClick = { if (safePage > 0) pageIdx = safePage - 1 },
+                            enabled = safePage > 0,
+                            shape = RoundedCornerShape(50),
+                            color = if (safePage > 0) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent,
+                            border = BorderStroke(1.dp, subtleBorder),
+                        ) {
+                            Text(
+                                "‹",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (safePage > 0) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp),
+                            )
+                        }
                         Text(
-                            "$currency " + String.format(Locale("pt", "BR"), "%,.2f", m.value),
-                            fontSize = 13.sp,
+                            "${safePage + 1} / $totalPages",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        Spacer(Modifier.width(10.dp))
-                        val up = m.change >= 0
-                        Text(
-                            pct(m.change),
-                            color = if (kotlin.math.abs(m.change) < 0.05) MaterialTheme.colorScheme.onSurfaceVariant else if (up) colors.up else colors.down,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            softWrap = false,
-                            modifier = Modifier.widthIn(min = 54.dp),
-                            textAlign = TextAlign.End,
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        val hasMoverAlert = Store.hasActiveAlert(m.symbol)
-                        IconButton(onClick = { onAlert(m) }, modifier = Modifier.size(28.dp)) {
-                            Icon(
-                                if (hasMoverAlert) Icons.Filled.NotificationsActive else Icons.Outlined.NotificationsNone,
-                                "Alerta de preço",
-                                Modifier.size(16.dp),
-                                tint = if (hasMoverAlert) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        Surface(
+                            onClick = { if (safePage < totalPages - 1) pageIdx = safePage + 1 },
+                            enabled = safePage < totalPages - 1,
+                            shape = RoundedCornerShape(50),
+                            color = if (safePage < totalPages - 1) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent,
+                            border = BorderStroke(1.dp, subtleBorder),
+                        ) {
+                            Text(
+                                "›",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (safePage < totalPages - 1) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp),
                             )
                         }
                     }
