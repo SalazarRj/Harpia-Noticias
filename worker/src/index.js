@@ -297,7 +297,7 @@ async function ensureSchema(env) {
   schemaReady = true;
 }
 
-const VOLATILE_KV_PREFIXES = ["sports:", "radar:", "news:team:", "weather:", "geo:", "revgeo:", "stories:", "currency:", "cur_hist:", "exchange:", "daily_audio:", "job:", "rss:"];
+const VOLATILE_KV_PREFIXES = ["sports:", "radar:", "news:team:", "weather:", "geo:", "revgeo:", "stories:", "currency:", "cur_hist:", "exchange:", "daily_audio:", "job:", "rss:", "reader:"];
 const MEM_KV = new Map();
 const RECORDED_FINALS = new Set();
 
@@ -387,7 +387,7 @@ async function fetchSource(env, src) {
   const cutoff = t - KEEP_ARTICLES_DAYS * 86400e3;
   // v0.44 D1-opt: pega no máximo 20 itens recentes e descarta artigos mais velhos que KEEP_ARTICLES_DAYS
   // ANTES de inserir (evita o loop infinito de inserir e apagar matérias velhas a cada cron!)
-  const rawItems = parseFeed(xml).slice(0, 20);
+  const rawItems = parseFeed(xml).slice(0, 12);
   if (!rawItems.length) throw new Error("Feed vazio ou inválido");
   const srcLang = src.lang || "pt";
   const freshItems = rawItems.filter((it) => {
@@ -421,8 +421,10 @@ async function fetchSource(env, src) {
 }
 
 async function runRss(env, onlyId) {
-  // v0.44 D1-opt: cadência de 45 min em lotes de até 18 fontes (reduz drasticamente rows_written mantendo notícias frescas)
-  const staleBefore = now() - 45 * 60_000;
+  // v0.46 D1-opt: cadência de 60 min de dia e 2h de madrugada (00h–06h BRT)
+  const brtHour = new Date(now() - 3 * 3600e3).getUTCHours();
+  const cadenceMin = brtHour < 6 ? 120 : 60;
+  const staleBefore = now() - cadenceMin * 60_000;
   const q = onlyId
     ? env.DB.prepare("SELECT * FROM sources WHERE id=?").bind(onlyId)
     : env.DB.prepare("SELECT * FROM sources WHERE enabled=1 AND (last_fetch IS NULL OR last_fetch < ?) ORDER BY last_fetch ASC LIMIT 18").bind(staleBefore);
@@ -451,7 +453,7 @@ async function runRss(env, onlyId) {
   if (!onlyId) {
     if (sources.length > 0) {
       // Roda a limpeza de artigos antigos apenas 1x a cada 6 horas (em vez de a cada 10 min)
-      const lastCleanup = (await kvGet(env, "rss:last_cleanup"))?.value || 0;
+      const lastCleanup = (await kvGet(env, "meta:rss_last_cleanup"))?.value || 0;
       if (now() - Number(lastCleanup) > 6 * 3600e3) {
         const cutoff = now() - KEEP_ARTICLES_DAYS * 86400e3;
         await env.DB.batch([
@@ -460,14 +462,14 @@ async function runRss(env, onlyId) {
             `DELETE FROM articles WHERE pinned=0 AND id NOT IN (SELECT id FROM articles ORDER BY published DESC LIMIT ${MAX_ARTICLES})`
           ),
         ]);
-        await kvSet(env, "rss:last_cleanup", now());
+        await kvSet(env, "meta:rss_last_cleanup", now());
       }
       const okAll = ok > 0;
       const message = fail ? `${ok}/${sources.length} fontes OK` : "OK";
       await setJob(env, "rss", okAll, message);
       await kvSet(env, "rss:errors", errors.length ? errors.slice(0, 20) : []);
     } else {
-      await setJob(env, "rss", true, "Em dia (< 45 min)");
+      await setJob(env, "rss", true, `Em dia (< ${cadenceMin} min)`);
     }
   }
   return { ok, fail, total, errors };
@@ -636,10 +638,14 @@ async function runFinance(env) {
     backfillCurrencyHistory(env, "EUR-BRL", "EUR", "EURBRL=X"),
     backfillCurrencyHistory(env, "BTC-BRL", "BTC", "BTC-BRL"),
   ]);
-  await env.DB.batch([
-    ...quotes.map((q) => env.DB.prepare("INSERT INTO finance_history (symbol,value,ts) VALUES (?,?,?)").bind(q.symbol, q.value, t)),
-    env.DB.prepare("DELETE FROM finance_history WHERE ts < ?").bind(t - 25 * 86400e3),
-  ]);
+  const lastFinRow = await env.DB.prepare("SELECT MAX(ts) AS ts FROM finance_history").first().catch(() => null);
+  const lastFinHist = Number(lastFinRow?.ts || 0);
+  if (t - lastFinHist >= 60 * 60_000) {
+    await env.DB.batch([
+      ...quotes.map((q) => env.DB.prepare("INSERT INTO finance_history (symbol,value,ts) VALUES (?,?,?)").bind(q.symbol, q.value, t)),
+      env.DB.prepare("DELETE FROM finance_history WHERE ts < ?").bind(t - 25 * 86400e3),
+    ]);
+  }
   await setJob(env, "finance", true, problems.length ? "Parcial: " + problems.join(" | ") : "OK");
 }
 
@@ -3925,21 +3931,10 @@ async function handlePublic(env, url, path) {
     const target = url.searchParams.get("target") === "admin" ? "admin" : "app";
     let rawCh = (url.searchParams.get("channel") || "").toLowerCase();
     const devId = (url.searchParams.get("device_id") || "").trim();
-    const devLabel = (url.searchParams.get("label") || "").trim().slice(0, 60);
-    const devVer = (url.searchParams.get("v") || "").trim().slice(0, 20);
-    const devName = (url.searchParams.get("name") || "").replace(/[\u0000-\u001f<>]/g, "").trim().slice(0, 40);
     if (devId && target === "app") {
       try {
         await ensureProSchema(env);
-        await env.DB.prepare(
-          `INSERT INTO devices (device_id, label, app_version, channel, last_seen, name)
-           VALUES (?, ?, ?, 'stable', ?, ?)
-           ON CONFLICT(device_id) DO UPDATE SET
-             label = CASE WHEN excluded.label != '' THEN excluded.label ELSE devices.label END,
-             app_version = CASE WHEN excluded.app_version != '' THEN excluded.app_version ELSE devices.app_version END,
-             name = CASE WHEN excluded.name != '' THEN excluded.name ELSE devices.name END,
-             last_seen = excluded.last_seen`
-        ).bind(devId, devLabel, devVer, now(), devName).run();
+        // v0.46 D1-opt: /api/update faz apenas leitura de canal (registro/ping fica exclusivo em /api/device/ping)
         if (!rawCh) {
           const dRow = await env.DB.prepare("SELECT channel FROM devices WHERE device_id=? LIMIT 1").bind(devId).first();
           if (dRow?.channel) rawCh = String(dRow.channel).toLowerCase();
@@ -4834,8 +4829,8 @@ export default {
         const res = await handlePublic(env, url, path);
         if (res) {
           if (path === "/api/home") {
-            const j = await kvGet(env, "job:rss");
-            if (!j || now() - j.value.last_run > 30 * 60e3) ctx.waitUntil(runAll(env));
+            const lf = await env.DB.prepare("SELECT MAX(last_fetch) AS t FROM sources WHERE enabled=1").first().catch(() => null);
+            if (!lf?.t || now() - Number(lf.t) > 90 * 60e3) ctx.waitUntil(runAll(env));
           }
           return res;
         }

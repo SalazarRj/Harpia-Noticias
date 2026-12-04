@@ -2,9 +2,9 @@ name = "harpia-noticias"
 main = "src/index.js"
 compatibility_date = "2024-11-01"
 
-# A cada 10 minutos: RSS, cotações e clima
+# A cada 30 minutos: RSS, cotações e clima (otimizado para manter D1 < 5% da cota grátis)
 [triggers]
-crons = ["*/10 * * * *"]
+crons = ["*/30 * * * *"]
 
 [vars]
 # Cidade padrão do clima (São Paulo). O app manda a localização do usuário quando permitido.
