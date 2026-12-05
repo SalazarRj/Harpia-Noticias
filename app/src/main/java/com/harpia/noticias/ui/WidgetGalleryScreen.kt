@@ -63,6 +63,7 @@ import com.harpia.noticias.widget.HarpiaWidgetProvider
 import com.harpia.noticias.widget.HeadlinesWidgetProvider
 import com.harpia.noticias.widget.ScoreWidgetProvider
 import com.harpia.noticias.widget.WeatherWidgetProvider
+import com.harpia.noticias.widget.WidgetStyleHelper
 
 private data class WidgetCatalogItem(
     val id: String,
@@ -333,6 +334,7 @@ fun WidgetGalleryScreen(
                                             statusMsg = "Os estilos Vidro e Claro nos widgets são liberados no Pro ★ e VIP ★."
                                         } else {
                                             Store.setWidgetStyle(k)
+                                            WidgetStyleHelper.refreshAll(context)
                                             statusMsg = "Estilo $lbl salvo para os seus widgets."
                                         }
                                     },
@@ -348,6 +350,7 @@ fun WidgetGalleryScreen(
                                     selected = curFont == k,
                                     onClick = {
                                         Store.setWidgetFontSize(k)
+                                        WidgetStyleHelper.refreshAll(context)
                                         statusMsg = "Tamanho de fonte $lbl salvo para os widgets."
                                     },
                                     label = { Text(lbl, fontSize = 11.sp) },

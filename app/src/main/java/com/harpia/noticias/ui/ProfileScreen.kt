@@ -8,6 +8,16 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Button
+import androidx.compose.material.icons.filled.RotateRight
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.Image
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.ui.layout.ContentScale
@@ -121,10 +131,16 @@ fun ProfileScreen(
     var showResetConfirm by remember { mutableStateOf(false) }
     var showNameDialog by remember { mutableStateOf(false) }
     var showPhotoOptions by remember { mutableStateOf(false) }
+    var editingBitmap by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) {
             scope.launch(kotlinx.coroutines.Dispatchers.IO) {
-                Store.saveProfilePhoto(context, uri)
+                val bmp = Store.loadOrientedProfileBitmap(context, uri, 1024)
+                if (bmp != null) {
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                        editingBitmap = bmp
+                    }
+                }
             }
         }
     }
@@ -142,6 +158,21 @@ fun ProfileScreen(
 
     BackHandler(enabled = activeSection != null) {
         activeSection = null
+    }
+
+    editingBitmap?.let { rawBmp ->
+        AvatarEditorDialog(
+            bitmap = rawBmp,
+            onDismiss = { editingBitmap = null },
+            onSave = { rot, zoom, ox, oy, cropSq ->
+                scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                    Store.saveEditedProfilePhoto(context, rawBmp, rot, zoom, ox, oy, cropSq)
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                        editingBitmap = null
+                    }
+                }
+            },
+        )
     }
 
     if (showNameDialog) {
@@ -895,3 +926,126 @@ private fun checkIcon(selected: Boolean): (@Composable () -> Unit)? =
     } else {
         null
     }
+
+
+@Composable
+private fun AvatarEditorDialog(
+    bitmap: android.graphics.Bitmap,
+    onDismiss: () -> Unit,
+    onSave: (rotationDeg: Int, zoom: Float, offsetXNorm: Float, offsetYNorm: Float, cropToSquare: Boolean) -> Unit,
+) {
+    var rotation by remember(bitmap) { mutableStateOf(0) }
+    var zoom by remember(bitmap) { mutableStateOf(1f) }
+    var offsetX by remember(bitmap) { mutableStateOf(0f) } // -1f..1f
+    var offsetY by remember(bitmap) { mutableStateOf(0f) } // -1f..1f
+    val imgBmp = remember(bitmap) { bitmap.asImageBitmap() }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(
+            shape = RoundedCornerShape(26.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp),
+        ) {
+            Column(
+                Modifier.padding(20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text("Ajustar foto de perfil", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                Text(
+                    "Arraste para enquadrar, dê zoom ou gire se precisar",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+
+                Box(
+                    Modifier
+                        .size(220.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFF0E1117))
+                        .pointerInput(zoom) {
+                            detectDragGestures { change, dragAmount ->
+                                change.consume()
+                                val sens = 0.0045f
+                                offsetX = (offsetX + dragAmount.x * sens).coerceIn(-1f, 1f)
+                                offsetY = (offsetY + dragAmount.y * sens).coerceIn(-1f, 1f)
+                            }
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Image(
+                        bitmap = imgBmp,
+                        contentDescription = "Prévia da foto",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                rotationZ = rotation.toFloat()
+                                scaleX = zoom
+                                scaleY = zoom
+                                translationX = offsetX * 140f * (zoom - 0.65f).coerceAtLeast(0.35f)
+                                translationY = offsetY * 140f * (zoom - 0.65f).coerceAtLeast(0.35f)
+                            },
+                    )
+                    Surface(
+                        shape = CircleShape,
+                        color = Color.Transparent,
+                        border = BorderStroke(2.dp, Color(0xFF38BDF8).copy(alpha = 0.75f)),
+                        modifier = Modifier.fillMaxSize(),
+                    ) {}
+                }
+
+                Column(Modifier.fillMaxWidth()) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Zoom", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("${String.format(java.util.Locale.US, "%.1f", zoom)}x", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
+                    }
+                    Slider(value = zoom, onValueChange = { zoom = it }, valueRange = 1f..3f)
+                }
+
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Surface(
+                        onClick = { rotation = (rotation + 90) % 360 },
+                        shape = RoundedCornerShape(50),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Row(Modifier.padding(vertical = 9.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Filled.RotateRight, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                            Spacer(Modifier.width(5.dp))
+                            Text("Girar 90°", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                    Surface(
+                        onClick = { zoom = 1f; offsetX = 0f; offsetY = 0f; rotation = 0 },
+                        shape = RoundedCornerShape(50),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Box(Modifier.padding(vertical = 9.dp), contentAlignment = Alignment.Center) {
+                            Text("Centralizar", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(
+                        onClick = { onSave(rotation, 1f, 0f, 0f, false) },
+                        modifier = Modifier.weight(1f),
+                    ) { Text("Usar inteira", fontSize = 12.sp) }
+                    Button(
+                        onClick = { onSave(rotation, zoom, offsetX, offsetY, true) },
+                        shape = RoundedCornerShape(50),
+                        modifier = Modifier.weight(1.2f),
+                    ) { Text("Salvar foto", fontWeight = FontWeight.Bold) }
+                }
+            }
+        }
+    }
+}

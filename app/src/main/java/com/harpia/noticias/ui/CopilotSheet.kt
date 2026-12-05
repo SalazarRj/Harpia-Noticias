@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.VolumeOff
 import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.Article
 import androidx.compose.material.icons.outlined.Cloud
@@ -217,6 +218,7 @@ fun CopilotSheetDialog(
     var question by remember { mutableStateOf("") }
     var asking by remember { mutableStateOf(false) }
     var aiAnswer by remember { mutableStateOf("") }
+    var isSpeakingAnswer by remember { mutableStateOf(false) }
     var aiError by remember { mutableStateOf("") }
     var showArchived by remember { mutableStateOf(false) }
     var showTutorial by remember(initialTutorial) { mutableStateOf(initialTutorial) }
@@ -308,6 +310,10 @@ fun CopilotSheetDialog(
             res.onSuccess { reply ->
                 aiAnswer = reply.answer
                 question = ""
+                if (voiceOn && reply.answer.isNotBlank()) {
+                    isSpeakingAnswer = true
+                    speakText(reply.answer)
+                }
             }.onFailure { err ->
                 aiError = err.message ?: "Não foi possível consultar o Copiloto agora."
             }
@@ -876,9 +882,44 @@ fun CopilotSheetDialog(
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {
                                     Column(Modifier.padding(13.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                             Icon(Icons.Filled.AutoAwesome, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(15.dp))
-                                            Text("Resposta do Harpia", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                                            Text("Resposta do Harpia", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary, modifier = Modifier.weight(1f))
+                                            if (!asking && aiAnswer.isNotBlank()) {
+                                                Surface(
+                                                    onClick = {
+                                                        if (isSpeakingAnswer) {
+                                                            runCatching { ttsEngine?.stop() }
+                                                            isSpeakingAnswer = false
+                                                        } else {
+                                                            isSpeakingAnswer = true
+                                                            speakText(aiAnswer)
+                                                        }
+                                                    },
+                                                    shape = RoundedCornerShape(50),
+                                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                                                ) {
+                                                    Row(
+                                                        Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                                    ) {
+                                                        Icon(
+                                                            if (isSpeakingAnswer) Icons.Filled.Stop else Icons.Filled.VolumeUp,
+                                                            contentDescription = if (isSpeakingAnswer) "Parar áudio" else "Ouvir resposta",
+                                                            tint = MaterialTheme.colorScheme.primary,
+                                                            modifier = Modifier.size(14.dp),
+                                                        )
+                                                        Text(
+                                                            if (isSpeakingAnswer) "Parar" else "Ouvir",
+                                                            fontSize = 11.sp,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            color = MaterialTheme.colorScheme.primary,
+                                                        )
+                                                    }
+                                                }
+                                            }
                                         }
                                         when {
                                             asking -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1027,7 +1068,7 @@ fun CopilotSheetDialog(
 
                         // Atalhos de perguntas rápidas com alto contraste
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            listOf("Resumo do dia", "Por que o dólar mexeu?", "Vai chover hoje?").forEach { q ->
+                            listOf("Resumo do dia", "Cenário da economia", "Por que o dólar mexeu?", "Vai chover hoje?").forEach { q ->
                                 Surface(
                                     onClick = { askCopilot(q) },
                                     shape = RoundedCornerShape(50),

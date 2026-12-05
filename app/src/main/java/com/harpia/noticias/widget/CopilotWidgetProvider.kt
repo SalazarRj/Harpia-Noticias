@@ -16,10 +16,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 
 /**
- * v0.49 — Widget VIP ★: Radar Harpia Copiloto na tela inicial.
+ * v0.51 — Widget moderno Radar Harpia Copiloto com tema/fonte do Estúdio e botão Perguntar IA.
  */
 class CopilotWidgetProvider : AppWidgetProvider() {
 
@@ -34,40 +36,44 @@ class CopilotWidgetProvider : AppWidgetProvider() {
             },
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        if (!Store.isVip()) {
-            appWidgetIds.forEach { id ->
-                val v = RemoteViews(context.packageName, R.layout.widget_copilot).apply {
-                    setTextViewText(R.id.wcop_main, "Exclusivo para assinantes VIP ★")
-                    setTextViewText(R.id.wcop_sub, "Toque para conhecer o Harpia Copiloto")
-                    setOnClickPendingIntent(R.id.wcop_root, open)
-                }
-                runCatching { appWidgetManager.updateAppWidget(id, v) }
-            }
-            return
-        }
         val pending = goAsync()
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             try {
                 val winDays = Store.copilotWindowDays.value
                 val apiRange = when (winDays) { 7 -> "7d"; 90 -> "90d"; else -> "30d" }
                 val usd = withTimeoutOrNull(7_000L) { runCatching { Api.currencyHistory("USD", apiRange) }.getOrNull() }
-                val name = Store.userName.value.trim().ifBlank { "VIP" }
+                val name = Store.userName.value.trim().ifBlank { "Harpia" }
+                val hhmm = SimpleDateFormat("HH:mm", Locale("pt", "BR")).format(Date())
                 val mainText: String
                 val subText: String
                 if (usd != null && usd.value > 0) {
                     val fmt = "R$ " + String.format(Locale("pt", "BR"), "%,.2f", usd.value)
                     val nearLow = usd.min > 0 && usd.value <= usd.min * 1.015
                     mainText = if (nearLow) "Dólar perto da mínima ${winDays}d: $fmt" else "Dólar agora: $fmt"
-                    subText = "Oi, $name · Mín ${winDays}d: R$ ${String.format(Locale("pt", "BR"), "%,.2f", usd.min)} · Toque para abrir"
+                    subText = "Oi, $name · Mín ${winDays}d: R$ ${String.format(Locale("pt", "BR"), "%,.2f", usd.min)}"
                 } else {
-                    mainText = "Oi, $name! Seu Copiloto está ativo."
-                    subText = "Toque para ver avisos e fazer perguntas"
+                    mainText = "Oi, $name! Seu Copiloto está pronto."
+                    subText = "Economia, cotações e resumo em tempo real"
+                }
+                val badgeLbl = when {
+                    Store.isVip() -> "VIP ★"
+                    Store.isPro.value -> "PRO ★"
+                    else -> "GRÁTIS"
                 }
                 appWidgetIds.forEach { id ->
                     val v = RemoteViews(context.packageName, R.layout.widget_copilot).apply {
+                        WidgetStyleHelper.applyRoot(context, this, R.id.wcop_root, R.id.wcop_card)
+                        WidgetStyleHelper.applyText(context, this, R.id.wcop_title, 13f, primary = true)
+                        WidgetStyleHelper.applyText(context, this, R.id.wcop_main, 15f, primary = true)
+                        WidgetStyleHelper.applyText(context, this, R.id.wcop_sub, 11f, primary = false)
+                        WidgetStyleHelper.applyText(context, this, R.id.wcop_time, 10f, primary = false)
+                        setTextColor(R.id.wcop_badge, WidgetStyleHelper.accentColor(context))
+                        setTextViewText(R.id.wcop_badge, badgeLbl)
                         setTextViewText(R.id.wcop_main, mainText)
                         setTextViewText(R.id.wcop_sub, subText)
+                        setTextViewText(R.id.wcop_time, "Atualizado às $hhmm")
                         setOnClickPendingIntent(R.id.wcop_root, open)
+                        setOnClickPendingIntent(R.id.wcop_cta, open)
                     }
                     runCatching { appWidgetManager.updateAppWidget(id, v) }
                 }

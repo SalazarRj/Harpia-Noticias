@@ -16,6 +16,25 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.Alignment
+import androidx.compose.material3.Surface
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.background
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -119,48 +138,149 @@ fun UpdateDialog(info: UpdateInfo, onDismiss: () -> Unit) {
     var progress by remember { mutableFloatStateOf(0f) }
     var error by remember { mutableStateOf("") }
 
-    AlertDialog(
+    val rawNotes = info.notes.ifBlank { "Melhorias de estabilidade e novidades no Harpia Notícias." }
+    val lines = remember(rawNotes) {
+        rawNotes.lines().map { it.trim() }.filter { it.isNotBlank() }
+    }
+    val scrollState = rememberScrollState()
+
+    Dialog(
         onDismissRequest = { if (!downloading) onDismiss() },
-        title = { Text("Nova versão disponível (v${info.versionName})") },
-        text = {
-            Column {
-                Text(
-                    info.notes.ifBlank { "Melhorias de estabilidade e novidades no Harpia Notícias." },
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-                if (downloading) {
-                    Spacer(Modifier.height(14.dp))
-                    if (progress > 0f) {
-                        LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
-                    } else {
-                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(
+            shape = RoundedCornerShape(26.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+            shadowElevation = 12.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp),
+        ) {
+            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = Color(0xFF38BDF8).copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, Color(0xFF38BDF8).copy(alpha = 0.5f)),
+                    ) {
+                        Text(
+                            "NOVIDADE · v${info.versionName}",
+                            color = Color(0xFF38BDF8),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        )
                     }
-                    Spacer(Modifier.height(6.dp))
-                    Text("Baixando atualização...", style = MaterialTheme.typography.bodySmall)
                 }
+
+                Text(
+                    "Nova versão disponível",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 340.dp),
+                ) {
+                    Column(
+                        Modifier
+                            .verticalScroll(scrollState)
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        lines.forEach { ln ->
+                            val clean = ln.removePrefix("•").removePrefix("-").trim()
+                            val isHeader = ln.endsWith(":") && !ln.startsWith("•") && !ln.startsWith("-")
+                            if (isHeader) {
+                                Text(
+                                    clean,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF38BDF8),
+                                )
+                            } else {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(9.dp),
+                                    verticalAlignment = Alignment.Top,
+                                ) {
+                                    Box(
+                                        Modifier
+                                            .padding(top = 6.dp)
+                                            .size(6.dp)
+                                            .background(Color(0xFF38BDF8), CircleShape),
+                                    )
+                                    Text(
+                                        clean,
+                                        fontSize = 13.sp,
+                                        lineHeight = 19.sp,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (downloading) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (progress > 0f) {
+                            LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
+                        } else {
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        }
+                        Text(
+                            if (progress > 0f) "Baixando atualização (${(progress * 100).toInt()}%)..." else "Baixando atualização...",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+
                 if (error.isNotBlank()) {
-                    Spacer(Modifier.height(10.dp))
                     Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                 }
-            }
-        },
-        confirmButton = {
-            Button(
-                enabled = !downloading,
-                onClick = {
-                    downloading = true
-                    error = ""
-                    scope.launch {
-                        val res = AppUpdater.downloadAndInstall(context, info.downloadUrl) { progress = it }
-                        downloading = false
-                        res.onSuccess { onDismiss() }
-                            .onFailure { error = it.message ?: "Erro ao atualizar" }
+
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (!downloading) {
+                        TextButton(onClick = onDismiss, modifier = Modifier.weight(0.4f)) {
+                            Text("Depois", fontWeight = FontWeight.Medium)
+                        }
                     }
-                },
-            ) { Text("Atualizar agora") }
-        },
-        dismissButton = {
-            if (!downloading) TextButton(onClick = onDismiss) { Text("Depois") }
-        },
-    )
+                    Button(
+                        enabled = !downloading,
+                        shape = RoundedCornerShape(50),
+                        onClick = {
+                            downloading = true
+                            error = ""
+                            scope.launch {
+                                val res = AppUpdater.downloadAndInstall(context, info.downloadUrl) { progress = it }
+                                downloading = false
+                                res.onSuccess { onDismiss() }
+                                    .onFailure { error = it.message ?: "Erro ao atualizar" }
+                            }
+                        },
+                        modifier = Modifier.weight(if (downloading) 1f else 0.6f),
+                    ) {
+                        Text("Atualizar agora", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+    }
 }

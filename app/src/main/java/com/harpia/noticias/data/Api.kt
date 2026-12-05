@@ -252,6 +252,17 @@ data class MacroIndicators(
     val ipca: String,
     val fearGreedVal: Int = 50,
     val fearGreedLabel: String = "Neutro",
+    val focusYear: String = "",
+    val focusNextYear: String = "",
+    val focusSelic: String = "",
+    val focusSelicNext: String = "",
+    val focusIpca: String = "",
+    val focusIpcaNext: String = "",
+    val focusUsd: String = "",
+    val focusUsdNext: String = "",
+    val focusPib: String = "",
+    val focusPibNext: String = "",
+    val outlookSummary: String = "",
 )
 
 data class PushMsg(val id: Long, val title: String, val body: String, val topic: String, val link: String)
@@ -1001,6 +1012,17 @@ object Api {
             ipca = j.optString("ipca", "—"),
             fearGreedVal = j.optInt("fear_greed_value", 50),
             fearGreedLabel = j.optString("fear_greed_label", "Neutro"),
+            focusYear = j.optString("focus_year", ""),
+            focusNextYear = j.optString("focus_next_year", ""),
+            focusSelic = j.optString("focus_selic", ""),
+            focusSelicNext = j.optString("focus_selic_next", ""),
+            focusIpca = j.optString("focus_ipca", ""),
+            focusIpcaNext = j.optString("focus_ipca_next", ""),
+            focusUsd = j.optString("focus_usd", ""),
+            focusUsdNext = j.optString("focus_usd_next", ""),
+            focusPib = j.optString("focus_pib", ""),
+            focusPibNext = j.optString("focus_pib_next", ""),
+            outlookSummary = j.optString("outlook_summary", ""),
         )
     }.getOrNull()
 

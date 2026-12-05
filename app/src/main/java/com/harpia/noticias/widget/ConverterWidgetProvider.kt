@@ -20,7 +20,7 @@ import org.json.JSONObject
 import java.util.Locale
 
 /**
- * v0.49 — Widget Pro ★: Conversor Rápido de Moedas (valor base personalizável em Perfil > Galeria de Widgets).
+ * v0.51 — Widget moderno Conversor Rápido com tema/fonte do Estúdio e layout sem espaço morto.
  */
 class ConverterWidgetProvider : AppWidgetProvider() {
 
@@ -65,12 +65,17 @@ class ConverterWidgetProvider : AppWidgetProvider() {
         )
         ids.forEach { id ->
             val v = RemoteViews(context.packageName, R.layout.widget_converter).apply {
+                WidgetStyleHelper.applyRoot(context, this, R.id.wc_root, R.id.wc_card)
+                setTextColor(R.id.wc_header, WidgetStyleHelper.accentColor(context))
+                WidgetStyleHelper.applyText(context, this, R.id.wc_result, 22f, primary = true)
+                WidgetStyleHelper.applyText(context, this, R.id.wc_sub, 10f, primary = false)
                 if (data != null) {
                     setTextViewText(R.id.wc_header, data.header)
                     setTextViewText(R.id.wc_result, data.result)
                     setTextViewText(R.id.wc_sub, data.sub)
                 }
                 setOnClickPendingIntent(R.id.wc_root, open)
+                setOnClickPendingIntent(R.id.wc_cta, open)
             }
             runCatching { mgr.updateAppWidget(id, v) }
         }

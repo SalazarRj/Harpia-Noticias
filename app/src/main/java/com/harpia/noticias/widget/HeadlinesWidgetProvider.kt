@@ -74,6 +74,7 @@ class HeadlinesWidgetProvider : AppWidgetProvider() {
                 } else {
                     setViewVisibility(R.id.wh_item3, View.GONE)
                 }
+                WidgetStyleHelper.applyRoot(context, this, R.id.wh_root)
                 setOnClickPendingIntent(R.id.wh_root, open)
             }
             runCatching { mgr.updateAppWidget(id, v) }

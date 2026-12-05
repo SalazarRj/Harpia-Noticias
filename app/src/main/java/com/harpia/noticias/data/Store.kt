@@ -448,7 +448,135 @@ object Store {
     }
 
     /** v0.42 — Salva a foto de perfil reduzida (máx 512px) somente no armazenamento interno do celular. */
+    /** v0.51 — Carrega foto da galeria corrigindo rotação EXIF (evita foto deitada em câmeras Android). */
+    fun loadOrientedProfileBitmap(context: Context, uri: android.net.Uri, maxDim: Int = 1024): android.graphics.Bitmap? = runCatching {
+        val appCtx = context.applicationContext
+        val orient = if (android.os.Build.VERSION.SDK_INT >= 24) {
+            appCtx.contentResolver.openInputStream(uri)?.use { stream ->
+                android.media.ExifInterface(stream).getAttributeInt(
+                    android.media.ExifInterface.TAG_ORIENTATION,
+                    android.media.ExifInterface.ORIENTATION_NORMAL,
+                )
+            } ?: android.media.ExifInterface.ORIENTATION_NORMAL
+        } else {
+            android.media.ExifInterface.ORIENTATION_NORMAL
+        }
+        val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        appCtx.contentResolver.openInputStream(uri)?.use {
+            android.graphics.BitmapFactory.decodeStream(it, null, bounds)
+        }
+        var sample = 1
+        if (bounds.outWidth > 0 && bounds.outHeight > 0) {
+            while (maxOf(bounds.outWidth / sample, bounds.outHeight / sample) > maxDim * 2) {
+                sample *= 2
+            }
+        }
+        val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }
+        val raw = appCtx.contentResolver.openInputStream(uri)?.use {
+            android.graphics.BitmapFactory.decodeStream(it, null, opts)
+        } ?: return@runCatching null
+
+        val deg = when (orient) {
+            android.media.ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+            android.media.ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+            android.media.ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+            else -> 0f
+        }
+        val oriented = if (deg != 0f) {
+            val m = android.graphics.Matrix().apply { postRotate(deg) }
+            val r = android.graphics.Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, m, true)
+            if (r !== raw && !raw.isRecycled) raw.recycle()
+            r
+        } else {
+            raw
+        }
+        val w = oriented.width
+        val h = oriented.height
+        if (w > maxDim || h > maxDim) {
+            val ratio = maxDim.toFloat() / maxOf(w, h).toFloat()
+            val nw = (w * ratio).toInt().coerceAtLeast(1)
+            val nh = (h * ratio).toInt().coerceAtLeast(1)
+            val sc = android.graphics.Bitmap.createScaledBitmap(oriented, nw, nh, true)
+            if (sc !== oriented && !oriented.isRecycled) oriented.recycle()
+            sc
+        } else {
+            oriented
+        }
+    }.getOrNull()
+
+    /** v0.51 — Salva foto de perfil após edição (rotação, zoom e enquadramento) localmente. */
+    fun saveEditedProfilePhoto(
+        context: Context,
+        src: android.graphics.Bitmap,
+        rotationDeg: Int = 0,
+        zoom: Float = 1f,
+        offsetXNorm: Float = 0f,
+        offsetYNorm: Float = 0f,
+        cropToSquare: Boolean = true,
+    ): Boolean = runCatching {
+        val appCtx = context.applicationContext
+        val rot = ((rotationDeg % 360) + 360) % 360
+        val rotated = if (rot != 0) {
+            val m = android.graphics.Matrix().apply { postRotate(rot.toFloat()) }
+            android.graphics.Bitmap.createBitmap(src, 0, 0, src.width, src.height, m, true)
+        } else {
+            src
+        }
+        val outSize = 512
+        val result = if (cropToSquare) {
+            val outBmp = android.graphics.Bitmap.createBitmap(outSize, outSize, android.graphics.Bitmap.Config.ARGB_8888)
+            val canvas = android.graphics.Canvas(outBmp)
+            canvas.drawColor(android.graphics.Color.BLACK)
+            val baseScale = maxOf(outSize.toFloat() / rotated.width.toFloat(), outSize.toFloat() / rotated.height.toFloat())
+            val finalScale = baseScale * zoom.coerceIn(1f, 3.5f)
+            val drawW = rotated.width * finalScale
+            val drawH = rotated.height * finalScale
+            val maxDx = ((drawW - outSize) / 2f).coerceAtLeast(0f)
+            val maxDy = ((drawH - outSize) / 2f).coerceAtLeast(0f)
+            val dx = (outSize - drawW) / 2f + (offsetXNorm.coerceIn(-1f, 1f) * maxDx)
+            val dy = (outSize - drawH) / 2f + (offsetYNorm.coerceIn(-1f, 1f) * maxDy)
+            val mat = android.graphics.Matrix().apply {
+                postScale(finalScale, finalScale)
+                postTranslate(dx, dy)
+            }
+            val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG or android.graphics.Paint.FILTER_BITMAP_FLAG)
+            canvas.drawBitmap(rotated, mat, paint)
+            outBmp
+        } else {
+            val ratio = outSize.toFloat() / maxOf(rotated.width, rotated.height).toFloat()
+            val nw = (rotated.width * ratio).toInt().coerceAtLeast(1)
+            val nh = (rotated.height * ratio).toInt().coerceAtLeast(1)
+            android.graphics.Bitmap.createScaledBitmap(rotated, nw, nh, true)
+        }
+        val dest = java.io.File(appCtx.filesDir, "profile_avatar.jpg")
+        try {
+            dest.outputStream().use { out ->
+                result.compress(android.graphics.Bitmap.CompressFormat.JPEG, 88, out)
+            }
+        } finally {
+            if (result !== rotated && result !== src && !result.isRecycled) result.recycle()
+            if (rotated !== src && !rotated.isRecycled) rotated.recycle()
+        }
+        val absPath = dest.absolutePath
+        val ts = System.currentTimeMillis()
+        android.os.Handler(android.os.Looper.getMainLooper()).post {
+            profilePhotoPath.value = absPath
+            profilePhotoTick.value = ts
+        }
+        true
+    }.getOrDefault(false)
+
     fun saveProfilePhoto(context: Context, uri: android.net.Uri): Boolean = runCatching {
+        val bmp = loadOrientedProfileBitmap(context, uri, 512) ?: return@runCatching false
+        try {
+            saveEditedProfilePhoto(context, bmp, 0, 1f, 0f, 0f, false)
+        } finally {
+            if (!bmp.isRecycled) bmp.recycle()
+        }
+    }.getOrDefault(false)
+
+    @Suppress("unused")
+    private fun saveProfilePhotoLegacy(context: Context, uri: android.net.Uri): Boolean = runCatching {
         val appCtx = context.applicationContext
         val maxDim = 512
         val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }

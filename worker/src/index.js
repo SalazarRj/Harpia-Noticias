@@ -4,7 +4,7 @@
 
 import { parseFeed } from "./rss.js";
 
-const VERSION = "0.50";
+const VERSION = "0.51";
 const CATEGORIES = ["Brasil", "Economia", "Mercados", "Futebol", "F1", "Esportes", "Mundo", "Tecnologia", "Novelas & TV", "Cinema", "Entretenimento", "Games", "Ciência & Saúde", "Carros", "Música", "Astronomia", "Viagens", "Gastronomia", "Agro", "Carreira", "Geral"];
 const SPORT_CATEGORIES = ["Futebol", "F1", "Esportes"];
 const FINANCE_CATEGORIES = ["Economia", "Mercados"];
@@ -1060,8 +1060,8 @@ async function getCurrencyHistory(env, symbol, rangeKey) {
       };
       const bc = bMap[rk] || bMap.today;
       const [rKl, rTk] = await Promise.allSettled([
-        getJson(`https://api.binance.com/api/v3/klines?symbol=${metaDef.binance}&interval=${bc.interval}&limit=${bc.limit}`, 7000),
-        getJson(`https://api.binance.com/api/v3/ticker/24hr?symbol=${metaDef.binance}`, 6000),
+        getJson(`https://data-api.binance.vision/api/v3/klines?symbol=${metaDef.binance}&interval=${bc.interval}&limit=${bc.limit}`, 7000),
+        getJson(`https://data-api.binance.vision/api/v3/ticker/24hr?symbol=${metaDef.binance}`, 6000),
       ]);
       if (rKl.status === "fulfilled" && Array.isArray(rKl.value) && rKl.value.length) {
         const closes = rKl.value.map((k) => Number(k?.[4])).filter((v) => Number.isFinite(v) && v > 0);
@@ -1077,6 +1077,26 @@ async function getCurrencyHistory(env, symbol, rangeKey) {
         const pct24 = Number(rTk.value?.priceChangePercent);
         if (Number.isFinite(lp) && lp > 0) value = lp;
         if (rk === "today" && Number.isFinite(pct24)) change = pct24;
+      }
+    } catch (_) {}
+  }
+
+  // 2.5) Fallback Mercado Bitcoin (BRL 24h sem geo-block) para criptos
+  if (value <= 0 && metaDef.binance) {
+    try {
+      const mbSym = `${sym}-BRL`;
+      const mbArr = await getJson(`https://api.mercadobitcoin.net/api/v4/tickers?symbols=${encodeURIComponent(mbSym)}`, 6000);
+      const it = Array.isArray(mbArr) ? mbArr[0] : null;
+      const last = Number(it?.last);
+      const openP = Number(it?.open);
+      if (Number.isFinite(last) && last > 0) {
+        value = last;
+        if (Number.isFinite(openP) && openP > 0) {
+          change = ((last - openP) / openP) * 100;
+          allPts = [openP, last];
+        } else {
+          allPts = [last];
+        }
       }
     } catch (_) {}
   }
@@ -1173,7 +1193,7 @@ const EXCHANGE_CATALOG = {
 };
 
 async function getMacroIndicators(env) {
-  const cacheKey = "macro:br:v1";
+  const cacheKey = "macro:br:v2";
   const cached = await kvGet(env, cacheKey);
   if (cached && now() - cached.updated_at < 6 * 3600e3) return cached.value;
   // API pública oficial do Banco Central do Brasil (SGS): 432=Meta Selic, 4389=CDI anual, 13522=IPCA 12m
@@ -1191,18 +1211,65 @@ async function getMacroIndicators(env) {
     const lbl = v < 25 ? "Medo Extremo" : v < 45 ? "Medo" : v <= 55 ? "Neutro" : v < 75 ? "Ganância" : "Ganância Ext.";
     return { value: v, label: lbl };
   };
-  const [rSelic, rCdi, rIpca, rFng] = await Promise.allSettled([fetchBcb(432), fetchBcb(4389), fetchBcb(13522), fetchFng()]);
+  const curYear = new Date(now() - 3 * 3600e3).getUTCFullYear();
+  const nextYear = curYear + 1;
+  // API Olinda BCB — Boletim Focus (Expectativas de Mercado Anuais)
+  const fetchFocus = async (indicador) => {
+    const filter = encodeURIComponent(`Indicador eq '${indicador}' and (DataReferencia eq '${curYear}' or DataReferencia eq '${nextYear}') and baseCalculo eq 0`);
+    const url = `https://olinda.bcb.gov.br/olinda/servico/Expectativas/versao/v1/odata/ExpectativasMercadoAnuais?$filter=${filter}&$orderby=Data%20desc&$top=6&$format=json`;
+    const j = await getJson(url, 5500);
+    const vals = Array.isArray(j?.value) ? j.value : [];
+    const pick = (yr) => {
+      const row = vals.find((x) => String(x?.DataReferencia) === String(yr) && Number.isFinite(Number(x?.Mediana)));
+      return row ? Number(row.Mediana) : null;
+    };
+    return { cur: pick(curYear), next: pick(nextYear) };
+  };
+
+  const [rSelic, rCdi, rIpca, rFng, fSelic, fIpca, fUsd, fPib] = await Promise.allSettled([
+    fetchBcb(432),
+    fetchBcb(4389),
+    fetchBcb(13522),
+    fetchFng(),
+    fetchFocus("Selic"),
+    fetchFocus("IPCA"),
+    fetchFocus("Câmbio"),
+    fetchFocus("PIB Total"),
+  ]);
   const fmtPct = (v, fb) => (v != null ? `${v.toFixed(2).replace(".", ",")}%` : fb);
+  const fmtUsd = (v, fb) => (v != null ? `R$ ${v.toFixed(2).replace(".", ",")}` : fb);
   const selicNum = rSelic.status === "fulfilled" ? rSelic.value : null;
   const cdiNum = rCdi.status === "fulfilled" && rCdi.value != null ? rCdi.value : (selicNum != null ? Math.max(0, selicNum - 0.1) : null);
   const ipcaNum = rIpca.status === "fulfilled" ? rIpca.value : null;
   const fng = rFng.status === "fulfilled" && rFng.value ? rFng.value : { value: 50, label: "Neutro" };
+
+  const fs = fSelic.status === "fulfilled" ? fSelic.value : { cur: null, next: null };
+  const fi = fIpca.status === "fulfilled" ? fIpca.value : { cur: null, next: null };
+  const fu = fUsd.status === "fulfilled" ? fUsd.value : { cur: null, next: null };
+  const fp = fPib.status === "fulfilled" ? fPib.value : { cur: null, next: null };
+
+  const selicBase = selicNum ?? 14.75;
+  const selicNextNum = fs.next ?? Math.max(8.5, selicBase - 2.0);
+  const trendSelic = selicNextNum < selicBase - 0.25 ? "tendência de queda nos juros" : selicNextNum > selicBase + 0.25 ? "pressão de alta nos juros" : "juros estáveis";
+  const outlook = `Focus BC: ${trendSelic} para ${nextYear} (${fmtPct(selicNextNum, "12,50%")}), inflação projetada em ${fmtPct(fi.next ?? fi.cur, "4,20%")} e dólar em ${fmtUsd(fu.next ?? fu.cur, "R$ 5,80")}.`;
+
   const out = {
     selic: fmtPct(selicNum, "14,75%"),
     cdi: fmtPct(cdiNum, "14,65%"),
     ipca: fmtPct(ipcaNum, "4,50%"),
     fear_greed_value: fng.value,
     fear_greed_label: fng.label,
+    focus_year: String(curYear),
+    focus_next_year: String(nextYear),
+    focus_selic: fmtPct(fs.cur, fmtPct(selicNum, "14,75%")),
+    focus_selic_next: fmtPct(fs.next, fmtPct(selicNextNum, "12,50%")),
+    focus_ipca: fmtPct(fi.cur, fmtPct(ipcaNum, "4,50%")),
+    focus_ipca_next: fmtPct(fi.next, "4,20%"),
+    focus_usd: fmtUsd(fu.cur, "R$ 5,75"),
+    focus_usd_next: fmtUsd(fu.next, "R$ 5,80"),
+    focus_pib: fmtPct(fp.cur, "2,10%"),
+    focus_pib_next: fmtPct(fp.next, "1,80%"),
+    outlook_summary: outlook,
     updated_at: now(),
   };
   await kvSet(env, cacheKey, out);
@@ -1235,7 +1302,7 @@ async function getExchangeBoard(env, exId) {
   if (cfg.id === "BINANCE") {
     const pairs = cfg.stocks;
     const res = await Promise.allSettled(
-      pairs.map((sym) => getJson(`https://api.binance.com/api/v3/ticker/24hr?symbol=${sym}`, 6000))
+      pairs.map((sym) => getJson(`https://data-api.binance.vision/api/v3/ticker/24hr?symbol=${sym}`, 6000))
     );
     const movers = [];
     res.forEach((r, i) => {
@@ -1247,6 +1314,24 @@ async function getExchangeBoard(env, exId) {
         movers.push({ symbol: cleanSym, name: cleanSym, value: lp, change: Number.isFinite(pct) ? pct : 0 });
       }
     });
+    // Fallback Mercado Bitcoin BRL 24h se a Binance vision falhar
+    if (!movers.length) {
+      try {
+        const mbSyms = pairs.map((p) => `${p.replace(/BRL$/i, "")}-BRL`).join(",");
+        const mbArr = await getJson(`https://api.mercadobitcoin.net/api/v4/tickers?symbols=${encodeURIComponent(mbSyms)}`, 6500);
+        if (Array.isArray(mbArr)) {
+          mbArr.forEach((it) => {
+            const lp = Number(it?.last);
+            const op = Number(it?.open);
+            const symClean = String(it?.pair || "").replace(/-BRL$/i, "").toUpperCase();
+            if (symClean && Number.isFinite(lp) && lp > 0) {
+              const pct = Number.isFinite(op) && op > 0 ? ((lp - op) / op) * 100 : 0;
+              movers.push({ symbol: symClean, name: symClean, value: lp, change: pct });
+            }
+          });
+        }
+      } catch (_) {}
+    }
     const btc = movers.find((m) => m.symbol === "BTC");
     const out = {
       id: cfg.id,
@@ -4874,8 +4959,14 @@ async function handleCopilotAsk(env, request) {
     teams.length ? `Times favoritos: ${teams.join(", ")}.` : "",
   ].filter(Boolean).join(" ");
 
+  const macroNow = await getMacroIndicators(env).catch(() => null);
+  const macroSummary = macroNow
+    ? `Momento atual Brasil: Selic ${macroNow.selic}, CDI ${macroNow.cdi}, IPCA 12m ${macroNow.ipca}, Humor Cripto ${macroNow.fear_greed_value}/100 (${macroNow.fear_greed_label}). Projeções Boletim Focus (Banco Central) — ${macroNow.focus_year}: Selic ${macroNow.focus_selic}, IPCA ${macroNow.focus_ipca}, Dólar ${macroNow.focus_usd}, PIB ${macroNow.focus_pib} | ${macroNow.focus_next_year}: Selic ${macroNow.focus_selic_next}, IPCA ${macroNow.focus_ipca_next}, Dólar ${macroNow.focus_usd_next}, PIB ${macroNow.focus_pib_next}. ${macroNow.outlook_summary}`
+    : "";
+
   const ctxBlock = [
     assetDetail ? `Ativo consultado em detalhe:\n${assetDetail}` : "",
+    macroSummary ? `Economia & Projeções (Focus BC):\n${macroSummary}` : "",
     `Cotações atuais: ${quotesSummary || "indisponíveis"}`,
     moversSummary ? `Ações B3: ${moversSummary}` : "",
     `Clima: ${weatherSummary}`,

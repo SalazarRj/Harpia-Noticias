@@ -45,6 +45,7 @@ class PushWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
                 // primeira execução: não despeja notificações antigas de notícias, mas checa alertas de preço
                 Store.setLastPushId(res.latestId)
                 checkPriceAlerts()
+            checkMarketShocks()
             checkMatchAlerts()
             checkWeatherAlert()
                 return Result.success()
@@ -180,6 +181,54 @@ class PushWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
      * v0.46 — Resumo automático de Fim do Dia na tela do usuário (ligado por padrão = true),
      * montado exclusivamente com os interesses e time favoritos do usuário.
      */
+
+    /**
+     * v0.51 — Radar Inteligente de Movimentos Bruscos do Copiloto (mesmo com o celular bloqueado).
+     * Avisa com cooldown de 6h por ativo quando Bitcoin/Solana/Dólar/Ibovespa têm variação forte no dia.
+     */
+    private suspend fun checkMarketShocks() {
+        if (!Store.notificationsOn.value) return
+        val prefs = applicationContext.getSharedPreferences("harpia_shock_alerts", Context.MODE_PRIVATE)
+        val nowMs = System.currentTimeMillis()
+        val cooldownMs = 6L * 3600_000L
+        val fin = runCatching { Api.finance(emptyList()) }.getOrNull() ?: return
+        val rules = listOf(
+            Triple("BTC", "Bitcoin", 5.0),
+            Triple("USD", "Dólar", 1.5),
+            Triple("IBOV", "Ibovespa", 2.0),
+            Triple("SOL", "Solana", 6.0),
+            Triple("ETH", "Ethereum", 5.5),
+        )
+        for ((sym, label, threshold) in rules) {
+            val q = fin.quotes.firstOrNull { it.symbol.equals(sym, true) } ?: continue
+            if (q.value <= 0.0 || kotlin.math.abs(q.change) < threshold) continue
+            val lastTs = prefs.getLong("last_$sym", 0L)
+            if (nowMs - lastTs < cooldownMs) continue
+            val pctStr = String.format(java.util.Locale("pt", "BR"), "%+.1f%%", q.change)
+            val isDrop = q.change < 0
+            val title = when {
+                sym == "BTC" && isDrop -> "📉 Bitcoin derretendo hoje ($pctStr)"
+                sym == "BTC" && !isDrop -> "🚀 Bitcoin disparando hoje ($pctStr)"
+                isDrop -> "📉 $label em queda forte ($pctStr)"
+                else -> "📈 $label em alta forte ($pctStr)"
+            }
+            val body = "$label está em ${q.display} ($pctStr hoje). Toque para o Harpia Copiloto analisar o movimento."
+            val msg = "$title · $label agora em ${q.display}. Pergunte ao Harpia o que está mexendo com o mercado hoje."
+            prefs.edit().putLong("last_$sym", nowMs).apply()
+            notify(
+                id = 77000L + sym.hashCode().toLong(),
+                title = title,
+                body = body,
+                link = "",
+                deepTab = "finance",
+                source = "Harpia Copiloto",
+                openCopilot = true,
+                copilotAlertMsg = msg,
+            )
+            break // no máximo 1 alerta de choque por ciclo para não incomodar
+        }
+    }
+
     private suspend fun checkEveningSummary() {
         if (!Store.eveningSummaryOn.value || !Store.notificationsOn.value) return
         val hour = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("America/Sao_Paulo")).get(java.util.Calendar.HOUR_OF_DAY)

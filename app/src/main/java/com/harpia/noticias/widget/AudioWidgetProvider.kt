@@ -33,6 +33,7 @@ class AudioWidgetProvider : AppWidgetProvider() {
         appWidgetIds.forEach { id ->
             val v = RemoteViews(context.packageName, R.layout.widget_audio).apply {
                 setTextViewText(R.id.wa_sub, "$topics · $spd")
+                WidgetStyleHelper.applyRoot(context, this, R.id.wa_root)
                 setOnClickPendingIntent(R.id.wa_root, open)
             }
             runCatching { appWidgetManager.updateAppWidget(id, v) }

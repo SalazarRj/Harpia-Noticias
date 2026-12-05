@@ -1,9 +1,8 @@
-Novidades da versão 0.50:
-• Harpia Copiloto liberado em todos os planos: agora você pode fazer perguntas e usar o tutorial completo mesmo no plano Gratuito (com cotas maiores no Pro ★ e no VIP ★)
-• Finanças em 3 modos no topo da aba (Clássico, Cripto 24h e Híbrido por padrão) com Economia & Humor (Selic, CDI, IPCA e Medo & Ganância) e comparador Dólar Comercial × USDT Binance 24h
-• Nova Minha Carteira dentro de Finanças (100% salva no aparelho): acompanhe seus ativos, alterne o total entre R$ e US$ com 1 toque e use + Aportar para somar novos valores
-• 33 ativos pesquisáveis e 10 bolsas e mercados (incluindo Binance Cripto 24h, IFIX FIIs, Commodities e FTSE 100)
-• Estúdio de Widgets em Perfil > Galeria de Widgets com 8 modelos, escolha de estilo (Escuro, Vidro ou Claro), tamanho do texto e personalização de notícias e conversor
-• Tutorial completo atualizado com 10 módulos passo a passo
-• Cabeçalho fixo moderno em Início e Finanças: ao rolar a página, o topo acompanha suavemente com acabamento fosco e resumo rápido (temperatura ou dólar)
+Novidades da versão 0.51:
+• Novo aviso de atualização moderno com rolagem fluida para ler todas as novidades sem travar
+• Widgets redesenhados no padrão moderno (sem espaço vazio, cartões internos, botão de ação rápida) aplicando na hora os estilos Escuro Fosco, Vidro ou Claro e o tamanho de fonte do Estúdio de Widgets
+• Foto de perfil com correção automática de rotação e editor embutido: dê zoom, arraste para enquadrar, gire 90° ou use a foto inteira
+• Harpia Copiloto com botão Ouvir / Parar direto na resposta, leitura do cenário econômico atual + projeções futuras e alertas inteligentes em segundo plano quando Bitcoin, Dólar ou Ibovespa têm movimentos bruscos
+• Economia em Finanças agora traz o Momento Atual × Projeções Futuras do mercado (Boletim Focus do Banco Central para Selic, IPCA, Dólar e PIB)
+• Cotações ao vivo de Bitcoin, Solana, Ethereum, USDT e do card Binance · Cripto 24h normalizadas em Reais
 • Correções e melhorias de estabilidade

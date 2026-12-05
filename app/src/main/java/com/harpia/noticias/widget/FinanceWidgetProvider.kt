@@ -91,6 +91,7 @@ class FinanceWidgetProvider : AppWidgetProvider() {
                     setTextViewText(R.id.wf_ibov_pct, fmtPct(data.ibovPct))
                     setInt(R.id.wf_ibov_pct, "setBackgroundResource", if (data.ibovPct >= 0) R.drawable.widget_badge_up else R.drawable.widget_badge_down)
                 }
+                WidgetStyleHelper.applyRoot(context, this, R.id.wf_root)
                 setOnClickPendingIntent(R.id.wf_root, open)
             }
             runCatching { mgr.updateAppWidget(id, v) }

@@ -68,6 +68,7 @@ class WeatherWidgetProvider : AppWidgetProvider() {
                     setTextViewText(R.id.ww_temp, data.temp)
                     setTextViewText(R.id.ww_detail, data.detail)
                 }
+                WidgetStyleHelper.applyRoot(context, this, R.id.ww_root)
                 setOnClickPendingIntent(R.id.ww_root, open)
             }
             runCatching { mgr.updateAppWidget(id, v) }

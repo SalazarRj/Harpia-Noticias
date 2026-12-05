@@ -446,6 +446,45 @@ fun FinanceScreen(state: FinanceState, onOpen: (Article) -> Unit, listState: Laz
                                     }
                                 }
                             }
+                            if (mc.focusNextYear.isNotBlank() && finMode != "crypto") {
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f),
+                                    border = BorderStroke(1.dp, subtleB),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Text(
+                                            "Projeções Futuras (Boletim Focus · BC · ${mc.focusYear} → ${mc.focusNextYear})",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.primary,
+                                        )
+                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            listOf(
+                                                Triple("Selic", mc.focusSelic, mc.focusSelicNext),
+                                                Triple("IPCA", mc.focusIpca, mc.focusIpcaNext),
+                                                Triple("Dólar", mc.focusUsd, mc.focusUsdNext),
+                                                Triple("PIB", mc.focusPib, mc.focusPibNext),
+                                            ).forEach { (k, curY, nxtY) ->
+                                                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                                                    Text(k, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                    Text(nxtY.ifBlank { curY }, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface, maxLines = 1)
+                                                    Text(mc.focusNextYear, fontSize = 9.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                }
+                                            }
+                                        }
+                                        if (mc.outlookSummary.isNotBlank()) {
+                                            Text(
+                                                mc.outlookSummary,
+                                                fontSize = 11.sp,
+                                                lineHeight = 15.sp,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
