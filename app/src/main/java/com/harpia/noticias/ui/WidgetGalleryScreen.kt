@@ -333,7 +333,7 @@ fun WidgetGalleryScreen(
                                             statusMsg = "Os estilos Vidro e Claro nos widgets são liberados no Pro ★ e VIP ★."
                                         } else {
                                             Store.setWidgetStyle(k)
-                                            statusMsg = "Estilo "$lbl" salvo para os seus widgets."
+                                            statusMsg = "Estilo $lbl salvo para os seus widgets."
                                         }
                                     },
                                     label = { Text(lbl, fontSize = 11.sp) },
@@ -348,7 +348,7 @@ fun WidgetGalleryScreen(
                                     selected = curFont == k,
                                     onClick = {
                                         Store.setWidgetFontSize(k)
-                                        statusMsg = "Tamanho de fonte "$lbl" salvo para os widgets."
+                                        statusMsg = "Tamanho de fonte $lbl salvo para os widgets."
                                     },
                                     label = { Text(lbl, fontSize = 11.sp) },
                                     shape = RoundedCornerShape(50),
