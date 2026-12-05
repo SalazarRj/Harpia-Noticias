@@ -191,7 +191,7 @@ class PushWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
         val prefs = applicationContext.getSharedPreferences("harpia_shock_alerts", Context.MODE_PRIVATE)
         val nowMs = System.currentTimeMillis()
         val cooldownMs = 6L * 3600_000L
-        val fin = runCatching { Api.finance(emptyList()) }.getOrNull() ?: return
+        val fin = runCatching { Api.finance() }.getOrNull() ?: return
         val rules = listOf(
             Triple("BTC", "Bitcoin", 5.0),
             Triple("USD", "Dólar", 1.5),
