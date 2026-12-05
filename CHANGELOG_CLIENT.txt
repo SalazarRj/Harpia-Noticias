@@ -1,5 +1,6 @@
-Novidades da versão 0.52:
-• Bitcoin ao vivo garantido no widget Harpia · Finanças e no resumo do topo da tela inicial
-• Widgets Harpia · Finanças e Meu Time redesenhados sem espaço sobrando, no mesmo padrão moderno do Harpia Copiloto
-• Ativação automática de plano Pro ★ e VIP ★ direto no aparelho ao abrir o app (sem precisar digitar código)
+Novidades da versão 0.53:
+• Harpia em 5 minutos agora continua tocando em segundo plano ao sair da tela ou bloquear o celular, com controles Anterior, Pausar/Ouvir, Próximo e Fechar direto na barra de notificações e tela bloqueada
+• Resumo do seu time no Harpia em 5 minutos agora traz também a notícia mais recente do clube, além do placar e da posição na tabela
+• Painel da Rodada ganhou o Modo Torcida 🎉 ao lado do Modo Secador 🧂, com o escudo oficial de cada time e lista em ordem alfabética (A–Z)
+• Atualizações pré-baixadas automaticamente no Wi-Fi para instalar na hora sem esperar download
 • Correções e melhorias de estabilidade

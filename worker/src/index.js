@@ -4,7 +4,7 @@
 
 import { parseFeed } from "./rss.js";
 
-const VERSION = "0.52";
+const VERSION = "0.53";
 const CATEGORIES = ["Brasil", "Economia", "Mercados", "Futebol", "F1", "Esportes", "Mundo", "Tecnologia", "Novelas & TV", "Cinema", "Entretenimento", "Games", "Ciência & Saúde", "Carros", "Música", "Astronomia", "Viagens", "Gastronomia", "Agro", "Carreira", "Geral"];
 const SPORT_CATEGORIES = ["Futebol", "F1", "Esportes"];
 const FINANCE_CATEGORIES = ["Economia", "Mercados"];
@@ -2738,6 +2738,30 @@ async function buildDailyAudio(env, url) {
       }
       if (t.standing) parts.push(`na tabela, está em ${t.standing.rank}º lugar com ${t.standing.points} pontos`);
       if (parts.length) paragraphs.push({ kind: "team", title: t.team.name, text: `Sobre o ${t.team.name}: ${parts.join("; ")}.` });
+      // v0.53 — Inclui a notícia mais recente do clube no D1 logo após o placar/tabela
+      try {
+        const kw = String(t.team.name || name || "").trim();
+        if (kw.length >= 3) {
+          const { results: clubNews } = await env.DB.prepare(
+            "SELECT title, summary FROM articles WHERE lower(title) LIKE ? ORDER BY published DESC LIMIT 2"
+          ).bind(`%${kw.toLowerCase()}%`).all();
+          const latestClub = (clubNews || []).find((a) => a && String(a.title || "").trim().length > 12);
+          if (latestClub) {
+            const cleanT = cleanSpokenText(latestClub.title || "");
+            const cleanS = smartTruncate(cleanSpokenText(latestClub.summary || ""), 210);
+            const bodyTxt = cleanS && !cleanS.toLowerCase().startsWith(cleanT.toLowerCase().slice(0, 24))
+              ? `${cleanT}. ${cleanS}`
+              : cleanT;
+            if (cleanT) {
+              paragraphs.push({
+                kind: "team",
+                title: `Última do ${t.team.name}`,
+                text: `Última notícia do ${t.team.name}: ${bodyTxt}`,
+              });
+            }
+          }
+        }
+      } catch (_) {}
     } catch (_) {}
   }
 
@@ -4278,6 +4302,7 @@ async function handlePublic(env, url, path) {
       bestCh = "stable";
     }
     if (!best) return json({ target, channel: reqChannel, version_code: 0, version_name: "", notes: "", download_url: "" });
+    const forceRec = target === "app" ? (await kvGet(env, "release:force_update:app"))?.value : null;
     return json({
       target,
       channel: bestCh,
@@ -4286,6 +4311,7 @@ async function handlePublic(env, url, path) {
       notes: best.notes || "",
       download_url: `${url.origin}/api/download/${target}?channel=${bestCh}`,
       updated_at: best.updated_at || 0,
+      force_update: Boolean(forceRec?.enabled),
     });
   }
   const dlMatch = path.match(/^\/api\/download\/(app|admin)$/);
@@ -4587,11 +4613,13 @@ async function handleAdmin(env, request, url, path) {
       kvGet(env, "release:admin:stable"), kvGet(env, "release:admin:beta"), kvGet(env, "release:admin:alpha"),
       kvGet(env, "release:app"), kvGet(env, "release:admin"),
     ]);
-    const [histApp, histAdm] = await Promise.all([
+    const [histApp, histAdm, forceApp] = await Promise.all([
       kvGet(env, "release:history:app"),
       kvGet(env, "release:history:admin"),
+      kvGet(env, "release:force_update:app"),
     ]);
     return json({
+      force_update_app: Boolean(forceApp?.value?.enabled),
       app: appS?.value || legApp?.value || null,
       admin: admS?.value || legAdm?.value || null,
       channels: {
@@ -4603,6 +4631,13 @@ async function handleAdmin(env, request, url, path) {
         admin: Array.isArray(histAdm?.value) ? histAdm.value : [],
       },
     }, 200, { "Cache-Control": "no-store" });
+  }
+
+  if (path === "/admin/release/force-update" && m === "POST") {
+    const b = await readBody(request);
+    const enabled = Boolean(b.enabled);
+    await kvSet(env, "release:force_update:app", { enabled, updated_at: now() });
+    return json({ ok: true, enabled });
   }
 
   if (path === "/admin/release" && m === "POST") {

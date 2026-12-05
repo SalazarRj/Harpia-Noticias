@@ -50,6 +50,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.Switch
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -301,6 +302,46 @@ private fun ReleasesScreen(snack: (String) -> Unit) {
                 (rawHist + listOfNotNull(stable, beta, alpha))
                     .distinctBy { it.versionCode }
                     .sortedByDescending { it.versionCode }
+            }
+
+            // v0.53 — Chave para forçar atualização obrigatória no App Cliente
+            if (selectedTarget == 0 && ch != null) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = AdminColors.panel,
+                    border = BorderStroke(1.dp, if (ch.forceUpdateApp) AdminColors.accent else AdminColors.border),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Forçar atualização no Cliente", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Color(0xFFF8FAFC))
+                            Text(
+                                if (ch.forceUpdateApp) "Ativo: oculta o botão Depois até instalar a versão nova"
+                                else "Desligado: usuário pode tocar em Depois",
+                                fontSize = 11.sp,
+                                color = AdminColors.muted,
+                            )
+                        }
+                        Switch(
+                            checked = ch.forceUpdateApp,
+                            enabled = !busy,
+                            onCheckedChange = { next ->
+                                scope.launch {
+                                    busy = true
+                                    runCatching {
+                                        AdminApi.setForceUpdate(next)
+                                        snack(if (next) "Atualização obrigatória ATIVADA no Cliente!" else "Atualização obrigatória desativada.")
+                                        load()
+                                    }.onFailure { snack("Erro: ${it.message}") }
+                                    busy = false
+                                }
+                            },
+                        )
+                    }
+                }
             }
 
             // Seletor compacto App Cliente | App Admin

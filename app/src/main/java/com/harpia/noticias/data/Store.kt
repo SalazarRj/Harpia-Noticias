@@ -157,6 +157,8 @@ object Store {
     val favoriteTeams = mutableStateOf<Set<String>>(emptySet())
     // v0.21 — Modo Secador e som personalizado de gols
     val jinxTeams = mutableStateOf<Set<String>>(emptySet())
+    /** v0.53 — Modo Torcida no Painel da Rodada (times para os quais o usuário está torcendo). */
+    val cheerTeams = mutableStateOf<Set<String>>(emptySet())
     val goalSoundMode = mutableStateOf("cheer")
     val preferredVoiceName = mutableStateOf("")
     // v0.24/v0.40 — App Dinâmico por Interesses com ordem numerada das fileiras na Home
@@ -348,6 +350,7 @@ object Store {
         themeMode.value = prefs.getString("theme_mode", "system").orEmpty().ifBlank { "system" }
         appLang.value = prefs.getString("app_lang", "auto").orEmpty().ifBlank { "auto" }
         jinxTeams.value = prefs.getStringSet("jinx_teams", emptySet())?.toSet().orEmpty()
+        cheerTeams.value = prefs.getStringSet("cheer_teams", emptySet())?.toSet().orEmpty()
         goalSoundMode.value = prefs.getString("goal_sound_mode", "cheer").orEmpty().ifBlank { "cheer" }
         preferredVoiceName.value = prefs.getString("tts_voice_name", "").orEmpty()
         val savedOrderStr = prefs.getString("user_interests_order", null)
@@ -917,6 +920,7 @@ object Store {
         priceAlerts.clear()
         favoriteTeams.value = emptySet()
         jinxTeams.value = emptySet()
+        cheerTeams.value = emptySet()
         goalSoundMode.value = "cheer"
         preferredVoiceName.value = ""
         userInterests.value = DEFAULT_INTERESTS
@@ -1288,6 +1292,39 @@ object Store {
     fun clearJinxTeams() {
         jinxTeams.value = emptySet()
         prefs.edit().remove("jinx_teams").apply()
+    }
+
+    fun toggleCheerTeam(team: String) {
+        val clean = team.trim()
+        if (clean.isBlank()) return
+        val cur = cheerTeams.value.toMutableSet()
+        val existed = cur.removeAll { it.equals(clean, ignoreCase = true) }
+        if (!existed) {
+            cur.add(clean)
+            // Se estava secando esse mesmo time, remove do secador
+            val j = jinxTeams.value.toMutableSet()
+            if (j.removeAll { it.equals(clean, ignoreCase = true) }) {
+                jinxTeams.value = j
+                prefs.edit().putStringSet("jinx_teams", j).apply()
+            }
+        }
+        cheerTeams.value = cur
+        prefs.edit().putStringSet("cheer_teams", cur).apply()
+    }
+
+    fun clearCheerTeams() {
+        cheerTeams.value = emptySet()
+        prefs.edit().remove("cheer_teams").apply()
+    }
+
+    fun isCheering(team: String): Boolean {
+        val clean = team.trim()
+        if (clean.isBlank()) return false
+        return cheerTeams.value.any { c ->
+            c.equals(clean, ignoreCase = true) ||
+                clean.contains(c, ignoreCase = true) ||
+                c.contains(clean, ignoreCase = true)
+        }
     }
 
     fun isJinxing(team: String): Boolean {

@@ -121,6 +121,7 @@ data class ReleaseChannels(
     val adminAlpha: ChannelRelease?,
     val appHistory: List<ChannelRelease> = emptyList(),
     val adminHistory: List<ChannelRelease> = emptyList(),
+    val forceUpdateApp: Boolean = false,
 )
 
 data class TtsStatus(
@@ -544,7 +545,12 @@ object AdminApi {
             adminAlpha = parseRel(adm?.optJSONObject("alpha")),
             appHistory = parseHist(hist?.optJSONArray("app")),
             adminHistory = parseHist(hist?.optJSONArray("admin")),
+            forceUpdateApp = j.optBoolean("force_update_app", false),
         )
+    }
+
+    suspend fun setForceUpdate(enabled: Boolean) {
+        call("POST", "/admin/release/force-update", JSONObject().put("enabled", enabled))
     }
 
     suspend fun promoteRelease(target: String, from: String, to: String) {

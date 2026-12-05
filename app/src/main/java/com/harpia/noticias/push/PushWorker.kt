@@ -61,6 +61,7 @@ class PushWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
             checkWeatherAlert()
             checkMorningSummary()
             checkEveningSummary()
+            checkBackgroundUpdate()
             com.harpia.noticias.widget.ScoreWidgetProvider.refresh(applicationContext)
             com.harpia.noticias.widget.FinanceWidgetProvider.refresh(applicationContext)
             com.harpia.noticias.widget.HeadlinesWidgetProvider.refresh(applicationContext)
@@ -227,6 +228,32 @@ class PushWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
             )
             break // no máximo 1 alerta de choque por ciclo para não incomodar
         }
+    }
+
+
+    /** v0.53 — Pré-download silencioso de nova versão no Wi-Fi + notificação pronta para instalar. */
+    private suspend fun checkBackgroundUpdate() {
+        if (!com.harpia.noticias.BuildConfig.ENABLE_SELF_UPDATE) return
+        val info = runCatching { Api.checkUpdate("app") }.getOrNull() ?: return
+        if (info.versionCode <= com.harpia.noticias.BuildConfig.VERSION_CODE) return
+        val ready = com.harpia.noticias.data.AppUpdater.preDownloadInBackground(
+            applicationContext,
+            info.versionCode,
+            info.downloadUrl,
+        )
+        val prefs = applicationContext.getSharedPreferences("harpia_upd_notif", Context.MODE_PRIVATE)
+        if (prefs.getInt("notified_code", 0) == info.versionCode) return
+        prefs.edit().putInt("notified_code", info.versionCode).apply()
+        val title = if (info.forceUpdate) "Atualização importante disponível (v${info.versionName})" else "Nova versão pronta (v${info.versionName})"
+        val body = if (ready) "Já baixada no Wi-Fi! Toque para instalar agora." else "Toque para abrir o app e atualizar."
+        notify(
+            id = 88000L + info.versionCode.toLong(),
+            title = title,
+            body = body,
+            link = "",
+            deepTab = "home",
+            source = "Harpia Notícias",
+        )
     }
 
     private suspend fun checkEveningSummary() {

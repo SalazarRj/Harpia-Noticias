@@ -56,6 +56,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import java.util.Locale
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -155,9 +157,19 @@ fun RoundPanelScreen(
                             val concedingTeam = if (homeScored) m.away else m.home
                             val jinxSuccess = Store.isJinxing(concedingTeam)
                             val jinxFail = Store.isJinxing(scoringTeam)
+                            val cheerSuccess = Store.isCheering(scoringTeam)
+                            val cheerFail = Store.isCheering(concedingTeam)
                             val favScored = Store.isFavoriteTeam(scoringTeam)
                             val mode = Store.goalSoundMode.value
                             when {
+                                cheerSuccess -> {
+                                    goalFlashes[m.id] = GoalFlash(ts, "🎉⚽ GOL DO SEU TIME NA RODADA!", isSad = false)
+                                    playRawSound(if (mode == "whistle") R.raw.goal_whistle else R.raw.goal_cheer)
+                                }
+                                cheerFail -> {
+                                    goalFlashes[m.id] = GoalFlash(ts, "😢 LEVOU GOL!", isSad = true)
+                                    playRawSound(R.raw.goal_sad)
+                                }
                                 jinxSuccess -> {
                                     goalFlashes[m.id] = GoalFlash(ts, "🧂🎉 SECADA DEU CERTO!", isSad = false)
                                     playRawSound(if (mode == "whistle") R.raw.goal_whistle else R.raw.goal_cheer)
@@ -232,40 +244,101 @@ fun RoundPanelScreen(
     val anyLive = leagueMatches.any { it.state == "in" }
     val favs = Store.favoriteTeams.value
     val jinxed = Store.jinxTeams.value
+    val cheered = Store.cheerTeams.value
 
-    // Modal "🧂 Estou secando"
+    // Modal "🎉 Torcida & 🧂 Secador" com escudos e ordem alfabética A-Z (apenas times da rodada)
     if (showJinxDialog) {
+        var modalMode by remember { mutableIntStateOf(0) } // 0 = Torcendo 🎉, 1 = Secando 🧂
         val roundTeams = remember(leagueMatches, standings) {
-            val fromMatches = leagueMatches.flatMap { listOf(it.home, it.away) }.filter { it.isNotBlank() }
-            val fromTable = standings?.rows?.map { it.team }.orEmpty().filter { it.isNotBlank() }
-            (fromMatches + fromTable).distinct()
+            val map = linkedMapOf<String, String>()
+            leagueMatches.forEach { m ->
+                if (m.home.isNotBlank()) map.putIfAbsent(m.home, m.homeLogo)
+                if (m.away.isNotBlank()) map.putIfAbsent(m.away, m.awayLogo)
+            }
+            standings?.rows?.forEach { r ->
+                if (r.team.isNotBlank()) {
+                    val curLogo = map[r.team]
+                    if (curLogo.isNullOrBlank()) map[r.team] = r.logo
+                }
+            }
+            map.entries
+                .map { it.key to it.value }
+                .sortedBy { it.first.lowercase(Locale("pt", "BR")) }
         }
         AlertDialog(
             onDismissRequest = { showJinxDialog = false },
-            title = { Text("🧂 Modo Secador", fontWeight = FontWeight.Bold) },
+            title = { Text(if (modalMode == 0) "🎉 Modo Torcida" else "🧂 Modo Secador", fontWeight = FontWeight.Bold) },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FilterChip(
+                            selected = modalMode == 0,
+                            onClick = { modalMode = 0 },
+                            label = { Text("🎉 Torcendo (${cheered.size})", fontSize = 12.sp) },
+                            shape = RoundedCornerShape(50),
+                            modifier = Modifier.weight(1f),
+                        )
+                        FilterChip(
+                            selected = modalMode == 1,
+                            onClick = { modalMode = 1 },
+                            label = { Text("🧂 Secando (${jinxed.size})", fontSize = 12.sp) },
+                            shape = RoundedCornerShape(50),
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
                     Text(
-                        "Escolha quem você está secando hoje. Quando o time secado levar gol, toca comemoração especial; se ele marcar, toca corneta triste!",
+                        if (modalMode == 0)
+                            "Marque para quem você está torcendo nesta rodada. Se fizer gol, toca comemoração; se levar gol, toca corneta triste!"
+                        else
+                            "Escolha quem você está secando hoje. Quando o time secado levar gol, toca comemoração especial; se ele marcar, toca corneta triste!",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        roundTeams.forEach { tm ->
-                            val sel = Store.isJinxing(tm)
+                        roundTeams.forEach { (tm, logoUrl) ->
+                            val isCheer = Store.isCheering(tm)
+                            val isJinx = Store.isJinxing(tm)
+                            val sel = if (modalMode == 0) isCheer else isJinx
                             FilterChip(
                                 selected = sel,
                                 onClick = {
-                                    val wasJinx = Store.isJinxing(tm)
-                                    Store.toggleJinxTeam(tm)
-                                    if (!wasJinx) {
-                                        val liveMatch = leagueMatches.firstOrNull {
-                                            it.state == "in" && (it.home.equals(tm, ignoreCase = true) || it.away.equals(tm, ignoreCase = true))
+                                    if (modalMode == 0) {
+                                        val wasCheer = Store.isCheering(tm)
+                                        Store.toggleCheerTeam(tm)
+                                        if (!wasCheer) {
+                                            val liveMatch = leagueMatches.firstOrNull {
+                                                it.state == "in" && (it.home.equals(tm, ignoreCase = true) || it.away.equals(tm, ignoreCase = true))
+                                            }
+                                            if (liveMatch != null) LiveMatchService.follow(context, liveMatch)
                                         }
-                                        if (liveMatch != null) LiveMatchService.follow(context, liveMatch)
+                                    } else {
+                                        val wasJinx = Store.isJinxing(tm)
+                                        Store.toggleJinxTeam(tm)
+                                        if (!wasJinx) {
+                                            val liveMatch = leagueMatches.firstOrNull {
+                                                it.state == "in" && (it.home.equals(tm, ignoreCase = true) || it.away.equals(tm, ignoreCase = true))
+                                            }
+                                            if (liveMatch != null) LiveMatchService.follow(context, liveMatch)
+                                        }
                                     }
                                 },
-                                label = { Text(if (sel) "🧂 $tm" else tm, fontSize = 12.sp) },
+                                leadingIcon = if (logoUrl.isNotBlank()) {
+                                    {
+                                        AsyncImage(
+                                            model = logoUrl,
+                                            contentDescription = tm,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                } else null,
+                                label = {
+                                    val prefix = when {
+                                        isCheer -> "🎉 "
+                                        isJinx -> "🧂 "
+                                        else -> ""
+                                    }
+                                    Text("$prefix$tm", fontSize = 12.sp)
+                                },
                                 shape = RoundedCornerShape(50),
                             )
                         }
@@ -273,8 +346,10 @@ fun RoundPanelScreen(
                 }
             },
             dismissButton = {
-                if (jinxed.isNotEmpty()) {
-                    TextButton(onClick = { Store.clearJinxTeams() }) { Text("Limpar") }
+                if (jinxed.isNotEmpty() || cheered.isNotEmpty()) {
+                    TextButton(onClick = {
+                        if (modalMode == 0) Store.clearCheerTeams() else Store.clearJinxTeams()
+                    }) { Text("Limpar") }
                 }
             },
             confirmButton = {
@@ -334,7 +409,7 @@ fun RoundPanelScreen(
                 border = BorderStroke(1.dp, if (jinxed.isNotEmpty()) Color(0xFFF59E0B) else MaterialTheme.colorScheme.outlineVariant),
             ) {
                 Text(
-                    if (jinxed.isNotEmpty()) "🧂 ${jinxed.size}" else "🧂 Secar",
+                    when { cheered.isNotEmpty() && jinxed.isNotEmpty() -> "🎉${cheered.size} 🧂${jinxed.size}"; cheered.isNotEmpty() -> "🎉 ${cheered.size}"; jinxed.isNotEmpty() -> "🧂 ${jinxed.size}"; else -> "🎉 Torcer" },
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
                     color = if (jinxed.isNotEmpty()) Color(0xFFFBBF24) else MaterialTheme.colorScheme.onSurface,

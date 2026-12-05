@@ -76,6 +76,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.harpia.noticias.data.ApiX
 import com.harpia.noticias.data.DailyAudio
 import com.harpia.noticias.data.Store
+import com.harpia.noticias.push.AudioPlayerService
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -294,6 +295,19 @@ fun DailyAudioScreen(lat: Double?, lon: Double?, onBack: () -> Unit, onPro: () -
     LaunchedEffect(shownIndex) {
         if (shownIndex in all.indices) {
             runCatching { listState.animateScrollToItem(shownIndex) }
+        }
+    }
+
+    // v0.53 — Sincroniza controles de mídia na barra de notificações e tela bloqueada
+    LaunchedEffect(playing, shownIndex, allowed.size) {
+        if (playing && allowed.isNotEmpty()) {
+            val curTitle = allowed.getOrNull(shownIndex)?.title?.ifBlank { "Resumo do dia" } ?: "Resumo do dia"
+            AudioPlayerService.sync(
+                context = context,
+                title = "Harpia em 5 minutos",
+                subtitle = "$curTitle · ${shownIndex + 1}/${allowed.size}",
+                playing = true,
+            )
         }
     }
 
@@ -552,6 +566,34 @@ fun DailyAudioScreen(lat: Double?, lon: Double?, onBack: () -> Unit, onPro: () -
         ((shownIndex + 1).toFloat() / texts.size.toFloat()).coerceIn(0.05f, 1f)
     } else 0f
 
+    DisposableEffect(allowed, shownIndex, playing, speed) {
+        AudioPlayerService.callbacks = object : AudioPlayerService.Callbacks {
+            override fun onToggle() {
+                if (playing) {
+                    stop(resetPosition = false)
+                    val curTitle = allowed.getOrNull(shownIndex)?.title?.ifBlank { "Resumo do dia" } ?: "Resumo do dia"
+                    AudioPlayerService.sync(context, "Harpia em 5 minutos", "$curTitle · ${shownIndex + 1}/${allowed.size.coerceAtLeast(1)}", false)
+                } else {
+                    playFrom(if (current in texts.indices) current else 0)
+                }
+            }
+            override fun onNext() {
+                val nxt = (shownIndex + 1).coerceAtMost((texts.size - 1).coerceAtLeast(0))
+                playFrom(nxt)
+            }
+            override fun onPrev() {
+                val prv = (shownIndex - 1).coerceAtLeast(0)
+                playFrom(prv)
+            }
+            override fun onClose() {
+                stop(resetPosition = true)
+            }
+        }
+        onDispose {
+            AudioPlayerService.callbacks = null
+        }
+    }
+
     GlassBackground {
         Box(Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize().statusBarsPadding()) {
@@ -562,7 +604,18 @@ fun DailyAudioScreen(lat: Double?, lon: Double?, onBack: () -> Unit, onPro: () -
                         .padding(start = 8.dp, end = 16.dp, top = 8.dp, bottom = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    IconButton(onClick = { stop(resetPosition = true); onBack() }) {
+                    IconButton(onClick = {
+                        if (playing && texts.isNotEmpty()) {
+                            val idxToContinue = shownIndex.coerceIn(0, texts.lastIndex)
+                            val titlesList = allowed.map { it.title.ifBlank { "Resumo do dia" } }
+                            stop(resetPosition = false)
+                            AudioPlayerService.continueInBackground(context, titlesList, texts, idxToContinue, speed)
+                        } else {
+                            AudioPlayerService.stop(context)
+                            stop(resetPosition = true)
+                        }
+                        onBack()
+                    }) {
                         Icon(Icons.Filled.ArrowBack, "Voltar", tint = g.textPrimary)
                     }
                     Column(Modifier.weight(1f)) {

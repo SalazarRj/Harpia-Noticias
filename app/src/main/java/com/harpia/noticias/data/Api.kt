@@ -320,6 +320,7 @@ data class UpdateInfo(
     val notes: String,
     val downloadUrl: String,
     val channel: String = "stable",
+    val forceUpdate: Boolean = false,
 )
 
 class ApiException(message: String) : Exception(message)
@@ -817,6 +818,7 @@ object Api {
             notes = j.optString("notes"),
             downloadUrl = url,
             channel = j.optString("channel", "stable"),
+            forceUpdate = j.optBoolean("force_update", false),
         )
     }
 

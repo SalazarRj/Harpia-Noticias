@@ -1,6 +1,8 @@
 package com.harpia.noticias.data
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -69,6 +71,52 @@ object AppUpdater {
             }
         }
     }
+
+    private fun cachedApk(context: Context, versionCode: Int): File {
+        val dir = File(context.cacheDir, "updates").apply { mkdirs() }
+        return File(dir, "harpia-v$versionCode.apk")
+    }
+
+    /** v0.53 — Pré-download silencioso do APK em segundo plano quando o aparelho está no Wi-Fi. */
+    suspend fun preDownloadInBackground(context: Context, versionCode: Int, url: String): Boolean = withContext(Dispatchers.IO) {
+        runCatching {
+            if (versionCode <= 0 || url.isBlank()) return@runCatching false
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return@runCatching false
+            val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return@runCatching false
+            if (!caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) return@runCatching false
+            val dest = cachedApk(context, versionCode)
+            if (dest.exists() && dest.length() > 1_000_000L) return@runCatching true
+            val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 15_000
+                readTimeout = 45_000
+                instanceFollowRedirects = true
+            }
+            if (conn.responseCode !in 200..299) return@runCatching false
+            val tmp = File(dest.parentFile, "tmp-$versionCode.apk")
+            conn.inputStream.use { inp ->
+                tmp.outputStream().use { out -> inp.copyTo(out) }
+            }
+            if (tmp.length() > 1_000_000L) {
+                tmp.renameTo(dest)
+                true
+            } else {
+                tmp.delete()
+                false
+            }
+        }.getOrDefault(false)
+    }
+
+    fun installCachedIfReady(context: Context, versionCode: Int): Boolean = runCatching {
+        val dest = cachedApk(context, versionCode)
+        if (!dest.exists() || dest.length() < 1_000_000L) return@runCatching false
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", dest)
+        val install = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, "application/vnd.android.package-archive")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(install)
+        true
+    }.getOrDefault(false)
 
     suspend fun downloadAndInstall(
         context: Context,
@@ -144,9 +192,14 @@ fun UpdateDialog(info: UpdateInfo, onDismiss: () -> Unit) {
     }
     val scrollState = rememberScrollState()
 
+    val isForced = info.forceUpdate
     Dialog(
-        onDismissRequest = { if (!downloading) onDismiss() },
-        properties = DialogProperties(usePlatformDefaultWidth = false),
+        onDismissRequest = { if (!downloading && !isForced) onDismiss() },
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            dismissOnBackPress = !isForced,
+            dismissOnClickOutside = !isForced,
+        ),
     ) {
         Surface(
             shape = RoundedCornerShape(26.dp),
@@ -169,7 +222,7 @@ fun UpdateDialog(info: UpdateInfo, onDismiss: () -> Unit) {
                         border = BorderStroke(1.dp, Color(0xFF38BDF8).copy(alpha = 0.5f)),
                     ) {
                         Text(
-                            "NOVIDADE · v${info.versionName}",
+                            if (isForced) "ATUALIZAÇÃO OBRIGATÓRIA · v${info.versionName}" else "NOVIDADE · v${info.versionName}",
                             color = Color(0xFF38BDF8),
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
@@ -257,7 +310,7 @@ fun UpdateDialog(info: UpdateInfo, onDismiss: () -> Unit) {
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (!downloading) {
+                    if (!downloading && !isForced) {
                         TextButton(onClick = onDismiss, modifier = Modifier.weight(0.4f)) {
                             Text("Depois", fontWeight = FontWeight.Medium)
                         }
@@ -269,13 +322,13 @@ fun UpdateDialog(info: UpdateInfo, onDismiss: () -> Unit) {
                             downloading = true
                             error = ""
                             scope.launch {
-                                val res = AppUpdater.downloadAndInstall(context, info.downloadUrl) { progress = it }
+                                val res = if (AppUpdater.installCachedIfReady(context, info.versionCode)) Result.success(Unit) else AppUpdater.downloadAndInstall(context, info.downloadUrl) { progress = it }
                                 downloading = false
                                 res.onSuccess { onDismiss() }
                                     .onFailure { error = it.message ?: "Erro ao atualizar" }
                             }
                         },
-                        modifier = Modifier.weight(if (downloading) 1f else 0.6f),
+                        modifier = Modifier.weight(if (downloading || isForced) 1f else 0.6f),
                     ) {
                         Text("Atualizar agora", fontWeight = FontWeight.Bold)
                     }
