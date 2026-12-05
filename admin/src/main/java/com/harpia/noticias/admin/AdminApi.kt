@@ -656,6 +656,18 @@ object AdminApi {
         }
     }
 
+    /** v0.52 — Ativa/altera plano Pro/VIP/Gratuito remotamente para um aparelho sem código. */
+    suspend fun grantDevicePlan(deviceId: String, plan: String, days: Int) {
+        call(
+            "POST",
+            "/admin/device/grant-plan",
+            JSONObject()
+                .put("device_id", deviceId)
+                .put("plan", plan)
+                .put("days", days)
+        )
+    }
+
     suspend fun setDeviceNote(deviceId: String, note: String) {
         call("POST", "/admin/devices", JSONObject().put("device_id", deviceId).put("note", note))
     }

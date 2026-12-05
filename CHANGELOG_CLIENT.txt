@@ -1,8 +1,5 @@
-Novidades da versão 0.51:
-• Novo aviso de atualização moderno com rolagem fluida para ler todas as novidades sem travar
-• Widgets redesenhados no padrão moderno (sem espaço vazio, cartões internos, botão de ação rápida) aplicando na hora os estilos Escuro Fosco, Vidro ou Claro e o tamanho de fonte do Estúdio de Widgets
-• Foto de perfil com correção automática de rotação e editor embutido: dê zoom, arraste para enquadrar, gire 90° ou use a foto inteira
-• Harpia Copiloto com botão Ouvir / Parar direto na resposta, leitura do cenário econômico atual + projeções futuras e alertas inteligentes em segundo plano quando Bitcoin, Dólar ou Ibovespa têm movimentos bruscos
-• Economia em Finanças agora traz o Momento Atual × Projeções Futuras do mercado (Boletim Focus do Banco Central para Selic, IPCA, Dólar e PIB)
-• Cotações ao vivo de Bitcoin, Solana, Ethereum, USDT e do card Binance · Cripto 24h normalizadas em Reais
+Novidades da versão 0.52:
+• Bitcoin ao vivo garantido no widget Harpia · Finanças e no resumo do topo da tela inicial
+• Widgets Harpia · Finanças e Meu Time redesenhados sem espaço sobrando, no mesmo padrão moderno do Harpia Copiloto
+• Ativação automática de plano Pro ★ e VIP ★ direto no aparelho ao abrir o app (sem precisar digitar código)
 • Correções e melhorias de estabilidade

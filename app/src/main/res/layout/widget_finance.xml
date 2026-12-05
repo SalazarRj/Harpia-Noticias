@@ -3,7 +3,7 @@
     android:id="@+id/wf_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@drawable/widget_bg"
+    android:background="@drawable/widget_bg_dark"
     android:orientation="vertical"
     android:paddingLeft="14dp"
     android:paddingRight="14dp"
@@ -23,42 +23,47 @@
             android:src="@drawable/ic_copilot_harpia" />
 
         <TextView
+            android:id="@+id/wf_title"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_marginStart="8dp"
             android:layout_weight="1"
             android:text="Harpia · Finanças"
-            android:textColor="@color/widget_text_primary"
+            android:textColor="#F8FAFC"
             android:textSize="13sp"
             android:textStyle="bold" />
     </LinearLayout>
 
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
+        android:layout_height="0dp"
         android:layout_marginTop="10dp"
+        android:layout_weight="1"
         android:orientation="horizontal">
 
         <LinearLayout
+            android:id="@+id/wf_card_usd"
             android:layout_width="0dp"
-            android:layout_height="wrap_content"
+            android:layout_height="match_parent"
             android:layout_marginEnd="6dp"
             android:layout_weight="1"
-            android:background="@drawable/widget_pill"
+            android:background="@drawable/widget_pill_dark"
+            android:gravity="center_vertical"
             android:orientation="vertical"
-            android:padding="8dp">
+            android:padding="10dp">
 
             <TextView
+                android:id="@+id/wf_lbl_usd"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="Dólar (USD)"
-                android:textColor="@color/widget_text_secondary"
+                android:textColor="#94A3B8"
                 android:textSize="10sp" />
 
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
+                android:layout_marginTop="3dp"
                 android:gravity="center_vertical"
                 android:orientation="horizontal">
 
@@ -70,7 +75,7 @@
                     android:ellipsize="end"
                     android:maxLines="1"
                     android:text="—"
-                    android:textColor="@color/widget_text_primary"
+                    android:textColor="#F8FAFC"
                     android:textSize="13sp"
                     android:textStyle="bold" />
 
@@ -91,24 +96,27 @@
         </LinearLayout>
 
         <LinearLayout
+            android:id="@+id/wf_card_eur"
             android:layout_width="0dp"
-            android:layout_height="wrap_content"
+            android:layout_height="match_parent"
             android:layout_weight="1"
-            android:background="@drawable/widget_pill"
+            android:background="@drawable/widget_pill_dark"
+            android:gravity="center_vertical"
             android:orientation="vertical"
-            android:padding="8dp">
+            android:padding="10dp">
 
             <TextView
+                android:id="@+id/wf_lbl_eur"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="Euro (EUR)"
-                android:textColor="@color/widget_text_secondary"
+                android:textColor="#94A3B8"
                 android:textSize="10sp" />
 
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
+                android:layout_marginTop="3dp"
                 android:gravity="center_vertical"
                 android:orientation="horizontal">
 
@@ -120,7 +128,7 @@
                     android:ellipsize="end"
                     android:maxLines="1"
                     android:text="—"
-                    android:textColor="@color/widget_text_primary"
+                    android:textColor="#F8FAFC"
                     android:textSize="13sp"
                     android:textStyle="bold" />
 
@@ -143,30 +151,34 @@
 
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
+        android:layout_height="0dp"
         android:layout_marginTop="6dp"
+        android:layout_weight="1"
         android:orientation="horizontal">
 
         <LinearLayout
+            android:id="@+id/wf_card_btc"
             android:layout_width="0dp"
-            android:layout_height="wrap_content"
+            android:layout_height="match_parent"
             android:layout_marginEnd="6dp"
             android:layout_weight="1"
-            android:background="@drawable/widget_pill"
+            android:background="@drawable/widget_pill_dark"
+            android:gravity="center_vertical"
             android:orientation="vertical"
-            android:padding="8dp">
+            android:padding="10dp">
 
             <TextView
+                android:id="@+id/wf_lbl_btc"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="Bitcoin (BTC)"
-                android:textColor="@color/widget_text_secondary"
+                android:textColor="#94A3B8"
                 android:textSize="10sp" />
 
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
+                android:layout_marginTop="3dp"
                 android:gravity="center_vertical"
                 android:orientation="horizontal">
 
@@ -178,7 +190,7 @@
                     android:ellipsize="end"
                     android:maxLines="1"
                     android:text="—"
-                    android:textColor="@color/widget_text_primary"
+                    android:textColor="#F8FAFC"
                     android:textSize="12sp"
                     android:textStyle="bold" />
 
@@ -199,24 +211,27 @@
         </LinearLayout>
 
         <LinearLayout
+            android:id="@+id/wf_card_ibov"
             android:layout_width="0dp"
-            android:layout_height="wrap_content"
+            android:layout_height="match_parent"
             android:layout_weight="1"
-            android:background="@drawable/widget_pill"
+            android:background="@drawable/widget_pill_dark"
+            android:gravity="center_vertical"
             android:orientation="vertical"
-            android:padding="8dp">
+            android:padding="10dp">
 
             <TextView
+                android:id="@+id/wf_lbl_ibov"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="Ibovespa"
-                android:textColor="@color/widget_text_secondary"
+                android:textColor="#94A3B8"
                 android:textSize="10sp" />
 
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
+                android:layout_marginTop="3dp"
                 android:gravity="center_vertical"
                 android:orientation="horizontal">
 
@@ -228,7 +243,7 @@
                     android:ellipsize="end"
                     android:maxLines="1"
                     android:text="—"
-                    android:textColor="@color/widget_text_primary"
+                    android:textColor="#F8FAFC"
                     android:textSize="12sp"
                     android:textStyle="bold" />
 

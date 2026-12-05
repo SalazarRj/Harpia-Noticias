@@ -92,6 +92,20 @@ class FinanceWidgetProvider : AppWidgetProvider() {
                     setInt(R.id.wf_ibov_pct, "setBackgroundResource", if (data.ibovPct >= 0) R.drawable.widget_badge_up else R.drawable.widget_badge_down)
                 }
                 WidgetStyleHelper.applyRoot(context, this, R.id.wf_root)
+                val pillRes = WidgetStyleHelper.pillDrawable(context)
+                setInt(R.id.wf_card_usd, "setBackgroundResource", pillRes)
+                setInt(R.id.wf_card_eur, "setBackgroundResource", pillRes)
+                setInt(R.id.wf_card_btc, "setBackgroundResource", pillRes)
+                setInt(R.id.wf_card_ibov, "setBackgroundResource", pillRes)
+                WidgetStyleHelper.applyText(context, this, R.id.wf_title, 13f, primary = true)
+                WidgetStyleHelper.applyText(context, this, R.id.wf_lbl_usd, 10f, primary = false)
+                WidgetStyleHelper.applyText(context, this, R.id.wf_lbl_eur, 10f, primary = false)
+                WidgetStyleHelper.applyText(context, this, R.id.wf_lbl_btc, 10f, primary = false)
+                WidgetStyleHelper.applyText(context, this, R.id.wf_lbl_ibov, 10f, primary = false)
+                WidgetStyleHelper.applyText(context, this, R.id.wf_usd_val, 13f, primary = true)
+                WidgetStyleHelper.applyText(context, this, R.id.wf_eur_val, 13f, primary = true)
+                WidgetStyleHelper.applyText(context, this, R.id.wf_btc_val, 12f, primary = true)
+                WidgetStyleHelper.applyText(context, this, R.id.wf_ibov_val, 12f, primary = true)
                 setOnClickPendingIntent(R.id.wf_root, open)
             }
             runCatching { mgr.updateAppWidget(id, v) }

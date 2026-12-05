@@ -138,6 +138,11 @@ class ScoreWidgetProvider : AppWidgetProvider() {
                         setViewVisibility(R.id.score_news, View.GONE)
                     }
                 }
+                WidgetStyleHelper.applyRoot(context, this, R.id.score_root, R.id.score_card)
+                WidgetStyleHelper.applyText(context, this, R.id.score_league, 12f, primary = false)
+                WidgetStyleHelper.applyText(context, this, R.id.score_main, 15f, primary = true)
+                WidgetStyleHelper.applyText(context, this, R.id.score_sub, 11f, primary = false)
+                WidgetStyleHelper.applyText(context, this, R.id.score_news, 11f, primary = true)
                 setOnClickPendingIntent(R.id.score_root, open)
             }
             runCatching { mgr.updateAppWidget(id, v) }

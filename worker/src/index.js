@@ -4,7 +4,7 @@
 
 import { parseFeed } from "./rss.js";
 
-const VERSION = "0.51";
+const VERSION = "0.52";
 const CATEGORIES = ["Brasil", "Economia", "Mercados", "Futebol", "F1", "Esportes", "Mundo", "Tecnologia", "Novelas & TV", "Cinema", "Entretenimento", "Games", "Ciência & Saúde", "Carros", "Música", "Astronomia", "Viagens", "Gastronomia", "Agro", "Carreira", "Geral"];
 const SPORT_CATEGORIES = ["Futebol", "F1", "Esportes"];
 const FINANCE_CATEGORIES = ["Economia", "Mercados"];
@@ -589,20 +589,44 @@ async function runFinance(env) {
       const q = d[k];
       if (!q) continue;
       const v = parseFloat(q.bid);
+      if (!Number.isFinite(v) || v <= 0) continue;
       quotes.push({ symbol: sym, name, value: v, display: fmtBRL(v, dg), change: parseFloat(q.pctChange) || 0 });
     }
   } catch (e) {
     problems.push("AwesomeAPI: " + e.message);
   }
-  const missingFx = fxDefs.filter(([, , sym]) => !quotes.some((q) => q.symbol === sym));
+  const missingFx = fxDefs.filter(([, , sym]) => !quotes.some((q) => q.symbol === sym && q.value > 0));
   if (missingFx.length) {
     const res = await Promise.allSettled(missingFx.map(([, ySym]) => fetchYahooIndex(ySym)));
     res.forEach((r, i) => {
       const [, , sym, name, dg] = missingFx[i];
-      if (r.status === "fulfilled") {
+      if (r.status === "fulfilled" && r.value?.value > 0) {
         quotes.push({ symbol: sym, name, value: r.value.value, display: fmtBRL(r.value.value, dg), change: r.value.change });
       }
     });
+  }
+  // v0.52 — Fallback sem geo-block para BTC (data-api.binance.vision + Mercado Bitcoin BRL 24h)
+  if (!quotes.some((q) => q.symbol === "BTC" && q.value > 0)) {
+    try {
+      const tk = await getJson("https://data-api.binance.vision/api/v3/ticker/24hr?symbol=BTCBRL", 6000);
+      const lp = Number(tk?.lastPrice);
+      const pct = Number(tk?.priceChangePercent);
+      if (Number.isFinite(lp) && lp > 0) {
+        quotes.push({ symbol: "BTC", name: "Bitcoin", value: lp, display: fmtBRL(lp, 0), change: Number.isFinite(pct) ? pct : 0 });
+      }
+    } catch (_) {}
+  }
+  if (!quotes.some((q) => q.symbol === "BTC" && q.value > 0)) {
+    try {
+      const mbArr = await getJson("https://api.mercadobitcoin.net/api/v4/tickers?symbols=BTC-BRL", 6000);
+      const it = Array.isArray(mbArr) ? mbArr[0] : null;
+      const lp = Number(it?.last);
+      const op = Number(it?.open);
+      if (Number.isFinite(lp) && lp > 0) {
+        const pct = Number.isFinite(op) && op > 0 ? ((lp - op) / op) * 100 : 0;
+        quotes.push({ symbol: "BTC", name: "Bitcoin", value: lp, display: fmtBRL(lp, 0), change: pct });
+      }
+    } catch (_) {}
   }
   try {
     const idxs = await fetchIndices(env);
@@ -4634,6 +4658,48 @@ async function handleAdmin(env, request, url, path) {
     return json({ devices: results || [] });
   }
 
+  if (path === "/admin/device/grant-plan" && m === "POST") {
+    await ensureProSchema(env);
+    const b = await readBody(request);
+    const devId = String(b.device_id || "").trim().slice(0, 80);
+    if (!devId) return err("device_id obrigatório");
+    const planRaw = String(b.plan || "vip").trim().toLowerCase();
+    const plan = planRaw === "vip" ? "vip" : (planRaw === "pro" ? "pro" : "free");
+    const days = Math.max(0, Math.min(3650, Math.floor(Number(b.days ?? 0))));
+    const tNow = now();
+
+    if (plan === "free") {
+      await env.DB.prepare(
+        "UPDATE subscribers SET status='suspended', token_version=COALESCE(token_version,1)+1, updated_at=? WHERE active_device_id=?"
+      ).bind(tNow, devId).run();
+      return json({ ok: true, plan: "free", revoked: true });
+    }
+
+    const expiresAt = days === 0 ? UNLIMITED_EXPIRES : (tNow + days * 86400e3);
+    const existing = await env.DB.prepare(
+      "SELECT id, email, access_code, token_version FROM subscribers WHERE active_device_id=? ORDER BY updated_at DESC LIMIT 1"
+    ).bind(devId).first();
+    const devRow = await env.DB.prepare("SELECT label, name, channel FROM devices WHERE device_id=?").bind(devId).first();
+    const devLabel = String(devRow?.label || "").trim();
+    const devChannel = String(devRow?.channel || "stable").trim() || "stable";
+
+    if (existing) {
+      await env.DB.prepare(
+        "UPDATE subscribers SET plan=?, status='active', expires_at=?, device_label=?, updated_at=? WHERE id=?"
+      ).bind(plan, expiresAt, devLabel, tNow, existing.id).run();
+      return json({ ok: true, plan, expires_at: expiresAt, email: existing.email, access_code: existing.access_code });
+    } else {
+      const shortId = devId.replace(/[^a-zA-Z0-9]/g, "").slice(0, 8).toLowerCase() || "cliente";
+      const email = `remoto-${shortId}@harpia.app`;
+      const code = generateAccessCode();
+      await env.DB.prepare(
+        `INSERT INTO subscribers (email, access_code, plan, status, expires_at, active_device_id, device_label, token_version, channel, email_digest, created_at, updated_at)
+         VALUES (?, ?, ?, 'active', ?, ?, ?, 1, ?, 0, ?, ?)`
+      ).bind(email, code, plan, expiresAt, devId, devLabel, devChannel, tNow, tNow).run();
+      return json({ ok: true, plan, expires_at: expiresAt, email, access_code: code });
+    }
+  }
+
   if (path === "/admin/ranking" && m === "GET") {
     await ensureProSchema(env);
     const { results } = await env.DB.prepare(
@@ -5134,7 +5200,27 @@ export default {
              feature_clicks = CASE WHEN excluded.feature_clicks != '' THEN excluded.feature_clicks ELSE devices.feature_clicks END,
              last_seen = excluded.last_seen`
         ).bind(devId, devLabel, devVer, now(), devName, ints, tms, mergedClicksJson || "{}").run();
-        return json({ ok: true });
+        let remotePlan = null;
+        try {
+          const sub = await env.DB.prepare(
+            "SELECT id, email, plan, status, expires_at, token_version FROM subscribers WHERE active_device_id=? ORDER BY updated_at DESC LIMIT 1"
+          ).bind(devId).first();
+          if (sub) {
+            if (sub.status === "active" && Number(sub.expires_at || 0) > now()) {
+              const signed = await signProToken(env, sub.id, devId, Number(sub.token_version || 1));
+              remotePlan = {
+                active: true,
+                token: signed,
+                plan: String(sub.plan || "pro").toLowerCase(),
+                email: String(sub.email || ""),
+                expires_at: Number(sub.expires_at || 0),
+              };
+            } else if (sub.status === "suspended") {
+              remotePlan = { active: false, revoked: true };
+            }
+          }
+        } catch (_) {}
+        return json({ ok: true, remote_plan: remotePlan });
       }
       if (path.startsWith("/api/pro/")) {
         const proRes = await handleProPublic(env, request, url, path);

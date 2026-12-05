@@ -33,6 +33,8 @@ import androidx.compose.material.icons.outlined.TouchApp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -161,6 +163,17 @@ fun ClientsListScreen(snack: (String) -> Unit) {
                     runCatching {
                         AdminApi.setDeviceChannel(client.deviceId, ch)
                         snack("Canal atualizado para $ch")
+                        reload()
+                        selectedClient = null
+                    }.onFailure { snack("Erro: ${it.message}") }
+                }
+            },
+            onGrantPlan = { plan, days ->
+                scope.launch {
+                    runCatching {
+                        AdminApi.grantDevicePlan(client.deviceId, plan, days)
+                        val lbl = when (plan) { "vip" -> "VIP ★"; "pro" -> "Pro ★"; else -> "Gratuito" }
+                        snack("Plano $lbl aplicado remotamente! Ativa ao abrir o app.")
                         reload()
                         selectedClient = null
                     }.onFailure { snack("Erro: ${it.message}") }
@@ -345,7 +358,9 @@ private fun ClientDetailDialog(
     onCopyCode: (String) -> Unit,
     onSaveNote: (String) -> Unit,
     onSetChannel: (String) -> Unit,
+    onGrantPlan: (plan: String, days: Int) -> Unit,
 ) {
+    var grantDays by remember(client.deviceId) { mutableIntStateOf(0) } // 0 = sem vencimento
     var noteDraft by remember(client.deviceId) { mutableStateOf(client.adminNote) }
     val (seenRel, isRecent) = formatRelativeLastSeen(client.lastSeen)
     val sortedClicks = remember(client.featureClicks) { client.featureClicks.entries.sortedByDescending { it.value } }
@@ -433,6 +448,38 @@ private fun ClientDetailDialog(
                                 )
                             }
                         }
+                    }
+                }
+
+                HorizontalDivider(color = AdminColors.border)
+
+                // v0.52 — Ativação remota de plano VIP / Pro / Gratuito sem código
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Plano remoto (ativa sem código)", fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = Color(0xFFF8FAFC))
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(0 to "Sem venc. ∞", 30 to "30 dias", 7 to "7 dias").forEach { (dVal, dLbl) ->
+                            FilterChip(
+                                selected = grantDays == dVal,
+                                onClick = { grantDays = dVal },
+                                label = { Text(dLbl, fontSize = 11.sp) },
+                                shape = RoundedCornerShape(50),
+                            )
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Button(
+                            onClick = { onGrantPlan("vip", grantDays) },
+                            shape = RoundedCornerShape(50),
+                            modifier = Modifier.weight(1f),
+                        ) { Text("VIP ★", fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                        OutlinedButton(
+                            onClick = { onGrantPlan("pro", grantDays) },
+                            shape = RoundedCornerShape(50),
+                            modifier = Modifier.weight(1f),
+                        ) { Text("Pro ★", fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
+                        TextButton(
+                            onClick = { onGrantPlan("free", 0) },
+                        ) { Text("Grátis", fontSize = 12.sp, color = AdminColors.muted) }
                     }
                 }
 

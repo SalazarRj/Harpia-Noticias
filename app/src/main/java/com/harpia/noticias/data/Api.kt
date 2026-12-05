@@ -786,8 +786,22 @@ object Api {
             .put("interests", JSONArray(Store.userInterestsOrder.value))
             .put("teams", JSONArray(Store.favoriteTeams.value.toList()))
         if (clicks.length() > 0) body.put("clicks", clicks)
-        postJson("/api/device/ping", body)
+        val resp = postJson("/api/device/ping", body)
         if (clicks.length() > 0) Store.clearPendingClicks()
+        val rp = resp.optJSONObject("remote_plan")
+        if (rp != null) {
+            if (rp.optBoolean("active", false)) {
+                val tok = rp.optString("token")
+                val pl = rp.optString("plan", "pro")
+                val em = rp.optString("email", "")
+                val exp = rp.optLong("expires_at", 0L)
+                if (tok.isNotBlank() && (tok != Store.proToken() || !Store.isPro.value || Store.proPlan.value != pl || Store.proExpiresAt.value != exp)) {
+                    Store.saveProSession(tok, em, exp, pl)
+                }
+            } else if (rp.optBoolean("revoked", false) && Store.isPro.value) {
+                Store.clearProSession()
+            }
+        }
     }
 
     suspend fun checkUpdate(target: String = "app"): UpdateInfo? {
