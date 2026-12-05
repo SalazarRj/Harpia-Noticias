@@ -68,6 +68,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.SpanStyle
@@ -208,50 +209,56 @@ fun HomeScreen(
         InterestsPickerDialog(onDismiss = { showInterestsPicker = false })
     }
 
-    PullToRefreshBox(
-        isRefreshing = state.loading && d != null,
-        onRefresh = { onReloadHome(Store.manualCity.value.isBlank()) },
-        modifier = Modifier.fillMaxSize(),
-    ) {
-        LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(bottom = 24.dp)) {
-            item(key = "header") {
-                ScreenHeader(tr("tab_home")) {
-                    val g = glassPalette()
-                    val isProPlan = Store.isPro.value
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Surface(
-                            onClick = onPro,
-                            shape = RoundedCornerShape(50),
-                            color = if (isProPlan) g.surfaceActive else g.surface,
-                            border = androidx.compose.foundation.BorderStroke(1.dp, if (isProPlan) g.borderActive else g.border),
-                        ) {
-                            Text(
-                                Store.planBadgeLabel(),
-                                color = if (isProPlan) g.accent else g.textSecondary,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                            )
-                        }
-                        val unread = Store.unreadAlertsCount() + (if (d?.weather?.alert != null) 1 else 0)
-                        Box {
-                            RoundIconButton(Icons.Outlined.Notifications, "Central de Alertas") { showAlertsCenter = true }
-                            if (unread > 0) {
-                                Box(
-                                    Modifier
-                                        .align(Alignment.TopEnd)
-                                        .padding(top = 5.dp, end = 5.dp)
-                                        .size(9.dp)
-                                        .clip(CircleShape)
-                                        .background(Color(0xFFEF4444)),
-                                )
-                            }
-                        }
-                        RoundIconButton(Icons.Outlined.Tune, "Personalizar app") { showInterestsPicker = true }
-                        RoundIconButton(Icons.Outlined.AccountCircle, "Perfil", onProfile)
+    val isHomeScrolled by remember {
+        derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 24 }
+    }
+    Column(Modifier.fillMaxSize()) {
+        StickyModernHeader(
+            title = tr("tab_home"),
+            scrolled = isHomeScrolled,
+            subtitleChip = d?.weather?.let { "${it.temp}°" } ?: "",
+        ) {
+            val g = glassPalette()
+            val isProPlan = Store.isPro.value
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Surface(
+                    onClick = onPro,
+                    shape = RoundedCornerShape(50),
+                    color = if (isProPlan) g.surfaceActive else g.surface,
+                    border = androidx.compose.foundation.BorderStroke(1.dp, if (isProPlan) g.borderActive else g.border),
+                ) {
+                    Text(
+                        Store.planBadgeLabel(),
+                        color = if (isProPlan) g.accent else g.textSecondary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                    )
+                }
+                val unread = Store.unreadAlertsCount() + (if (d?.weather?.alert != null) 1 else 0)
+                Box {
+                    RoundIconButton(Icons.Outlined.Notifications, "Central de Alertas") { showAlertsCenter = true }
+                    if (unread > 0) {
+                        Box(
+                            Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(top = 5.dp, end = 5.dp)
+                                .size(9.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFFEF4444)),
+                        )
                     }
                 }
+                RoundIconButton(Icons.Outlined.Tune, "Personalizar app") { showInterestsPicker = true }
+                RoundIconButton(Icons.Outlined.AccountCircle, "Perfil", onProfile)
             }
+        }
+        PullToRefreshBox(
+            isRefreshing = state.loading && d != null,
+            onRefresh = { onReloadHome(Store.manualCity.value.isBlank()) },
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+        ) {
+            LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(bottom = 24.dp)) {
             item(key = "weather") {
                 WeatherCard(
                     w = d?.weather,
@@ -455,6 +462,7 @@ fun HomeScreen(
                 }
             }
         }
+    }
     }
 }
 

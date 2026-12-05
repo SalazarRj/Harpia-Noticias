@@ -194,6 +194,30 @@ data class ProConfig(
     val freeMaxLiveFollow: Int = 1,
     val freeMaxPools: Int = 2,
     val freeAudioParagraphs: Int = 4,
+    // v0.50 — Tabela dinâmica de planos, limites e flags (Admin)
+    val vipMonthlyProductId: String = "harpia_vip_mensal",
+    val vipAnnualProductId: String = "harpia_vip_anual",
+    val vipMonthlyPriceLabel: String = "R$ 19,90",
+    val vipAnnualPriceLabel: String = "R$ 179,90",
+    val vipAnnualMonthlyEquiv: String = "R$ 14,99",
+    val freeMaxExchanges: Int = 2,
+    val freeMaxWalletAssets: Int = 2,
+    val freeCopilotDaily: Int = 3,
+    val proCopilotDaily: Int = 15,
+    val vipCopilotDaily: Int = 50,
+    val proUsdtComparator: Boolean = true,
+    val proWidgetThemes: Boolean = true,
+    val vipNaturalVoice: Boolean = false,
+    val proExtraBenefits: String = "",
+    val vipExtraBenefits: String = "",
+)
+
+data class CopilotReply(
+    val answer: String,
+    val planTier: String = "free",
+    val dailyLimit: Int = 3,
+    val usedToday: Int = 0,
+    val remainingToday: Int = 0,
 )
 
 data class TickerItem(val label: String, val value: String, val change: Double)
@@ -852,6 +876,21 @@ object Api {
             freeMaxLiveFollow = j.optInt("free_max_live_follow", 1),
             freeMaxPools = j.optInt("free_max_pools", 2),
             freeAudioParagraphs = j.optInt("free_audio_paragraphs", 4),
+            vipMonthlyProductId = j.optString("vip_monthly_product_id", "harpia_vip_mensal"),
+            vipAnnualProductId = j.optString("vip_annual_product_id", "harpia_vip_anual"),
+            vipMonthlyPriceLabel = j.optString("vip_monthly_price_label", "R$ 19,90"),
+            vipAnnualPriceLabel = j.optString("vip_annual_price_label", "R$ 179,90"),
+            vipAnnualMonthlyEquiv = j.optString("vip_annual_monthly_equiv", "R$ 14,99"),
+            freeMaxExchanges = j.optInt("free_max_exchanges", 2),
+            freeMaxWalletAssets = j.optInt("free_max_wallet_assets", 2),
+            freeCopilotDaily = j.optInt("free_copilot_daily", 3),
+            proCopilotDaily = j.optInt("pro_copilot_daily", 15),
+            vipCopilotDaily = j.optInt("vip_copilot_daily", 50),
+            proUsdtComparator = j.optBoolean("pro_usdt_comparator", true),
+            proWidgetThemes = j.optBoolean("pro_widget_themes", true),
+            vipNaturalVoice = j.optBoolean("vip_natural_voice", false),
+            proExtraBenefits = j.optString("pro_extra_benefits", ""),
+            vipExtraBenefits = j.optString("vip_extra_benefits", ""),
         )
     }
 
@@ -965,25 +1004,37 @@ object Api {
         )
     }.getOrNull()
 
-    /** v0.42 — Harpia Copiloto Proativo (Exclusivo VIP): pergunta contextualizada ao Worker IA. */
+    /** v0.50 — Harpia Copiloto em todos os planos (com cota diária controlada pelo Admin). */
     suspend fun copilotAsk(
         prompt: String,
         lat: Double? = null,
         lon: Double? = null,
         windowDays: Int = 30,
         teams: List<String> = emptyList(),
-    ): String {
+    ): CopilotReply {
         val body = JSONObject()
             .put("prompt", prompt.trim().take(280))
             .put("window_days", windowDays)
             .put("user_name", Store.userName.value.trim().take(40))
+            .put("device_id", Store.deviceId())
             .put("teams", JSONArray(teams.take(5)))
         if (lat != null && lon != null) {
             body.put("lat", lat)
             body.put("lon", lon)
         }
         val j = postJson("/api/copilot/ask", body, proToken = Store.proToken())
-        return j.optString("answer").ifBlank { throw ApiException(j.optString("error").ifBlank { "Sem resposta do Copiloto." }) }
+        val ans = j.optString("answer").ifBlank { throw ApiException(j.optString("error").ifBlank { "Sem resposta do Copiloto." }) }
+        val limit = j.optInt("daily_limit", Store.copilotDailyLimit())
+        val used = j.optInt("used_today", Store.copilotUsedToday.value + 1)
+        val rem = j.optInt("remaining_today", (limit - used).coerceAtLeast(0))
+        Store.syncCopilotQuota(used)
+        return CopilotReply(
+            answer = ans,
+            planTier = j.optString("plan_tier", if (Store.isVip()) "vip" else if (Store.isPro.value) "pro" else "free"),
+            dailyLimit = limit,
+            usedToday = used,
+            remainingToday = rem,
+        )
     }
 
     fun articleToJson(a: Article): JSONObject = JSONObject()

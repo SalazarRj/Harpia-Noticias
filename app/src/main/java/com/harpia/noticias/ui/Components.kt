@@ -151,6 +151,102 @@ fun ScreenHeader(title: String, modifier: Modifier = Modifier, action: @Composab
     }
 }
 
+/**
+ * v0.50 — Cabeçalho fixo moderno com transição suave ao rolar:
+ * compacto no scroll, fundo fosco translúcido, linha divisória sutil e pílula contextual (ex.: temperatura ou dólar).
+ */
+@Composable
+fun StickyModernHeader(
+    title: String,
+    scrolled: Boolean,
+    subtitleChip: String = "",
+    modifier: Modifier = Modifier,
+    action: @Composable (() -> Unit)? = null,
+) {
+    val g = glassPalette()
+    val bgColor by androidx.compose.animation.animateColorAsState(
+        targetValue = if (scrolled) MaterialTheme.colorScheme.background.copy(alpha = 0.95f) else Color.Transparent,
+        animationSpec = androidx.compose.animation.core.tween(200),
+        label = "hdr_bg",
+    )
+    val divAlpha by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (scrolled) 0.55f else 0f,
+        animationSpec = androidx.compose.animation.core.tween(200),
+        label = "hdr_div",
+    )
+    val topPad by androidx.compose.animation.core.animateDpAsState(
+        targetValue = if (scrolled) 8.dp else 14.dp,
+        animationSpec = androidx.compose.animation.core.tween(200),
+        label = "hdr_top",
+    )
+    val bottomPad by androidx.compose.animation.core.animateDpAsState(
+        targetValue = if (scrolled) 8.dp else 10.dp,
+        animationSpec = androidx.compose.animation.core.tween(200),
+        label = "hdr_bot",
+    )
+    val titleSize by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (scrolled) 21f else 27f,
+        animationSpec = androidx.compose.animation.core.tween(200),
+        label = "hdr_sz",
+    )
+    val elev by androidx.compose.animation.core.animateDpAsState(
+        targetValue = if (scrolled) 6.dp else 0.dp,
+        animationSpec = androidx.compose.animation.core.tween(200),
+        label = "hdr_elev",
+    )
+    Surface(
+        color = bgColor,
+        shadowElevation = elev,
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.fillMaxWidth()) {
+            Row(
+                Modifier.fillMaxWidth().padding(start = 20.dp, end = 16.dp, top = topPad, bottom = bottomPad),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        title,
+                        style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold, fontSize = titleSize.sp),
+                        color = g.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (scrolled && subtitleChip.isNotBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = g.surface,
+                            border = androidx.compose.foundation.BorderStroke(1.dp, g.border),
+                        ) {
+                            Text(
+                                subtitleChip,
+                                color = g.accent,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                            )
+                        }
+                    }
+                }
+                action?.invoke()
+            }
+            if (divAlpha > 0.01f) {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = divAlpha))
+                )
+            }
+        }
+    }
+}
+
 @Composable
 fun RoundIconButton(icon: androidx.compose.ui.graphics.vector.ImageVector, contentDescription: String, onClick: () -> Unit) {
     val g = glassPalette()

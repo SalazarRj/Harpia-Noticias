@@ -93,6 +93,7 @@ fun WidgetGalleryScreen(
     var filterTab by remember { mutableIntStateOf(0) } // 0=Todos, 1=Gratuitos, 2=Pro, 3=VIP
     var statusMsg by remember { mutableStateOf("") }
     var showConverterConfig by remember { mutableStateOf(false) }
+    var showNewsConfig by remember { mutableStateOf(false) }
 
     val catalog = remember {
         listOf(
@@ -135,6 +136,7 @@ fun WidgetGalleryScreen(
                 subtitle = "Mostra apenas os assuntos que você marcou no app",
                 icon = Icons.Outlined.Article,
                 providerClass = HeadlinesWidgetProvider::class.java,
+                customizable = true,
             ),
             WidgetCatalogItem(
                 id = "finance",
@@ -245,6 +247,35 @@ fun WidgetGalleryScreen(
         )
     }
 
+    if (showNewsConfig) {
+        val curTopic = Store.widgetNewsTopic.value
+        AlertDialog(
+            onDismissRequest = { showNewsConfig = false },
+            title = { Text("Personalizar Widget de Notícias") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Escolha qual tema aparece nas manchetes do widget:", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        listOf("all" to "Meus temas", "brasil" to "Brasil", "economia" to "Economia", "esportes" to "Esportes", "tech" to "Tecnologia").forEach { (k, lbl) ->
+                            FilterChip(
+                                selected = curTopic == k,
+                                onClick = {
+                                    Store.setWidgetNewsTopic(k)
+                                    HeadlinesWidgetProvider.refresh(context)
+                                },
+                                label = { Text(lbl) },
+                                shape = RoundedCornerShape(50),
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showNewsConfig = false }) { Text("Pronto") }
+            },
+        )
+    }
+
     GlassBackground {
         LazyColumn(
             Modifier.fillMaxSize(),
@@ -272,6 +303,58 @@ fun WidgetGalleryScreen(
                             label = { Text(lbl, fontSize = 12.sp) },
                             shape = RoundedCornerShape(50),
                         )
+                    }
+                }
+            }
+
+            item {
+                val curStyle = Store.widgetStyle.value
+                val curFont = Store.widgetFontSize.value
+                val themesLocked = !isPro && Store.proConfig.value.proWidgetThemes
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = LocalNewsColors.current.card,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Estilo & Tamanho do Texto", color = g.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                            if (themesLocked) {
+                                Text("Pro ★", color = Color(0xFF38BDF8), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            listOf("dark" to "Escuro Fosco", "glass" to "Vidro", "light" to "Claro").forEach { (k, lbl) ->
+                                FilterChip(
+                                    selected = curStyle == k,
+                                    onClick = {
+                                        if (themesLocked && k != "dark") {
+                                            statusMsg = "Os estilos Vidro e Claro nos widgets são liberados no Pro ★ e VIP ★."
+                                        } else {
+                                            Store.setWidgetStyle(k)
+                                            statusMsg = "Estilo "$lbl" salvo para os seus widgets."
+                                        }
+                                    },
+                                    label = { Text(lbl, fontSize = 11.sp) },
+                                    shape = RoundedCornerShape(50),
+                                )
+                            }
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("Texto:", color = g.textMuted, fontSize = 12.sp)
+                            listOf("S" to "P", "M" to "M", "L" to "G").forEach { (k, lbl) ->
+                                FilterChip(
+                                    selected = curFont == k,
+                                    onClick = {
+                                        Store.setWidgetFontSize(k)
+                                        statusMsg = "Tamanho de fonte "$lbl" salvo para os widgets."
+                                    },
+                                    label = { Text(lbl, fontSize = 11.sp) },
+                                    shape = RoundedCornerShape(50),
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -346,7 +429,7 @@ fun WidgetGalleryScreen(
                             if (unlocked) {
                                 if (item.customizable) {
                                     Surface(
-                                        onClick = { showConverterConfig = true },
+                                        onClick = { if (item.id == "headlines") showNewsConfig = true else showConverterConfig = true },
                                         shape = RoundedCornerShape(50),
                                         color = Color.Transparent,
                                         border = BorderStroke(1.dp, g.accent.copy(alpha = 0.6f)),

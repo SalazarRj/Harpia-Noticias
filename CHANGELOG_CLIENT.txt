@@ -1,7 +1,9 @@
-Novidades da versão 0.49:
-
-• Finanças em 3 modos (Tradicional, Cripto 24h e Híbrido): escolha acompanhar bolsas tradicionais, cripto 24h na Binance ou os dois juntos com comparador automático Dólar Comercial × USDT (com ágio em tempo real).
-• Mercado completo: mais de 30 ativos (USDT, USDC, BNB, XRP, ADA, DOGE, LINK, AVAX, DOT, LTC, Ouro, Petróleo Brent, Prata), 10 bolsas/exchanges (incluindo Binance Cripto 24h, IFIX Fundos Imobiliários, Commodities e FTSE 100) e painel Economia & Humor (Selic, CDI, IPCA e Medo & Ganância Cripto).
-• Galeria e Estúdio de Widgets: 8 modelos oficiais (Clima, Manchetes, Meu Time + Notícia, Finanças, Conversor Rápido, Player 5 min e Radar Copiloto VIP) com adição à tela inicial em 1 toque.
-• Leitor inteligente: barra de progresso, tempo de leitura, Resumo rápido em 3 pontos e posição exata do scroll preservada ao voltar.
-• Correções e melhorias de estabilidade.
+Novidades da versão 0.50:
+• Harpia Copiloto liberado em todos os planos: agora você pode fazer perguntas e usar o tutorial completo mesmo no plano Gratuito (com cotas maiores no Pro ★ e no VIP ★)
+• Finanças em 3 modos no topo da aba (Clássico, Cripto 24h e Híbrido por padrão) com Economia & Humor (Selic, CDI, IPCA e Medo & Ganância) e comparador Dólar Comercial × USDT Binance 24h
+• Nova Minha Carteira dentro de Finanças (100% salva no aparelho): acompanhe seus ativos, alterne o total entre R$ e US$ com 1 toque e use + Aportar para somar novos valores
+• 33 ativos pesquisáveis e 10 bolsas e mercados (incluindo Binance Cripto 24h, IFIX FIIs, Commodities e FTSE 100)
+• Estúdio de Widgets em Perfil > Galeria de Widgets com 8 modelos, escolha de estilo (Escuro, Vidro ou Claro), tamanho do texto e personalização de notícias e conversor
+• Tutorial completo atualizado com 10 módulos passo a passo
+• Cabeçalho fixo moderno em Início e Finanças: ao rolar a página, o topo acompanha suavemente com acabamento fosco e resumo rápido (temperatura ou dólar)
+• Correções e melhorias de estabilidade

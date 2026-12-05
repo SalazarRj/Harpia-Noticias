@@ -40,6 +40,7 @@ import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.SportsSoccer
 import androidx.compose.material.icons.outlined.Widgets
 import androidx.compose.material.icons.outlined.TrendingUp
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -229,7 +230,7 @@ fun CopilotSheetDialog(
     }
 
     LaunchedEffect(isVip, apiRange) {
-        if (isVip) {
+        run {
             usdHist = runCatching { Api.currencyHistory("USD", apiRange) }.getOrNull()
         }
     }
@@ -304,8 +305,8 @@ fun CopilotSheetDialog(
                 )
             }
             asking = false
-            res.onSuccess { ans ->
-                aiAnswer = ans
+            res.onSuccess { reply ->
+                aiAnswer = reply.answer
                 question = ""
             }.onFailure { err ->
                 aiError = err.message ?: "Não foi possível consultar o Copiloto agora."
@@ -498,23 +499,31 @@ fun CopilotSheetDialog(
                         Column(Modifier.weight(1f)) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                                 Text("Harpia Copiloto", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = textPri)
+                                val tierBadge = when {
+                                    isVip -> "VIP ★"
+                                    Store.isPro.value -> "Pro ★"
+                                    else -> "Gratuito"
+                                }
+                                val dailyLim = Store.copilotDailyLimit()
+                                val remToday = (dailyLim - Store.copilotUsedToday.value).coerceAtLeast(0)
                                 Surface(
                                     shape = RoundedCornerShape(50),
-                                    color = Color(0xFFF59E0B).copy(alpha = 0.16f),
-                                    border = BorderStroke(1.dp, Color(0xFFF59E0B).copy(alpha = 0.5f)),
+                                    color = accentBlue.copy(alpha = 0.16f),
+                                    border = BorderStroke(1.dp, accentBlue.copy(alpha = 0.55f)),
                                 ) {
                                     Text(
-                                        "VIP ★",
+                                        tierBadge,
                                         fontSize = 10.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = Color(0xFFFBBF24),
+                                        color = accentBlue,
                                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                                     )
                                 }
                             }
+                            val dailyLimSub = Store.copilotDailyLimit()
+                            val remTodaySub = (dailyLimSub - Store.copilotUsedToday.value).coerceAtLeast(0)
                             Text(
-                                if (isVip) "Oi, $userName · ${insights.size} avisos para você agora"
-                                else "Assistente proativo exclusivo para assinantes VIP",
+                                "Oi, $userName · $remTodaySub/$dailyLimSub perguntas hoje",
                                 fontSize = 12.sp,
                                 color = textSec,
                                 maxLines = 1,
@@ -637,11 +646,27 @@ fun CopilotSheetDialog(
                                 onAction = { onDismiss(); onOpenProfile() },
                             ),
                             CopilotTutorialStep(
-                                shortLabel = "VIP ★",
-                                title = "8. Harpia Copiloto VIP",
+                                shortLabel = "Carteira",
+                                title = "8. Finanças em 3 Modos & Carteira",
+                                icon = Icons.Outlined.TrendingUp,
+                                body = "Na aba Finanças você alterna entre Clássico, Cripto 24h e Híbrido (padrão), acompanha Selic/CDI/IPCA, compara Dólar Comercial × USDT Binance e monta sua Minha Carteira (100% salva no aparelho) com troca rápida entre R$ e US$ e botão + Aportar em cada ativo.",
+                                actionLabel = "Abrir Finanças",
+                                onAction = { onDismiss(); onOpenFinance() },
+                            ),
+                            CopilotTutorialStep(
+                                shortLabel = "Widgets",
+                                title = "9. Estúdio de Widgets no Perfil",
+                                icon = Icons.Outlined.Tune,
+                                body = "Em Perfil > Galeria de Widgets você encontra 8 modelos oficiais (Notícias, Clima, Meu Time, Finanças, Conversor, Player e Radar Copiloto), pode escolher estilo visual (Escuro, Vidro ou Claro), tamanho do texto e fixar na tela inicial em 1 toque.",
+                                actionLabel = "Abrir Perfil",
+                                onAction = { onDismiss(); onOpenProfile() },
+                            ),
+                            CopilotTutorialStep(
+                                shortLabel = "Copiloto",
+                                title = "10. Copiloto em Todos os Planos",
                                 icon = Icons.Filled.AutoAwesome,
-                                body = "Assinantes VIP recebem avisos proativos quando o dólar ou uma ação atinge a meta ou a mínima de 7, 15, 30 ou 90 dias (mesmo com o app fechado), podem arquivar ou apagar avisos já lidos e tirar dúvidas rápidas com IA usando dados reais do momento.",
-                                actionLabel = if (isVip) "Ver meus avisos" else "Conhecer plano VIP",
+                                body = "O Harpia Copiloto funciona em todos os planos: no Gratuito você tem cota diária para testar perguntas com IA e usar este tutorial sem limite; no Pro ★ ganha mais perguntas, bolsas e carteira ilimitadas; no VIP ★ leva 100% do Pro + cota máxima do Copiloto e avisos proativos completos.",
+                                actionLabel = if (isVip) "Voltar ao Copiloto" else "Ver planos Pro / VIP",
                                 onAction = {
                                     if (isVip) showTutorial = false
                                     else { onDismiss(); onOpenPro() }
@@ -740,43 +765,52 @@ fun CopilotSheetDialog(
                                 }
                             }
                         }
-                    } else if (!isVip) {
-                        Surface(
-                            shape = RoundedCornerShape(18.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                            border = BorderStroke(1.dp, subtleBorder),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Icon(Icons.Filled.Lock, null, tint = Color(0xFFFBBF24), modifier = Modifier.size(18.dp))
-                                    Text("Exclusivo do plano VIP ★", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = textPri)
-                                }
-                                Text(
-                                    "O Harpia Copiloto monitora suas metas de moedas e ações, avisa quando atingem a mínima de 7/15/30/90 dias, cruza notícias ligadas ao seu bolso, avisa de chuva forte e responde perguntas rápidas com IA.",
-                                    fontSize = 13.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    lineHeight = 19.sp,
-                                )
-                                Spacer(Modifier.height(4.dp))
-                                Surface(
-                                    onClick = { onDismiss(); onOpenPro() },
-                                    shape = RoundedCornerShape(50),
-                                    color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.fillMaxWidth(),
+                    } else {
+                        if (!isVip) {
+                            val dLim = Store.copilotDailyLimit()
+                            val rem = (dLim - Store.copilotUsedToday.value).coerceAtLeast(0)
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = accentBlue.copy(alpha = 0.10f),
+                                border = BorderStroke(1.dp, accentBlue.copy(alpha = 0.35f)),
+                                modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
+                            ) {
+                                Row(
+                                    Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
-                                    Text(
-                                        "Conhecer plano VIP",
-                                        color = MaterialTheme.colorScheme.onPrimary,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 14.sp,
-                                        modifier = Modifier.padding(vertical = 11.dp).fillMaxWidth(),
-                                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                                    )
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            if (Store.isPro.value) "Plano Pro ★ · $rem de $dLim perguntas hoje"
+                                            else "Modo Gratuito · $rem de $dLim perguntas hoje",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = textPri,
+                                        )
+                                        Text(
+                                            if (Store.isPro.value) "VIP ★ libera ${Store.proConfig.value.vipCopilotDaily} perguntas/dia e alertas proativos completos."
+                                            else "Faça upgrade para Pro ★ (${Store.proConfig.value.proCopilotDaily}/dia) ou VIP ★ (${Store.proConfig.value.vipCopilotDaily}/dia).",
+                                            fontSize = 11.sp,
+                                            color = textSec,
+                                        )
+                                    }
+                                    Surface(
+                                        onClick = { onDismiss(); onOpenPro() },
+                                        shape = RoundedCornerShape(50),
+                                        color = MaterialTheme.colorScheme.primary,
+                                    ) {
+                                        Text(
+                                            "Planos",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onPrimary,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                        )
+                                    }
                                 }
                             }
                         }
-                    } else {
                         // Seletor de janela histórica configurável (7d · 15d · 30d padrão · 90d) + Arquivados
                         FlowRow(
                             Modifier.fillMaxWidth(),

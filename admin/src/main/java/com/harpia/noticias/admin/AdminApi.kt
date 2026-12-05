@@ -87,6 +87,22 @@ data class AdminProConfig(
     val trialDays: Int = 7,
     val highlightAnnual: Boolean = true,
     val promoBanner: String = "",
+    // v0.50 — Tabela dinâmica de planos (Gratuito / Pro / VIP), limites e flags
+    val vipMonthlyProductId: String = "harpia_vip_mensal",
+    val vipAnnualProductId: String = "harpia_vip_anual",
+    val vipMonthlyPriceLabel: String = "R$ 19,90",
+    val vipAnnualPriceLabel: String = "R$ 179,90",
+    val vipAnnualMonthlyEquiv: String = "R$ 14,99",
+    val freeMaxExchanges: Int = 2,
+    val freeMaxWalletAssets: Int = 2,
+    val freeCopilotDaily: Int = 3,
+    val proCopilotDaily: Int = 15,
+    val vipCopilotDaily: Int = 50,
+    val proUsdtComparator: Boolean = true,
+    val proWidgetThemes: Boolean = true,
+    val vipNaturalVoice: Boolean = false,
+    val proExtraBenefits: String = "",
+    val vipExtraBenefits: String = "",
 )
 
 data class ChannelRelease(
@@ -442,6 +458,21 @@ object AdminApi {
             trialDays = j.optInt("trial_days", 7),
             highlightAnnual = j.optBoolean("highlight_annual", true),
             promoBanner = j.optString("promo_banner", ""),
+            vipMonthlyProductId = j.optString("vip_monthly_product_id", "harpia_vip_mensal"),
+            vipAnnualProductId = j.optString("vip_annual_product_id", "harpia_vip_anual"),
+            vipMonthlyPriceLabel = j.optString("vip_monthly_price_label", "R$ 19,90"),
+            vipAnnualPriceLabel = j.optString("vip_annual_price_label", "R$ 179,90"),
+            vipAnnualMonthlyEquiv = j.optString("vip_annual_monthly_equiv", "R$ 14,99"),
+            freeMaxExchanges = j.optInt("free_max_exchanges", 2),
+            freeMaxWalletAssets = j.optInt("free_max_wallet_assets", 2),
+            freeCopilotDaily = j.optInt("free_copilot_daily", 3),
+            proCopilotDaily = j.optInt("pro_copilot_daily", 15),
+            vipCopilotDaily = j.optInt("vip_copilot_daily", 50),
+            proUsdtComparator = j.optBoolean("pro_usdt_comparator", true),
+            proWidgetThemes = j.optBoolean("pro_widget_themes", true),
+            vipNaturalVoice = j.optBoolean("vip_natural_voice", false),
+            proExtraBenefits = j.optString("pro_extra_benefits", ""),
+            vipExtraBenefits = j.optString("vip_extra_benefits", ""),
         )
     }
 
@@ -469,6 +500,21 @@ object AdminApi {
                 .put("trial_days", c.trialDays)
                 .put("highlight_annual", c.highlightAnnual)
                 .put("promo_banner", c.promoBanner)
+                .put("vip_monthly_product_id", c.vipMonthlyProductId)
+                .put("vip_annual_product_id", c.vipAnnualProductId)
+                .put("vip_monthly_price_label", c.vipMonthlyPriceLabel)
+                .put("vip_annual_price_label", c.vipAnnualPriceLabel)
+                .put("vip_annual_monthly_equiv", c.vipAnnualMonthlyEquiv)
+                .put("free_max_exchanges", c.freeMaxExchanges)
+                .put("free_max_wallet_assets", c.freeMaxWalletAssets)
+                .put("free_copilot_daily", c.freeCopilotDaily)
+                .put("pro_copilot_daily", c.proCopilotDaily)
+                .put("vip_copilot_daily", c.vipCopilotDaily)
+                .put("pro_usdt_comparator", c.proUsdtComparator)
+                .put("pro_widget_themes", c.proWidgetThemes)
+                .put("vip_natural_voice", c.vipNaturalVoice)
+                .put("pro_extra_benefits", c.proExtraBenefits)
+                .put("vip_extra_benefits", c.vipExtraBenefits)
         )
     }
 

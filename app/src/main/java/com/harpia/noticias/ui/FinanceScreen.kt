@@ -55,6 +55,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -86,6 +87,9 @@ import com.harpia.noticias.data.Mover
 import com.harpia.noticias.data.PriceAlert
 import com.harpia.noticias.data.Quote
 import com.harpia.noticias.data.Store
+import com.harpia.noticias.data.WalletAsset
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import com.harpia.noticias.push.PushWorker
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -294,66 +298,65 @@ fun FinanceScreen(state: FinanceState, onOpen: (Article) -> Unit, listState: Laz
         )
     }
 
-    val cardBg = LocalNewsColors.current.card
+    val colors = LocalNewsColors.current
+    val cardBg = colors.card
     val subtleBorder = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
 
-    PullToRefreshBox(isRefreshing = state.loading && d != null, onRefresh = { state.load() }, modifier = Modifier.fillMaxSize()) {
-        LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(bottom = 24.dp)) {
-            item(key = "h") {
-                ScreenHeader("Finanças") {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        val activeCnt = Store.priceAlerts.count { it.enabled }
-                        Surface(
-                            onClick = { showAlertsManager = true },
-                            shape = RoundedCornerShape(50),
-                            color = cardBg,
-                            border = BorderStroke(1.dp, if (activeCnt > 0) MaterialTheme.colorScheme.primary.copy(alpha = 0.7f) else subtleBorder),
-                        ) {
-                            Row(
-                                Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                Icon(
-                                    if (activeCnt > 0) Icons.Filled.NotificationsActive else Icons.Outlined.NotificationsNone,
-                                    null,
-                                    Modifier.size(16.dp),
-                                    tint = if (activeCnt > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                )
-                                Text(
-                                    if (activeCnt > 0) "${tl("Alertas")} ($activeCnt)" else tl("Alertas"),
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Medium,
-                                )
-                            }
-                        }
-                        if (d != null) {
-                            Surface(
-                                onClick = { showIndicesDialog = true },
-                                shape = CircleShape,
-                                color = cardBg,
-                                border = BorderStroke(1.dp, subtleBorder),
-                                modifier = Modifier.size(38.dp),
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(Icons.Outlined.Search, tl("Pesquisar ativo"), Modifier.size(19.dp))
-                                }
-                            }
+    val isFinScrolled by remember {
+        derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 24 }
+    }
+    val usdChipText = d?.quotes?.firstOrNull { it.symbol == "USD" }?.display?.let { "USD $it" } ?: ""
+    Column(Modifier.fillMaxSize()) {
+        StickyModernHeader(
+            title = "Finanças",
+            scrolled = isFinScrolled,
+            subtitleChip = usdChipText,
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                val activeCnt = Store.priceAlerts.count { it.enabled }
+                Surface(
+                    onClick = { showAlertsManager = true },
+                    shape = RoundedCornerShape(50),
+                    color = cardBg,
+                    border = BorderStroke(1.dp, if (activeCnt > 0) MaterialTheme.colorScheme.primary.copy(alpha = 0.7f) else subtleBorder),
+                ) {
+                    Row(
+                        Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            if (activeCnt > 0) Icons.Filled.NotificationsActive else Icons.Outlined.NotificationsNone,
+                            null,
+                            Modifier.size(16.dp),
+                            tint = if (activeCnt > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            if (activeCnt > 0) "${tl("Alertas")} ($activeCnt)" else tl("Alertas"),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
+                }
+                if (d != null) {
+                    Surface(
+                        onClick = { showIndicesDialog = true },
+                        shape = CircleShape,
+                        color = cardBg,
+                        border = BorderStroke(1.dp, subtleBorder),
+                        modifier = Modifier.size(38.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Outlined.Search, tl("Pesquisar ativo"), Modifier.size(19.dp))
                         }
                     }
                 }
             }
+        }
+        PullToRefreshBox(isRefreshing = state.loading && d != null, onRefresh = { state.load() }, modifier = Modifier.weight(1f).fillMaxWidth()) {
+            LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(bottom = 24.dp)) {
 
-            // 1. Termômetro de Moedas (separado das Bolsas, com Comercial/Turismo/Compra/Venda)
-            item(key = "currency_thermometer") {
-                CurrencyThermometerCard(
-                    fallbackUsd = d?.quotes?.firstOrNull { it.symbol == "USD" },
-                    onCreateAlert = { sym, name, valCur -> openAlertFor(sym, name, valCur) },
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                )
-            }
-
-            // 1.2. Seletor de Perfil de Mercado: Tradicional | Cripto 24h | Híbrido
+            // 1. Seletor de Perfil de Mercado dentro de Finanças: Clássico | Cripto 24h | Híbrido (padrão Híbrido)
             item(key = "finance_mode_selector") {
                 val subtleB = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
                 Surface(
@@ -363,7 +366,7 @@ fun FinanceScreen(state: FinanceState, onOpen: (Article) -> Unit, listState: Laz
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
                 ) {
                     Row(Modifier.fillMaxWidth().padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        listOf("traditional" to "Tradicional", "crypto" to "Cripto 24h", "hybrid" to "Híbrido").forEach { (key, lbl) ->
+                        listOf("traditional" to "Clássico", "crypto" to "Cripto 24h", "hybrid" to "Híbrido").forEach { (key, lbl) ->
                             val sel = finMode == key
                             Surface(
                                 onClick = { Store.setFinanceMode(key) },
@@ -384,6 +387,15 @@ fun FinanceScreen(state: FinanceState, onOpen: (Article) -> Unit, listState: Laz
                         }
                     }
                 }
+            }
+
+            // 1.2. Termômetro de Moedas (separado das Bolsas, com Comercial/Turismo/Compra/Venda)
+            item(key = "currency_thermometer") {
+                CurrencyThermometerCard(
+                    fallbackUsd = d?.quotes?.firstOrNull { it.symbol == "USD" },
+                    onCreateAlert = { sym, name, valCur -> openAlertFor(sym, name, valCur) },
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                )
             }
 
             // 1.5. Economia & Humor (Selic, CDI, IPCA + Medo & Ganância Cripto)
@@ -478,7 +490,7 @@ fun FinanceScreen(state: FinanceState, onOpen: (Article) -> Unit, listState: Laz
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
                                 Text(
-                                    if (isProUser) "Ágio cripto agora: ${diffSign}R$ $diffFmt (Binance negocia 24h)"
+                                    if (isProUser || !Store.proConfig.value.proUsdtComparator) "Ágio cripto agora: ${diffSign}R$ $diffFmt (Binance negocia 24h)"
                                     else "Assinantes Pro/VIP veem o cálculo de ágio cripto em tempo real e bolsas ilimitadas.",
                                     fontSize = 11.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -489,6 +501,20 @@ fun FinanceScreen(state: FinanceState, onOpen: (Article) -> Unit, listState: Laz
                         }
                     }
                 }
+            }
+
+            // 1.8. Minha Carteira (100% local no aparelho) com alternância BRL <-> USD e aporte rápido
+            item(key = "my_wallet_card") {
+                val usdRate = usdHistQuick?.value?.takeIf { it > 0.0 }
+                    ?: d?.quotes?.firstOrNull { it.symbol == "USD" }?.value?.takeIf { it > 0.0 }
+                    ?: 5.70
+                MyWalletCard(
+                    quotes = d?.quotes.orEmpty(),
+                    movers = d?.movers.orEmpty(),
+                    usdRate = usdRate,
+                    usdtRate = usdtHist?.value?.takeIf { it > 0.0 } ?: usdRate,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                )
             }
 
             // 2. Carrossel deslizável de Bolsas (B3 · Ibovespa, Nasdaq, S&P 500, Dow, Euro Stoxx, Nikkei)
@@ -515,6 +541,7 @@ fun FinanceScreen(state: FinanceState, onOpen: (Article) -> Unit, listState: Laz
             if (d == null && state.error != null) {
                 item(key = "e") { MessageState("Não deu para carregar", state.error ?: "", onRetry = { state.load() }) }
             }
+        }
         }
     }
 }
@@ -1472,4 +1499,354 @@ private fun PriceAlertDialog(
             TextButton(onClick = onDismiss) { Text(tl("Cancelar")) }
         },
     )
+}
+
+
+// ---------------------------------------------------------------- v0.50 — Minha Carteira (BRL <-> USD + Aporte rápido)
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun MyWalletCard(
+    quotes: List<Quote>,
+    movers: List<Mover>,
+    usdRate: Double,
+    usdtRate: Double,
+    modifier: Modifier = Modifier,
+) {
+    val colors = LocalNewsColors.current
+    val subtleB = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+    val assets = Store.walletAssets
+    val curMode = Store.walletCurrency.value // "BRL" | "USD"
+    val isProUser = Store.isPro.value
+    val freeLimit = Store.proConfig.value.freeMaxWalletAssets
+    var showAddDialog by remember { mutableStateOf(false) }
+    var topUpTarget by remember { mutableStateOf<WalletAsset?>(null) }
+    var limitNotice by remember { mutableStateOf("") }
+
+    // Mapa ao vivo de preços em BRL (cotações + movers + USD/USDT)
+    fun livePriceBrl(symbol: String, fallback: Double): Double {
+        val sym = symbol.uppercase()
+        if (sym == "BRL") return 1.0
+        if (sym == "USD") return usdRate
+        if (sym == "USDT" || sym == "USDC") return usdtRate
+        quotes.firstOrNull { it.symbol.equals(sym, true) && it.value > 0.0 }?.let { return it.value }
+        movers.firstOrNull { it.symbol.equals(sym, true) && it.value > 0.0 }?.let { return it.value }
+        return fallback.takeIf { it > 0.0 } ?: 0.0
+    }
+
+    fun fmtMoney(brlVal: Double): String {
+        val br = Locale("pt", "BR")
+        return if (curMode == "USD") {
+            val usd = if (usdRate > 0.0) brlVal / usdRate else 0.0
+            "US$ " + String.format(br, "%,.2f", usd)
+        } else {
+            "R$ " + String.format(br, "%,.2f", brlVal)
+        }
+    }
+
+    fun fmtQty(q: Double): String {
+        val br = Locale("pt", "BR")
+        return when {
+            q >= 100.0 -> String.format(br, "%,.2f", q).trimEnd('0').trimEnd(',')
+            q >= 1.0 -> String.format(br, "%,.4f", q).trimEnd('0').trimEnd(',')
+            else -> String.format(br, "%.6f", q).trimEnd('0').trimEnd(',')
+        }
+    }
+
+    val totalBrl = assets.sumOf { a -> a.quantity * livePriceBrl(a.symbol, a.fallbackPriceBrl) }
+
+    // Diálogo "+ Aportar" rápido em um ativo já existente (por quantidade, R$ ou US$)
+    topUpTarget?.let { target ->
+        var inputMode by remember(target.symbol) { mutableStateOf("BRL") } // "BRL" | "USD" | "QTY"
+        var amountStr by remember(target.symbol) { mutableStateOf("") }
+        var isWithdraw by remember(target.symbol) { mutableStateOf(false) }
+        val unitBrl = livePriceBrl(target.symbol, target.fallbackPriceBrl)
+        AlertDialog(
+            onDismissRequest = { topUpTarget = null },
+            title = { Text("${if (isWithdraw) "Retirar de" else "Aportar em"} ${target.symbol}") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "Saldo atual: ${fmtQty(target.quantity)} ${target.symbol} (${fmtMoney(target.quantity * unitBrl)})",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FilterChip(selected = !isWithdraw, onClick = { isWithdraw = false }, label = { Text("+ Aportar") }, shape = RoundedCornerShape(50))
+                        FilterChip(selected = isWithdraw, onClick = { isWithdraw = true }, label = { Text("- Retirar") }, shape = RoundedCornerShape(50))
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("BRL" to "Em R$", "USD" to "Em US$", "QTY" to "Unidades").forEach { (k, lbl) ->
+                            FilterChip(selected = inputMode == k, onClick = { inputMode = k }, label = { Text(lbl, fontSize = 11.sp) }, shape = RoundedCornerShape(50))
+                        }
+                    }
+                    OutlinedTextField(
+                        value = amountStr,
+                        onValueChange = { amountStr = it.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' } },
+                        label = { Text(when (inputMode) { "BRL" -> "Valor em Reais (R$)"; "USD" -> "Valor em Dólares (US$)"; else -> "Quantidade de ${target.symbol}" }) },
+                        placeholder = { Text(if (inputMode == "QTY") "Ex: 0.01" else "Ex: 500") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val raw = amountStr.replace(',', '.').toDoubleOrNull() ?: 0.0
+                        if (raw > 0.0) {
+                            val qtyDelta = when (inputMode) {
+                                "BRL" -> if (unitBrl > 0.0) raw / unitBrl else raw
+                                "USD" -> if (unitBrl > 0.0) (raw * usdRate) / unitBrl else raw
+                                else -> raw
+                            }
+                            Store.addOrTopUpWalletAsset(
+                                symbol = target.symbol,
+                                name = target.name,
+                                deltaQty = if (isWithdraw) -qtyDelta else qtyDelta,
+                                fallbackPriceBrl = unitBrl,
+                            )
+                            topUpTarget = null
+                        }
+                    },
+                ) { Text("Confirmar", fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { topUpTarget = null }) { Text("Cancelar") }
+            },
+        )
+    }
+
+    // Diálogo "+ Adicionar ativo"
+    if (showAddDialog) {
+        var sym by remember { mutableStateOf("BTC") }
+        var name by remember { mutableStateOf("Bitcoin") }
+        var inputMode by remember { mutableStateOf("BRL") } // "BRL" | "USD" | "QTY"
+        var amountStr by remember { mutableStateOf("") }
+        var unitPriceStr by remember { mutableStateOf("") }
+        val presets = remember {
+            listOf(
+                "BTC" to "Bitcoin",
+                "USDT" to "Tether USD",
+                "USD" to "Dólar",
+                "ETH" to "Ethereum",
+                "SOL" to "Solana",
+                "EUR" to "Euro",
+                "PETR4" to "Petrobras",
+                "VALE3" to "Vale",
+                "MXRF11" to "Maxi Renda FII",
+            )
+        }
+        val detectedPrice = livePriceBrl(sym, unitPriceStr.replace(',', '.').toDoubleOrNull() ?: 0.0)
+        AlertDialog(
+            onDismissRequest = { showAddDialog = false },
+            title = { Text("Adicionar à Carteira") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Escolha um ativo ou digite o código:", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        presets.forEach { (ps, pn) ->
+                            FilterChip(
+                                selected = sym.equals(ps, true),
+                                onClick = { sym = ps; name = pn },
+                                label = { Text(ps, fontSize = 11.sp) },
+                                shape = RoundedCornerShape(50),
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = sym,
+                        onValueChange = { sym = it.uppercase().take(10); name = sym },
+                        label = { Text("Código do ativo") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("BRL" to "Em R$", "USD" to "Em US$", "QTY" to "Unidades").forEach { (k, lbl) ->
+                            FilterChip(selected = inputMode == k, onClick = { inputMode = k }, label = { Text(lbl, fontSize = 11.sp) }, shape = RoundedCornerShape(50))
+                        }
+                    }
+                    OutlinedTextField(
+                        value = amountStr,
+                        onValueChange = { amountStr = it.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' } },
+                        label = { Text(when (inputMode) { "BRL" -> "Quanto você tem em R$"; "USD" -> "Quanto você tem em US$"; else -> "Quantidade" }) },
+                        placeholder = { Text(if (inputMode == "QTY") "Ex: 0.05" else "Ex: 1000") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (detectedPrice <= 0.0) {
+                        OutlinedTextField(
+                            value = unitPriceStr,
+                            onValueChange = { unitPriceStr = it.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' } },
+                            label = { Text("Preço unitário estimado em R$") },
+                            placeholder = { Text("Ex: 38.50") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    } else {
+                        Text(
+                            "Cotação atual: R$ ${String.format(Locale("pt", "BR"), "%,.2f", detectedPrice)}",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val raw = amountStr.replace(',', '.').toDoubleOrNull() ?: 0.0
+                        val unitBrl = detectedPrice.takeIf { it > 0.0 } ?: (unitPriceStr.replace(',', '.').toDoubleOrNull() ?: 1.0)
+                        if (sym.isNotBlank() && raw > 0.0) {
+                            val qty = when (inputMode) {
+                                "BRL" -> if (unitBrl > 0.0) raw / unitBrl else raw
+                                "USD" -> if (unitBrl > 0.0) (raw * usdRate) / unitBrl else raw
+                                else -> raw
+                            }
+                            Store.addOrTopUpWalletAsset(sym, name, qty, unitBrl)
+                            showAddDialog = false
+                            limitNotice = ""
+                        }
+                    },
+                ) { Text("Salvar", fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAddDialog = false }) { Text("Cancelar") }
+            },
+        )
+    }
+
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = colors.card,
+        border = BorderStroke(1.dp, subtleB),
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(Icons.Outlined.AccountBalanceWallet, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+                    Text("Minha Carteira", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                }
+                // Alternância rápida R$ BRL <-> US$ USD
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                    border = BorderStroke(1.dp, subtleB),
+                ) {
+                    Row(Modifier.padding(2.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                        listOf("BRL" to "R$", "USD" to "US$").forEach { (k, lbl) ->
+                            val sel = curMode == k
+                            Surface(
+                                onClick = { Store.setWalletCurrency(k) },
+                                shape = RoundedCornerShape(50),
+                                color = if (sel) MaterialTheme.colorScheme.primary else Color.Transparent,
+                            ) {
+                                Text(
+                                    lbl,
+                                    fontSize = 11.sp,
+                                    fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (sel) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                Icon(Icons.Outlined.Lock, null, Modifier.size(12.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    "Salvo só no aparelho · 1 US$ = R$ ${String.format(Locale("pt", "BR"), "%.2f", usdRate)}",
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            if (assets.isEmpty()) {
+                Text(
+                    "Adicione seus ativos (Bitcoin, Dólar, USDT, ações) para ver seu total em Reais e em Dólar na hora.",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                        Text("Patrimônio estimado (${if (curMode == "USD") "em Dólar" else "em Reais"})", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(fmtMoney(totalBrl), fontSize = 22.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                        val altText = if (curMode == "USD") "≈ R$ ${String.format(Locale("pt", "BR"), "%,.2f", totalBrl)}"
+                        else "≈ US$ ${String.format(Locale("pt", "BR"), "%,.2f", if (usdRate > 0.0) totalBrl / usdRate else 0.0)}"
+                        Text(altText, fontSize = 11.sp, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Medium)
+                    }
+                }
+
+                assets.forEach { a ->
+                    val unitBrl = livePriceBrl(a.symbol, a.fallbackPriceBrl)
+                    val posBrl = a.quantity * unitBrl
+                    Row(
+                        Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("${a.symbol} · ${fmtQty(a.quantity)}", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
+                            Text(fmtMoney(posBrl), fontSize = 12.sp, color = colors.up, fontWeight = FontWeight.Medium)
+                        }
+                        Surface(
+                            onClick = { topUpTarget = a },
+                            shape = RoundedCornerShape(50),
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                        ) {
+                            Text(
+                                "+ Aportar",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            )
+                        }
+                        IconButton(onClick = { Store.removeWalletAsset(a.symbol) }, modifier = Modifier.size(28.dp)) {
+                            Icon(Icons.Filled.Delete, "Remover", Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            }
+
+            if (limitNotice.isNotBlank()) {
+                Text(limitNotice, fontSize = 11.sp, color = MaterialTheme.colorScheme.primary)
+            }
+
+            Surface(
+                onClick = {
+                    if (!isProUser && assets.size >= freeLimit) {
+                        limitNotice = "No plano Gratuito você acompanha até $freeLimit ativos na Carteira. Assine Pro ★ para carteira ilimitada."
+                    } else {
+                        limitNotice = ""
+                        showAddDialog = true
+                    }
+                },
+                shape = RoundedCornerShape(50),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                border = BorderStroke(1.dp, subtleB),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(Modifier.padding(vertical = 9.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Filled.Add, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        if (!isProUser) "Adicionar ativo (${assets.size}/$freeLimit grátis)" else "Adicionar ativo na carteira",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+            }
+        }
+    }
 }

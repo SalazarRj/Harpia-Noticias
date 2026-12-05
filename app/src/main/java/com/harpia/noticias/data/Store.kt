@@ -51,6 +51,13 @@ data class CopilotArchiveItem(
 )
 
 /** Preferências locais: servidor, salvos, tópicos, moedas, alertas e times favoritos. */
+data class WalletAsset(
+    val symbol: String,
+    val name: String,
+    val quantity: Double,
+    val fallbackPriceBrl: Double = 0.0,
+)
+
 object Store {
     private lateinit var prefs: SharedPreferences
 
@@ -208,8 +215,17 @@ object Store {
     /** v0.49 — Preferências do Widget Conversor Rápido (Pro/VIP). */
     val widgetConverterSymbol = mutableStateOf("USD")
     val widgetConverterAmount = mutableStateOf(100)
-    /** v0.49 — Perfil de mercado na aba Finanças: traditional | crypto | hybrid. */
+    /** v0.49 — Perfil de mercado na aba Finanças: traditional | crypto | hybrid (default hybrid). */
     val financeMode = mutableStateOf("hybrid")
+    /** v0.50 — Minha Carteira (100% local) com alternância BRL <-> USD e aporte rápido. */
+    val walletAssets = mutableStateListOf<WalletAsset>()
+    val walletCurrency = mutableStateOf("BRL") // "BRL" | "USD"
+    /** v0.50 — Personalização do Estúdio de Widgets (tema, fonte, categoria de notícias). */
+    val widgetStyle = mutableStateOf("dark") // "dark" | "glass" | "light"
+    val widgetFontSize = mutableStateOf("M") // "S" | "M" | "L"
+    val widgetNewsTopic = mutableStateOf("all")
+    /** v0.50 — Contador diário local do Copiloto (sincronizado com o Worker). */
+    val copilotUsedToday = mutableStateOf(0)
 
     fun init(context: Context) {
         if (::prefs.isInitialized) return
@@ -240,6 +256,24 @@ object Store {
         widgetConverterAmount.value = prefs.getInt("widget_conv_amt", 100).coerceAtLeast(1)
         val savedFinMode = prefs.getString("finance_mode", "hybrid").orEmpty()
         financeMode.value = if (savedFinMode in listOf("traditional", "crypto", "hybrid")) savedFinMode else "hybrid"
+        walletCurrency.value = if (prefs.getString("wallet_currency", "BRL") == "USD") "USD" else "BRL"
+        widgetStyle.value = prefs.getString("widget_style", "dark").orEmpty().takeIf { it in listOf("dark", "glass", "light") } ?: "dark"
+        widgetFontSize.value = prefs.getString("widget_font_size", "M").orEmpty().takeIf { it in listOf("S", "M", "L") } ?: "M"
+        widgetNewsTopic.value = prefs.getString("widget_news_topic", "all").orEmpty().ifBlank { "all" }
+        val todayTag = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
+        copilotUsedToday.value = if (prefs.getString("copilot_day_tag", "") == todayTag) prefs.getInt("copilot_used_today", 0) else 0
+        walletAssets.clear()
+        runCatching {
+            val wArr = JSONArray(prefs.getString("wallet_assets", "[]"))
+            for (i in 0 until wArr.length()) {
+                val o = wArr.getJSONObject(i)
+                val sym = o.optString("symbol").trim().uppercase()
+                val qty = o.optDouble("quantity", 0.0)
+                if (sym.isNotBlank() && qty > 0.0) {
+                    walletAssets.add(WalletAsset(sym, o.optString("name", sym), qty, o.optDouble("fallback_brl", 0.0)))
+                }
+            }
+        }
         copilotDismissedIds.value = prefs.getStringSet("copilot_dismissed", emptySet())?.toSet().orEmpty()
         copilotArchivedItems.clear()
         runCatching {
@@ -547,6 +581,90 @@ object Store {
         val norm = if (mode in listOf("traditional", "crypto", "hybrid")) mode else "hybrid"
         financeMode.value = norm
         prefs.edit().putString("finance_mode", norm).apply()
+    }
+
+    fun setWalletCurrency(cur: String) {
+        val norm = if (cur.equals("USD", ignoreCase = true)) "USD" else "BRL"
+        walletCurrency.value = norm
+        prefs.edit().putString("wallet_currency", norm).apply()
+    }
+
+    private fun persistWallet() {
+        val arr = JSONArray()
+        walletAssets.forEach { w ->
+            arr.put(
+                JSONObject()
+                    .put("symbol", w.symbol)
+                    .put("name", w.name)
+                    .put("quantity", w.quantity)
+                    .put("fallback_brl", w.fallbackPriceBrl)
+            )
+        }
+        prefs.edit().putString("wallet_assets", arr.toString()).apply()
+    }
+
+    fun addOrTopUpWalletAsset(symbol: String, name: String, deltaQty: Double, fallbackPriceBrl: Double = 0.0) {
+        val sym = symbol.trim().uppercase()
+        if (sym.isBlank() || deltaQty == 0.0) return
+        val idx = walletAssets.indexOfFirst { it.symbol.equals(sym, ignoreCase = true) }
+        if (idx >= 0) {
+            val cur = walletAssets[idx]
+            val nextQty = (cur.quantity + deltaQty).coerceAtLeast(0.0)
+            if (nextQty <= 0.0000001) {
+                walletAssets.removeAt(idx)
+            } else {
+                walletAssets[idx] = cur.copy(
+                    quantity = nextQty,
+                    fallbackPriceBrl = if (fallbackPriceBrl > 0.0) fallbackPriceBrl else cur.fallbackPriceBrl,
+                )
+            }
+        } else if (deltaQty > 0.0) {
+            walletAssets.add(WalletAsset(sym, name.ifBlank { sym }, deltaQty, fallbackPriceBrl))
+        }
+        persistWallet()
+    }
+
+    fun removeWalletAsset(symbol: String) {
+        val idx = walletAssets.indexOfFirst { it.symbol.equals(symbol, ignoreCase = true) }
+        if (idx >= 0) {
+            walletAssets.removeAt(idx)
+            persistWallet()
+        }
+    }
+
+    fun setWidgetStyle(style: String) {
+        val norm = if (style in listOf("dark", "glass", "light")) style else "dark"
+        widgetStyle.value = norm
+        prefs.edit().putString("widget_style", norm).apply()
+    }
+
+    fun setWidgetFontSize(size: String) {
+        val norm = if (size in listOf("S", "M", "L")) size else "M"
+        widgetFontSize.value = norm
+        prefs.edit().putString("widget_font_size", norm).apply()
+    }
+
+    fun setWidgetNewsTopic(topic: String) {
+        val norm = topic.trim().lowercase().ifBlank { "all" }
+        widgetNewsTopic.value = norm
+        prefs.edit().putString("widget_news_topic", norm).apply()
+    }
+
+    fun copilotDailyLimit(): Int {
+        val cfg = proConfig.value
+        return when {
+            isVip() -> cfg.vipCopilotDaily
+            isPro.value -> cfg.proCopilotDaily
+            else -> cfg.freeCopilotDaily
+        }
+    }
+
+    fun syncCopilotQuota(used: Int) {
+        val todayTag = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
+        copilotUsedToday.value = used.coerceAtLeast(0)
+        if (::prefs.isInitialized) {
+            prefs.edit().putString("copilot_day_tag", todayTag).putInt("copilot_used_today", copilotUsedToday.value).apply()
+        }
     }
 
     /** v0.46 — Acumula cliques em recursos localmente (enviado em lote 1x por sessão no pingDevice). */

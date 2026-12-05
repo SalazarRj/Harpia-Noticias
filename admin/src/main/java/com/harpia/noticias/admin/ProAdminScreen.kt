@@ -519,16 +519,139 @@ fun ProAdminScreen(snack: (String) -> Unit) {
                             modifier = Modifier.weight(1f),
                         )
                     }
+                    Spacer(Modifier.height(10.dp))
+                    Text("Finanças, Carteira e Copiloto (v0.50)", fontSize = 12.sp, color = AdminColors.muted, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(6.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = cfg.freeMaxExchanges.toString(),
+                            onValueChange = { v -> cfg = cfg.copy(freeMaxExchanges = v.filter { it.isDigit() }.toIntOrNull() ?: 2) },
+                            label = { Text("Bolsas grátis") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                        OutlinedTextField(
+                            value = cfg.freeMaxWalletAssets.toString(),
+                            onValueChange = { v -> cfg = cfg.copy(freeMaxWalletAssets = v.filter { it.isDigit() }.toIntOrNull() ?: 2) },
+                            label = { Text("Carteira grátis") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text("Cota diária do Copiloto Harpia (perguntas/dia)", fontSize = 12.sp, color = AdminColors.muted)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = cfg.freeCopilotDaily.toString(),
+                            onValueChange = { v -> cfg = cfg.copy(freeCopilotDaily = v.filter { it.isDigit() }.toIntOrNull() ?: 0) },
+                            label = { Text("Grátis") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                        OutlinedTextField(
+                            value = cfg.proCopilotDaily.toString(),
+                            onValueChange = { v -> cfg = cfg.copy(proCopilotDaily = v.filter { it.isDigit() }.toIntOrNull() ?: 0) },
+                            label = { Text("Pro ★") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                        OutlinedTextField(
+                            value = cfg.vipCopilotDaily.toString(),
+                            onValueChange = { v -> cfg = cfg.copy(vipCopilotDaily = v.filter { it.isDigit() }.toIntOrNull() ?: 1) },
+                            label = { Text("VIP ★") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Comparador Dólar × USDT só Pro/VIP", Modifier.weight(1f), fontSize = 13.sp)
+                        Switch(checked = cfg.proUsdtComparator, onCheckedChange = { cfg = cfg.copy(proUsdtComparator = it) })
+                    }
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Temas de Widgets só Pro/VIP", Modifier.weight(1f), fontSize = 13.sp)
+                        Switch(checked = cfg.proWidgetThemes, onCheckedChange = { cfg = cfg.copy(proWidgetThemes = it) })
+                    }
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Voz Natural Premium ativa no VIP ★", Modifier.weight(1f), fontSize = 13.sp)
+                        Switch(checked = cfg.vipNaturalVoice, onCheckedChange = { cfg = cfg.copy(vipNaturalVoice = it) })
+                    }
+                }
+            }
+            item {
+                Panel(borderColor = AdminColors.gold.copy(alpha = 0.55f)) {
+                    Text("Plano VIP ★ (Inclui 100% do Pro) & Benefícios Extras", style = MaterialTheme.typography.titleMedium, color = AdminColors.gold)
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = cfg.vipMonthlyPriceLabel,
+                            onValueChange = { cfg = cfg.copy(vipMonthlyPriceLabel = it) },
+                            label = { Text("VIP Mensal") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                        OutlinedTextField(
+                            value = cfg.vipAnnualPriceLabel,
+                            onValueChange = { cfg = cfg.copy(vipAnnualPriceLabel = it) },
+                            label = { Text("VIP Anual") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                        OutlinedTextField(
+                            value = cfg.vipAnnualMonthlyEquiv,
+                            onValueChange = { cfg = cfg.copy(vipAnnualMonthlyEquiv = it) },
+                            label = { Text("VIP /mês") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = cfg.vipMonthlyProductId,
+                            onValueChange = { cfg = cfg.copy(vipMonthlyProductId = it) },
+                            label = { Text("SKU VIP Mensal") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                        OutlinedTextField(
+                            value = cfg.vipAnnualProductId,
+                            onValueChange = { cfg = cfg.copy(vipAnnualProductId = it) },
+                            label = { Text("SKU VIP Anual") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = cfg.proExtraBenefits,
+                        onValueChange = { cfg = cfg.copy(proExtraBenefits = it) },
+                        label = { Text("Benefícios extras do Pro (1 por linha)") },
+                        placeholder = { Text("Ex.: Relatórios semanais de mercado") },
+                        minLines = 2,
+                        maxLines = 4,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = cfg.vipExtraBenefits,
+                        onValueChange = { cfg = cfg.copy(vipExtraBenefits = it) },
+                        label = { Text("Benefícios extras do VIP (1 por linha)") },
+                        placeholder = { Text("Ex.: Voz natural no resumo diário") },
+                        minLines = 2,
+                        maxLines = 4,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                     Spacer(Modifier.height(14.dp))
                     Button(
                         onClick = {
                             scope.launch {
-                                runCatching { AdminApi.saveProConfig(cfg); snack("Planos e benefícios salvos no Worker!") }
+                                runCatching { AdminApi.saveProConfig(cfg); snack("Tabela de planos e limites salva no Worker!") }
                                     .onFailure { snack("Erro: ${it.message}") }
                             }
                         },
                         modifier = Modifier.fillMaxWidth().height(50.dp),
-                    ) { Text("Salvar no Worker", fontWeight = FontWeight.Bold) }
+                    ) { Text("Salvar Tabela de Planos no Worker", fontWeight = FontWeight.Bold) }
                 }
             }
         }

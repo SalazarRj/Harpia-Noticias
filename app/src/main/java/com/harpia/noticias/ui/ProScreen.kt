@@ -266,19 +266,50 @@ fun ProScreen(onBack: () -> Unit) {
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                            val extraProLines = cfg.proExtraBenefits.lines().map { it.trim() }.filter { it.isNotBlank() }
                             val benefits = listOf(
+                                "Todas as 10 bolsas e mercados sem limite (grátis: ${cfg.freeMaxExchanges})",
+                                "Minha Carteira BRL/USD ilimitada com aporte rápido (grátis: ${cfg.freeMaxWalletAssets} ativos)",
+                                "Comparador Dólar Comercial × USDT Binance 24h com ágio ao vivo",
+                                "Harpia Copiloto: ${cfg.proCopilotDaily} perguntas/dia (grátis: ${cfg.freeCopilotDaily}/dia)",
+                                "Estúdio de Widgets completo com temas Vidro/Claro e 3 widgets Pro",
                                 "Acompanhe até 5 jogos ao vivo com alerta de gol (grátis: ${cfg.freeMaxLiveFollow})",
-                                "Harpia em 5 minutos completo, todas as manchetes e seus times (grátis: versão curta)",
-                                "Bolões ilimitados com os amigos (grátis: ${cfg.freeMaxPools})",
-                                "Boletins matinais exclusivos + resumo diário por e-mail",
-                                "Alertas ilimitados de compra e venda (grátis: ${cfg.freeMaxAlerts})",
-                                "Times favoritos ilimitados em Esportes (grátis: ${cfg.freeMaxTeams})",
-                                "Leitura offline ilimitada nos Salvos (grátis: ${cfg.freeMaxOffline})",
-                            )
+                                "Alertas ilimitados de preço e compra/venda (grátis: ${cfg.freeMaxAlerts})",
+                                "Harpia em 5 minutos completo, bolões, times e leitura offline ilimitados",
+                            ) + extraProLines
                             benefits.forEach { b ->
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Icon(Icons.Filled.CheckCircle, null, Modifier.size(17.dp), tint = LocalNewsColors.current.up)
                                     Text(b, style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            val extraVipLines = cfg.vipExtraBenefits.lines().map { it.trim() }.filter { it.isNotBlank() }
+                            val vipBenefits = buildList {
+                                add("Inclui 100% dos recursos do Pro ★")
+                                add("Harpia Copiloto VIP: até ${cfg.vipCopilotDaily} perguntas/dia + alertas proativos")
+                                add("Widget Radar Copiloto VIP ★ exclusivo na tela inicial")
+                                if (cfg.vipNaturalVoice) add("Voz Natural premium no resumo diário")
+                                addAll(extraVipLines)
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.08f),
+                                border = BorderStroke(1.dp, Color(0xFF38BDF8).copy(alpha = 0.65f)),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                        Text("Plano VIP ★ · Mais completo", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = Color(0xFF38BDF8))
+                                        Text("${cfg.vipMonthlyPriceLabel}/mês", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                                    }
+                                    Text("Anual: ${cfg.vipAnnualMonthlyEquiv}/mês (${cfg.vipAnnualPriceLabel}/ano)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    vipBenefits.forEach { vb ->
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                                            Icon(Icons.Filled.CheckCircle, null, Modifier.size(15.dp), tint = Color(0xFF38BDF8))
+                                            Text(vb, style = MaterialTheme.typography.bodySmall)
+                                        }
+                                    }
                                 }
                             }
 

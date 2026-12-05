@@ -4,7 +4,7 @@
 
 import { parseFeed } from "./rss.js";
 
-const VERSION = "0.49";
+const VERSION = "0.50";
 const CATEGORIES = ["Brasil", "Economia", "Mercados", "Futebol", "F1", "Esportes", "Mundo", "Tecnologia", "Novelas & TV", "Cinema", "Entretenimento", "Games", "Ciência & Saúde", "Carros", "Música", "Astronomia", "Viagens", "Gastronomia", "Agro", "Carreira", "Geral"];
 const SPORT_CATEGORIES = ["Futebol", "F1", "Esportes"];
 const FINANCE_CATEGORIES = ["Economia", "Mercados"];
@@ -3121,6 +3121,22 @@ const DEFAULT_PRO_CONFIG = {
   free_max_live_follow: 1,
   free_max_pools: 2,
   free_audio_paragraphs: 4,
+  // v0.50 — Tabela dinâmica de planos (Gratuito / Pro / VIP), limites e flags
+  vip_monthly_product_id: "harpia_vip_mensal",
+  vip_annual_product_id: "harpia_vip_anual",
+  vip_monthly_price_label: "R$ 19,90",
+  vip_annual_price_label: "R$ 179,90",
+  vip_annual_monthly_equiv: "R$ 14,99",
+  free_max_exchanges: 2,
+  free_max_wallet_assets: 2,
+  free_copilot_daily: 3,
+  pro_copilot_daily: 15,
+  vip_copilot_daily: 50,
+  pro_usdt_comparator: true,
+  pro_widget_themes: true,
+  vip_natural_voice: false,
+  pro_extra_benefits: "",
+  vip_extra_benefits: "",
 };
 
 async function getProConfig(env) {
@@ -3599,6 +3615,22 @@ async function handleProAdmin(env, request, path) {
       free_max_live_follow: Math.max(1, Math.min(5, Number(b.free_max_live_follow ?? cur.free_max_live_follow))),
       free_max_pools: Math.max(1, Math.min(50, Number(b.free_max_pools ?? cur.free_max_pools))),
       free_audio_paragraphs: Math.max(2, Math.min(20, Number(b.free_audio_paragraphs ?? cur.free_audio_paragraphs))),
+      // v0.50 — Tabela de Planos, Limites e Recursos
+      vip_monthly_product_id: String(b.vip_monthly_product_id ?? cur.vip_monthly_product_id ?? "harpia_vip_mensal").trim() || "harpia_vip_mensal",
+      vip_annual_product_id: String(b.vip_annual_product_id ?? cur.vip_annual_product_id ?? "harpia_vip_anual").trim() || "harpia_vip_anual",
+      vip_monthly_price_label: String(b.vip_monthly_price_label ?? cur.vip_monthly_price_label ?? "R$ 19,90").trim() || "R$ 19,90",
+      vip_annual_price_label: String(b.vip_annual_price_label ?? cur.vip_annual_price_label ?? "R$ 179,90").trim() || "R$ 179,90",
+      vip_annual_monthly_equiv: String(b.vip_annual_monthly_equiv ?? cur.vip_annual_monthly_equiv ?? "R$ 14,99").trim() || "R$ 14,99",
+      free_max_exchanges: Math.max(1, Math.min(10, Number(b.free_max_exchanges ?? cur.free_max_exchanges ?? 2))),
+      free_max_wallet_assets: Math.max(0, Math.min(50, Number(b.free_max_wallet_assets ?? cur.free_max_wallet_assets ?? 2))),
+      free_copilot_daily: Math.max(0, Math.min(50, Number(b.free_copilot_daily ?? cur.free_copilot_daily ?? 3))),
+      pro_copilot_daily: Math.max(0, Math.min(200, Number(b.pro_copilot_daily ?? cur.pro_copilot_daily ?? 15))),
+      vip_copilot_daily: Math.max(1, Math.min(500, Number(b.vip_copilot_daily ?? cur.vip_copilot_daily ?? 50))),
+      pro_usdt_comparator: Boolean(b.pro_usdt_comparator ?? cur.pro_usdt_comparator ?? true),
+      pro_widget_themes: Boolean(b.pro_widget_themes ?? cur.pro_widget_themes ?? true),
+      vip_natural_voice: Boolean(b.vip_natural_voice ?? cur.vip_natural_voice ?? false),
+      pro_extra_benefits: String(b.pro_extra_benefits ?? cur.pro_extra_benefits ?? "").trim().slice(0, 600),
+      vip_extra_benefits: String(b.vip_extra_benefits ?? cur.vip_extra_benefits ?? "").trim().slice(0, 600),
     };
     await kvSet(env, "pro:config", next);
     return json({ ok: true, config: next });
@@ -4668,18 +4700,23 @@ async function handleAdmin(env, request, url, path) {
 
 async function handleCopilotAsk(env, request) {
   await ensureProSchema(env);
+  const cfg = await getProConfig(env);
   const token = request.headers.get("X-Pro-Token") || "";
-  const check = await verifyProToken(env, token);
-  if (!check.valid || !check.subscriber) {
-    return err("Sessão inválida. Ative seu plano VIP para usar o Harpia Copiloto.", 401);
-  }
-  if (String(check.subscriber.plan || "").toLowerCase() !== "vip") {
-    return err("O Harpia Copiloto é exclusivo para assinantes VIP.", 403);
-  }
+  const check = token ? await verifyProToken(env, token) : { valid: false, subscriber: null };
 
   const b = await readBody(request);
   const prompt = String(b.prompt || "").trim().slice(0, 280);
   if (!prompt) return err("Digite uma pergunta para o Copiloto.", 400);
+
+  const rawPlan = (check.valid && check.subscriber) ? String(check.subscriber.plan || "pro").toLowerCase() : "free";
+  const planTier = rawPlan === "vip" ? "vip" : (rawPlan === "pro" ? "pro" : "free");
+  const dailyLimit = planTier === "vip"
+    ? Number(cfg.vip_copilot_daily ?? 50)
+    : (planTier === "pro" ? Number(cfg.pro_copilot_daily ?? 15) : Number(cfg.free_copilot_daily ?? 3));
+
+  const devId = String(b.device_id || "").trim().slice(0, 80);
+  const ipFallback = (request.headers.get("CF-Connecting-IP") || "anon").slice(0, 40);
+  const actorId = (check.valid && check.subscriber) ? `sub_${check.subscriber.id}` : `dev_${devId || ipFallback}`;
 
   const windowDays = [7, 15, 30, 90].includes(Number(b.window_days)) ? Number(b.window_days) : 30;
   const userName = String(b.user_name || "").trim().slice(0, 40);
@@ -4689,12 +4726,18 @@ async function handleCopilotAsk(env, request) {
   const lat = hasLat ? Number(b.lat) : null;
   const lon = hasLon ? Number(b.lon) : null;
 
-  // Limite diário generoso por assinante VIP (50 perguntas/dia) persistido em D1
+  // Limite diário dinâmico por plano (Gratuito / Pro / VIP) controlado pelo Admin
   const dayKey = new Date(now() - 3 * 3600e3).toISOString().slice(0, 10);
-  const rlKey = `copilot:rl:${check.subscriber.id}:${dayKey}`;
+  const rlKey = `copilot:rl:${actorId}:${dayKey}`;
   const rlRec = (await kvGet(env, rlKey))?.value || { count: 0 };
-  if ((rlRec.count || 0) >= 50) {
-    return err("Você atingiu o limite diário de 50 perguntas ao Copiloto. Volte amanhã!", 429);
+  const usedBefore = Number(rlRec.count || 0);
+  if (dailyLimit <= 0 || usedBefore >= dailyLimit) {
+    const upgradeHint = planTier === "free"
+      ? `Você usou suas ${dailyLimit} perguntas grátis de hoje no Copiloto. Assine Pro (${cfg.pro_copilot_daily ?? 15}/dia) ou VIP (${cfg.vip_copilot_daily ?? 50}/dia) para continuar agora!`
+      : (planTier === "pro"
+        ? `Você atingiu as ${dailyLimit} perguntas de hoje do plano Pro. Faça upgrade para o VIP (${cfg.vip_copilot_daily ?? 50}/dia) ou volte amanhã!`
+        : `Você atingiu o limite diário de ${dailyLimit} perguntas ao Copiloto. Volte amanhã!`);
+    return json({ ok: false, error: upgradeHint, quota_exceeded: true, plan_tier: planTier, daily_limit: dailyLimit, used_today: usedBefore, remaining_today: 0 }, 429);
   }
 
   // Detecta moeda/cripto citada na pergunta para puxar histórico real da janela (7d/15d/30d/90d)
@@ -4858,14 +4901,17 @@ async function handleCopilotAsk(env, request) {
       const out = await Promise.race([run, new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), 11000))]);
       const answer = String(out?.response || out?.result?.response || "").trim();
       if (answer) {
-        await kvSet(env, rlKey, { count: (rlRec.count || 0) + 1 }).catch(() => {});
-        return json({ ok: true, answer, mode: "ai" });
+        const usedAfter = usedBefore + 1;
+        await kvSet(env, rlKey, { count: usedAfter }).catch(() => {});
+        return json({ ok: true, answer, mode: "ai", plan_tier: planTier, daily_limit: dailyLimit, used_today: usedAfter, remaining_today: Math.max(0, dailyLimit - usedAfter) });
       }
     } catch (_) {
       // tenta próximo modelo da cadeia
     }
   }
-  return json({ ok: true, answer: buildSmartFallback(), mode: "live_data" });
+  const usedAfter = usedBefore + 1;
+  await kvSet(env, rlKey, { count: usedAfter }).catch(() => {});
+  return json({ ok: true, answer: buildSmartFallback(), mode: "live_data", plan_tier: planTier, daily_limit: dailyLimit, used_today: usedAfter, remaining_today: Math.max(0, dailyLimit - usedAfter) });
 }
 
 export default {
