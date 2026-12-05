@@ -55,12 +55,12 @@
         android:id="@+id/score_main"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="6dp"
+        android:layout_marginTop="5dp"
         android:ellipsize="end"
         android:maxLines="2"
         android:text="Escolha seu time no app"
         android:textColor="@color/widget_text_primary"
-        android:textSize="17sp"
+        android:textSize="15sp"
         android:textStyle="bold" />
 
     <TextView
@@ -72,7 +72,7 @@
         android:maxLines="1"
         android:text="Toque para abrir"
         android:textColor="@color/widget_text_secondary"
-        android:textSize="12sp" />
+        android:textSize="11sp" />
 
     <TextView
         android:id="@+id/score_news"
@@ -80,7 +80,7 @@
         android:layout_height="wrap_content"
         android:layout_marginTop="5dp"
         android:ellipsize="end"
-        android:maxLines="1"
+        android:maxLines="2"
         android:textColor="@color/widget_text_primary"
         android:textSize="11sp"
         android:visibility="gone" />

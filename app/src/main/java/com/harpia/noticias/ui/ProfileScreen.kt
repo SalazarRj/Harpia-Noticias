@@ -104,6 +104,7 @@ fun ProfileScreen(
     onJumpTab: (Int) -> Unit = {},
     onOpenSaved: () -> Unit = {},
     onOpenTutorial: () -> Unit = {},
+    onOpenWidgets: () -> Unit = {},
     onResetApp: () -> Unit = {},
 ) {
     val g = glassPalette()
@@ -436,22 +437,11 @@ fun ProfileScreen(
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             ProfileMenuRow(
                                 icon = Icons.Outlined.Widgets,
-                                title = tr("widget_home"),
-                                subtitle = tl("Clima, Dólar, IBOV e manchetes"),
+                                title = tl("Galeria de Widgets (8 modelos)"),
+                                subtitle = tl("Clima, Finanças, Conversor, Meu Time, Áudio e VIP ★"),
                                 onClick = {
                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                                        val mgr = AppWidgetManager.getInstance(context)
-                                        val provider = ComponentName(context, HarpiaWidgetProvider::class.java)
-                                        if (mgr.isRequestPinAppWidgetSupported) {
-                                            mgr.requestPinAppWidget(provider, null, null)
-                                            widgetMsg = "Confirme para fixar o widget na tela inicial."
-                                        } else {
-                                            widgetMsg = "Toque e segure na tela inicial > Widgets > Harpia Notícias."
-                                        }
-                                    } else {
-                                        widgetMsg = "Toque e segure na tela inicial > Widgets > Harpia Notícias."
-                                    }
+                                    onOpenWidgets()
                                 },
                             )
                             if (widgetMsg.isNotBlank()) {

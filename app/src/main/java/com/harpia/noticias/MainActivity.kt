@@ -93,6 +93,7 @@ import com.harpia.noticias.ui.NewsTheme
 import com.harpia.noticias.ui.ArticleReaderScreen
 import com.harpia.noticias.ui.ProScreen
 import com.harpia.noticias.ui.ProfileScreen
+import com.harpia.noticias.ui.WidgetGalleryScreen
 import com.harpia.noticias.ui.MatchDetailScreen
 import com.harpia.noticias.ui.WeatherDetailScreen
 import com.harpia.noticias.ui.openLink
@@ -217,6 +218,7 @@ private suspend fun resolveCurrentLocation(ctx: Context, forceFresh: Boolean): L
 
 private sealed interface AppRoute {
     data object Profile : AppRoute
+    data object WidgetGallery : AppRoute
     data object Pro : AppRoute
     data object Weather : AppRoute
     data object Audio : AppRoute
@@ -660,6 +662,13 @@ private fun NewsRoot(deepIntent: Intent?, onDeepIntentConsumed: () -> Unit) {
             )
             return
         }
+        is AppRoute.WidgetGallery -> {
+            WidgetGalleryScreen(
+                onBack = { popRoute() },
+                onPro = { pushRoute(AppRoute.Pro) },
+            )
+            return
+        }
         is AppRoute.Saved -> {
             Scaffold { pad ->
                 Box(Modifier.padding(pad)) {
@@ -683,6 +692,7 @@ private fun NewsRoot(deepIntent: Intent?, onDeepIntentConsumed: () -> Unit) {
                         },
                         onJumpTab = { targetTab -> selectTab(targetTab, fromProfile = true) },
                         onOpenSaved = { pushRoute(AppRoute.Saved) },
+                        onOpenWidgets = { pushRoute(AppRoute.WidgetGallery) },
                         onOpenTutorial = {
                             navStack.clear()
                             returnTabForProfile = null

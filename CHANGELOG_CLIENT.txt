@@ -1,0 +1,7 @@
+Novidades da versão 0.49:
+
+• Finanças em 3 modos (Tradicional, Cripto 24h e Híbrido): escolha acompanhar bolsas tradicionais, cripto 24h na Binance ou os dois juntos com comparador automático Dólar Comercial × USDT (com ágio em tempo real).
+• Mercado completo: mais de 30 ativos (USDT, USDC, BNB, XRP, ADA, DOGE, LINK, AVAX, DOT, LTC, Ouro, Petróleo Brent, Prata), 10 bolsas/exchanges (incluindo Binance Cripto 24h, IFIX Fundos Imobiliários, Commodities e FTSE 100) e painel Economia & Humor (Selic, CDI, IPCA e Medo & Ganância Cripto).
+• Galeria e Estúdio de Widgets: 8 modelos oficiais (Clima, Manchetes, Meu Time + Notícia, Finanças, Conversor Rápido, Player 5 min e Radar Copiloto VIP) com adição à tela inicial em 1 toque.
+• Leitor inteligente: barra de progresso, tempo de leitura, Resumo rápido em 3 pontos e posição exata do scroll preservada ao voltar.
+• Correções e melhorias de estabilidade.

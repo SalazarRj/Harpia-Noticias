@@ -222,6 +222,14 @@ data class FinanceData(
     val news: List<Article>,
 )
 
+data class MacroIndicators(
+    val selic: String,
+    val cdi: String,
+    val ipca: String,
+    val fearGreedVal: Int = 50,
+    val fearGreedLabel: String = "Neutro",
+)
+
 data class PushMsg(val id: Long, val title: String, val body: String, val topic: String, val link: String)
 
 data class PushResult(val latestId: Long, val items: List<PushMsg>)
@@ -944,6 +952,18 @@ object Api {
         brand = o.optString("brand"),
         color = o.optString("color", "#3F5878"),
     )
+
+    /** v0.49 — Indicadores macro do Brasil (Selic, CDI e IPCA 12m via Banco Central). */
+    suspend fun financeMacro(): MacroIndicators? = runCatching {
+        val j = get("/api/finance/macro")
+        MacroIndicators(
+            selic = j.optString("selic", "—"),
+            cdi = j.optString("cdi", "—"),
+            ipca = j.optString("ipca", "—"),
+            fearGreedVal = j.optInt("fear_greed_value", 50),
+            fearGreedLabel = j.optString("fear_greed_label", "Neutro"),
+        )
+    }.getOrNull()
 
     /** v0.42 — Harpia Copiloto Proativo (Exclusivo VIP): pergunta contextualizada ao Worker IA. */
     suspend fun copilotAsk(

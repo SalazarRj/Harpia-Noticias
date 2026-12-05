@@ -38,6 +38,7 @@ import androidx.compose.material.icons.outlined.HelpOutline
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.SportsSoccer
+import androidx.compose.material.icons.outlined.Widgets
 import androidx.compose.material.icons.outlined.TrendingUp
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -583,47 +584,63 @@ fun CopilotSheetDialog(
                                 shortLabel = "Clima",
                                 title = "1. Início e Radar de chuva",
                                 icon = Icons.Outlined.Cloud,
-                                body = "No topo da tela Início você vê a temperatura atual e pode salvar várias cidades. Toque no card do tempo para abrir o Radar de chuva ao vivo com projeção de até 60 minutos pelo vento.",
+                                body = "No topo da tela Início você acompanha a temperatura atual e pode salvar várias cidades. Toque no card do tempo para abrir o Radar de chuva ao vivo com projeção de até 60 minutos guiada pelo vento.",
                                 actionLabel = "Abrir Radar",
                                 onAction = { onDismiss(); onOpenWeather() },
                             ),
                             CopilotTutorialStep(
                                 shortLabel = "Áudio",
-                                title = "2. Harpia em 5 minutos",
+                                title = "2. Harpia em 5 minutos e Voz única",
                                 icon = Icons.Outlined.Headphones,
-                                body = "Toque em Harpia em 5 minutos para ouvir o resumo do dia sem sair do lugar. Você escolhe a voz do celular uma única vez (vale para o app inteiro), acelera até 2x e acompanha o texto destacado em tempo real.",
+                                body = "Ouça o resumo diário personalizado só com os seus assuntos e seu time. Escolha sua voz favorita uma única vez — ela fica salva para o app inteiro (áudio diário, matérias e Copiloto), com velocidade até 2x e destaque sincronizado.",
                                 actionLabel = "Abrir Áudio",
                                 onAction = { onDismiss(); onOpenAudio() },
                             ),
                             CopilotTutorialStep(
+                                shortLabel = "Leitura",
+                                title = "3. Leitor inteligente e Offline",
+                                icon = Icons.Outlined.Article,
+                                body = "Ao abrir uma matéria você vê o tempo estimado de leitura, a barra de progresso no topo e o botão Resumo rápido (3 pontos) para entender tudo em 10 segundos. Salve para ler offline, compartilhe como link ou card visual e, ao voltar, você cai exatamente na mesma altura da tela.",
+                                actionLabel = "Ver notícias",
+                                onAction = { onDismiss() },
+                            ),
+                            CopilotTutorialStep(
                                 shortLabel = "Finanças",
-                                title = "3. Moedas, Bolsas e Alertas",
+                                title = "4. Moedas, Bolsas e Alertas",
                                 icon = Icons.Outlined.TrendingUp,
-                                body = "Em Finanças, o Termômetro de Moedas mostra comercial, turismo, compra e venda com gráfico de até 1 ano. Abaixo, arraste para o lado para ver B3, Nasdaq, S&P 500 e mais bolsas. Toque no sininho de qualquer ativo para criar alerta de preço.",
+                                body = "O Termômetro de Moedas mostra Dólar, Euro, Bitcoin e mais 17 moedas com comercial, turismo, compra e venda e gráficos de até 1 ano. Abaixo, arraste para o lado para ver B3, Nasdaq, S&P 500 e outras bolsas com paginação. Toque no sininho de qualquer ativo para criar alerta de compra ou venda.",
                                 actionLabel = "Ir para Finanças",
                                 onAction = { onDismiss(); onOpenFinance() },
                             ),
                             CopilotTutorialStep(
                                 shortLabel = "Esportes",
-                                title = "4. Meu Time, Secador e Bolão",
+                                title = "5. Meu Time, Secador e Bolão",
                                 icon = Icons.Outlined.SportsSoccer,
-                                body = "Escolha seus times favoritos para receber aviso de gol até com a tela bloqueada, ative o Modo Secador contra rivais e crie bolões de pontos com amigos sem dinheiro.",
+                                body = "Escolha seus times favoritos para receber alerta de gol com som de torcida até na tela bloqueada, acompanhe o Painel da Rodada, ative o Modo Secador contra rivais e crie bolões gratuitos de pontos com amigos.",
                                 actionLabel = "Abrir Meu Time",
                                 onAction = { onDismiss(); onOpenMyTeam() },
                             ),
                             CopilotTutorialStep(
+                                shortLabel = "Widgets",
+                                title = "6. Widgets na tela inicial",
+                                icon = Icons.Outlined.Widgets,
+                                body = "O Harpia tem 4 widgets para colocar direto na tela do celular: Harpia Notícias (clima + cotações + destaque), Harpia · Meu time (placar + notícia recente do time), Harpia · Finanças (Dólar, Euro, Bitcoin e Ibovespa) e Harpia · Manchetes (seus temas). Para adicionar, segure o dedo na tela inicial do celular > Widgets > Harpia.",
+                                actionLabel = "Abrir Perfil",
+                                onAction = { onDismiss(); onOpenProfile() },
+                            ),
+                            CopilotTutorialStep(
                                 shortLabel = "Perfil",
-                                title = "5. Seções ordenadas e Foto local",
+                                title = "7. Ordem, Fim do Dia e Foto local",
                                 icon = Icons.Outlined.Person,
-                                body = "Em Perfil você organiza a ordem exata das seções da tela Início (1, 2, 3...), fixa um assunto favorito na barra inferior e pode colocar sua foto de perfil — ela fica salva só no seu celular e nunca sobe para o servidor.",
+                                body = "Em Perfil você define a ordem exata das seções do Início (1, 2, 3...), fixa uma categoria na barra inferior, ajusta o horário da notificação automática de Resumo de fim do dia (18h às 21h) e coloca sua foto de perfil — salva 100% no seu celular, sem subir para o servidor.",
                                 actionLabel = "Abrir Perfil",
                                 onAction = { onDismiss(); onOpenProfile() },
                             ),
                             CopilotTutorialStep(
                                 shortLabel = "VIP ★",
-                                title = "6. Harpia Copiloto VIP",
+                                title = "8. Harpia Copiloto VIP",
                                 icon = Icons.Filled.AutoAwesome,
-                                body = "Assinantes VIP recebem avisos proativos quando o dólar ou uma ação atinge a meta ou a mínima dos últimos 7, 15, 30 ou 90 dias, podem arquivar ou apagar avisos já lidos e fazer perguntas rápidas com IA.",
+                                body = "Assinantes VIP recebem avisos proativos quando o dólar ou uma ação atinge a meta ou a mínima de 7, 15, 30 ou 90 dias (mesmo com o app fechado), podem arquivar ou apagar avisos já lidos e tirar dúvidas rápidas com IA usando dados reais do momento.",
                                 actionLabel = if (isVip) "Ver meus avisos" else "Conhecer plano VIP",
                                 onAction = {
                                     if (isVip) showTutorial = false

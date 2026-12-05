@@ -249,6 +249,7 @@ jobs:
     needs: [detect, worker, build_client, build_admin]
     if: always() && (needs.build_client.result == 'success' || needs.build_admin.result == 'success')
     steps:
+      - uses: actions/checkout@v4
       - name: Baixar APK Cliente (se compilado)
         if: needs.build_client.result == 'success'
         uses: actions/download-artifact@v4
@@ -307,10 +308,12 @@ jobs:
               R2_APP_KEY="harpia-noticias-app.apk"; [ "$CH" != "stable" ] && R2_APP_KEY="harpia-noticias-app-$CH.apk"; npx --yes wrangler r2 object put "$R2_BUCKET/$R2_APP_KEY" --file="out/$APP_APK" --content-type="application/vnd.android.package-archive" --remote || true
             fi
             APP_API=$(echo "$REL_JSON" | jq -r --arg n "$APP_APK" '.assets[]? | select(.name==$n) | .url' | head -1)
+            APP_NOTES="Nova versão disponível! Confira as novidades."
+            if [ -f CHANGELOG_CLIENT.txt ]; then APP_NOTES="$(cat CHANGELOG_CLIENT.txt)"; fi
             RES_APP=$(curl --fail-with-body -sS -X POST "$WORKER_URL/admin/release" \
               -H "Content-Type: application/json" \
               -H "X-Admin-Key: $ADMIN_KEY" \
-              -d "$(jq -n --arg vc "${{ needs.detect.outputs.app_code }}" --arg vn "${{ needs.detect.outputs.app_version }}" --arg dl "$APP_DL" --arg api "$APP_API" --arg ch "$CH" '{target:"app",channel:$ch,version_code:($vc|tonumber),version_name:$vn,notes:"Nova versão disponível! Confira as novidades.",download_url:$dl,asset_api_url:$api}')")
+              -d "$(jq -n --arg vc "${{ needs.detect.outputs.app_code }}" --arg vn "${{ needs.detect.outputs.app_version }}" --arg dl "$APP_DL" --arg api "$APP_API" --arg ch "$CH" --arg nt "$APP_NOTES" '{target:"app",channel:$ch,version_code:($vc|tonumber),version_name:$vn,notes:$nt,download_url:$dl,asset_api_url:$api}')")
             echo "Worker release app: $RES_APP"
             echo "$RES_APP" | jq -e '.ok == true' >/dev/null
             SUMMARY="${SUMMARY}app v${{ needs.detect.outputs.app_version }} "

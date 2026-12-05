@@ -38,8 +38,10 @@ class ScoreWidgetProvider : AppWidgetProvider() {
                 val team = Store.favoriteTeams.value.firstOrNull()
                 if (team != null) {
                     val ov = withTimeoutOrNull(8_000L) { runCatching { ApiX.teamOverview(team) }.getOrNull() }
-                    val latestHeadline = withTimeoutOrNull(5_000L) {
-                        runCatching { Api.teamNews(team).firstOrNull()?.title.orEmpty() }.getOrDefault("")
+                    val latestHeadline = withTimeoutOrNull(6_000L) {
+                        val a = runCatching { Api.teamNews(team).firstOrNull()?.title.orEmpty() }.getOrDefault("")
+                        if (a.isNotBlank()) a
+                        else runCatching { Api.news(category = null, group = "sports", query = team, before = null).firstOrNull()?.title.orEmpty() }.getOrDefault("")
                     }.orEmpty()
                     if (ov != null && ov.found) {
                         val data = fromOverview(ov, latestHeadline)
@@ -82,10 +84,23 @@ class ScoreWidgetProvider : AppWidgetProvider() {
         }
         val last = ov.last.firstOrNull()
         if (last != null) {
+            val lastMs = runCatching { java.time.Instant.parse(last.dateIso).toEpochMilli() }.getOrDefault(0L)
+            val isStaleMatch = lastMs > 0L && (System.currentTimeMillis() - lastMs) > 24 * 3600_000L
+            val resLabel = when (last.result) { "V" -> "Vitória"; "D" -> "Derrota"; "E" -> "Empate"; else -> "Encerrado" }
+            val scoreSummary = "${last.home} ${last.homeScore} x ${last.awayScore} ${last.away} ($resLabel)"
+            if (isStaleMatch && newsHeadline.isNotBlank()) {
+                return WidgetData(
+                    league = "Notícias · ${t?.name.orEmpty().ifBlank { "Meu time" }}",
+                    main = newsHeadline,
+                    sub = "Último jogo: $scoreSummary",
+                    live = false,
+                    news = "",
+                )
+            }
             return WidgetData(
                 league = "Último jogo · ${last.league}",
                 main = "${last.home} ${last.homeScore} x ${last.awayScore} ${last.away}",
-                sub = when (last.result) { "V" -> "Vitória"; "D" -> "Derrota"; "E" -> "Empate"; else -> "Encerrado" },
+                sub = resLabel,
                 live = false,
                 news = newsHeadline,
             )

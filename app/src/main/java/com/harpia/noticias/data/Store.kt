@@ -59,10 +59,23 @@ object Store {
     val DEFAULT_CURRENCIES = listOf("USD", "EUR", "BTC")
     val CURRENCY_PRESETS = listOf(
         CurrencyOption("USD", "Dólar Americano"),
+        CurrencyOption("USDT", "Dólar Cripto (USDT · Binance)"),
+        CurrencyOption("USDC", "USD Coin (USDC)"),
         CurrencyOption("EUR", "Euro"),
         CurrencyOption("BTC", "Bitcoin"),
         CurrencyOption("ETH", "Ethereum"),
         CurrencyOption("SOL", "Solana"),
+        CurrencyOption("BNB", "BNB (Binance)"),
+        CurrencyOption("XRP", "XRP (Ripple)"),
+        CurrencyOption("ADA", "Cardano (ADA)"),
+        CurrencyOption("DOGE", "Dogecoin (DOGE)"),
+        CurrencyOption("LINK", "Chainlink (LINK)"),
+        CurrencyOption("AVAX", "Avalanche (AVAX)"),
+        CurrencyOption("DOT", "Polkadot (DOT)"),
+        CurrencyOption("LTC", "Litecoin (LTC)"),
+        CurrencyOption("GOLD", "Ouro (Onça · US$)"),
+        CurrencyOption("OIL", "Petróleo Brent (US$)"),
+        CurrencyOption("SILVER", "Prata (Onça · US$)"),
         CurrencyOption("GBP", "Libra Esterlina"),
         CurrencyOption("ARS", "Peso Argentino"),
         CurrencyOption("JPY", "Iene Japonês"),
@@ -87,6 +100,10 @@ object Store {
         CurrencyOption("DOW", "Dow Jones (EUA)"),
         CurrencyOption("EUROSTOXX", "Euro Stoxx 50 (Europa)"),
         CurrencyOption("NIKKEI", "Nikkei 225 (Japão)"),
+        CurrencyOption("FTSE", "FTSE 100 (Londres)"),
+        CurrencyOption("IFIX", "IFIX · Fundos Imobiliários (B3)"),
+        CurrencyOption("BINANCE", "Binance · Cripto 24h"),
+        CurrencyOption("COMMODITIES", "Commodities · Ouro, Petróleo & Agro"),
     )
 
     val TEAM_LEAGUES = listOf("Todos", "Série A", "Série B", "Europa")
@@ -188,6 +205,11 @@ object Store {
     /** v0.46 — Notificação automática de resumo de fim do dia (ligada por padrão = true). */
     val eveningSummaryOn = mutableStateOf(true)
     val eveningSummaryHour = mutableStateOf(18)
+    /** v0.49 — Preferências do Widget Conversor Rápido (Pro/VIP). */
+    val widgetConverterSymbol = mutableStateOf("USD")
+    val widgetConverterAmount = mutableStateOf(100)
+    /** v0.49 — Perfil de mercado na aba Finanças: traditional | crypto | hybrid. */
+    val financeMode = mutableStateOf("hybrid")
 
     fun init(context: Context) {
         if (::prefs.isInitialized) return
@@ -214,6 +236,10 @@ object Store {
         eveningSummaryOn.value = prefs.getBoolean("evening_summary_on", true)
         val savedEvHour = prefs.getInt("evening_summary_hour", 18)
         eveningSummaryHour.value = if (savedEvHour in listOf(18, 19, 20, 21)) savedEvHour else 18
+        widgetConverterSymbol.value = prefs.getString("widget_conv_sym", "USD").orEmpty().ifBlank { "USD" }
+        widgetConverterAmount.value = prefs.getInt("widget_conv_amt", 100).coerceAtLeast(1)
+        val savedFinMode = prefs.getString("finance_mode", "hybrid").orEmpty()
+        financeMode.value = if (savedFinMode in listOf("traditional", "crypto", "hybrid")) savedFinMode else "hybrid"
         copilotDismissedIds.value = prefs.getStringSet("copilot_dismissed", emptySet())?.toSet().orEmpty()
         copilotArchivedItems.clear()
         runCatching {
@@ -509,6 +535,20 @@ object Store {
         prefs.edit().putInt("evening_summary_hour", norm).apply()
     }
 
+    fun setWidgetConverter(symbol: String, amount: Int) {
+        val s = symbol.trim().uppercase().ifBlank { "USD" }
+        val a = amount.coerceAtLeast(1)
+        widgetConverterSymbol.value = s
+        widgetConverterAmount.value = a
+        prefs.edit().putString("widget_conv_sym", s).putInt("widget_conv_amt", a).apply()
+    }
+
+    fun setFinanceMode(mode: String) {
+        val norm = if (mode in listOf("traditional", "crypto", "hybrid")) mode else "hybrid"
+        financeMode.value = norm
+        prefs.edit().putString("finance_mode", norm).apply()
+    }
+
     /** v0.46 — Acumula cliques em recursos localmente (enviado em lote 1x por sessão no pingDevice). */
     fun trackFeatureClick(feature: String) {
         if (!::prefs.isInitialized || feature.isBlank()) return
@@ -615,6 +655,9 @@ object Store {
         copilotArchivedItems.clear()
         eveningSummaryOn.value = true
         eveningSummaryHour.value = 18
+        widgetConverterSymbol.value = "USD"
+        widgetConverterAmount.value = 100
+        financeMode.value = "hybrid"
         AppUpdater.cleanupOldApks(appCtx)
 
         saved.clear()

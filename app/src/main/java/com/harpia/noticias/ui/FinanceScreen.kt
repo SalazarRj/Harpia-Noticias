@@ -105,6 +105,16 @@ fun FinanceScreen(state: FinanceState, onOpen: (Article) -> Unit, listState: Laz
     val d = state.data
     var showIndicesDialog by remember { mutableStateOf(false) }
     var showExchangesDialog by remember { mutableStateOf(false) }
+    var macro by remember { mutableStateOf<com.harpia.noticias.data.MacroIndicators?>(null) }
+    var usdtHist by remember { mutableStateOf<CurrencyHistory?>(null) }
+    var usdHistQuick by remember { mutableStateOf<CurrencyHistory?>(null) }
+    val finMode = Store.financeMode.value
+    val isProUser = Store.isPro.value
+    LaunchedEffect(Unit) {
+        macro = Api.financeMacro()
+        usdtHist = runCatching { Api.currencyHistory("USDT", "today") }.getOrNull()
+        usdHistQuick = runCatching { Api.currencyHistory("USD", "today") }.getOrNull()
+    }
     val context = LocalContext.current
     var alertTarget by remember { mutableStateOf<Pair<Triple<String, String, Double>, String>?>(null) }
     var editingAlert by remember { mutableStateOf<PriceAlert?>(null) }
@@ -341,6 +351,144 @@ fun FinanceScreen(state: FinanceState, onOpen: (Article) -> Unit, listState: Laz
                     onCreateAlert = { sym, name, valCur -> openAlertFor(sym, name, valCur) },
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                 )
+            }
+
+            // 1.2. Seletor de Perfil de Mercado: Tradicional | Cripto 24h | Híbrido
+            item(key = "finance_mode_selector") {
+                val subtleB = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = colors.card,
+                    border = BorderStroke(1.dp, subtleB),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                ) {
+                    Row(Modifier.fillMaxWidth().padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        listOf("traditional" to "Tradicional", "crypto" to "Cripto 24h", "hybrid" to "Híbrido").forEach { (key, lbl) ->
+                            val sel = finMode == key
+                            Surface(
+                                onClick = { Store.setFinanceMode(key) },
+                                shape = RoundedCornerShape(50),
+                                color = if (sel) MaterialTheme.colorScheme.primary else Color.Transparent,
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Box(Modifier.padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+                                    Text(
+                                        lbl,
+                                        fontSize = 12.sp,
+                                        fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (sel) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 1.5. Economia & Humor (Selic, CDI, IPCA + Medo & Ganância Cripto)
+            macro?.let { mc ->
+                item(key = "macro_br") {
+                    val subtleB = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = colors.card,
+                        border = BorderStroke(1.dp, subtleB),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                    ) {
+                        Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Economia & Humor do Mercado", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                if (finMode != "crypto") {
+                                    listOf(
+                                        Triple("Selic", mc.selic, "Juros"),
+                                        Triple("CDI", mc.cdi, "Renda fixa"),
+                                        Triple("IPCA", mc.ipca, "Inflação"),
+                                    ).forEach { (lbl, valStr, hint) ->
+                                        Surface(
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                            modifier = Modifier.weight(1f),
+                                        ) {
+                                            Column(Modifier.padding(horizontal = 6.dp, vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                                Text(lbl, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                                                Text(valStr, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface, maxLines = 1)
+                                                Text(hint, fontSize = 9.sp, color = MaterialTheme.colorScheme.primary, maxLines = 1)
+                                            }
+                                        }
+                                    }
+                                }
+                                if (finMode != "traditional") {
+                                    val fgColor = if (mc.fearGreedVal >= 55) Color(0xFFF59E0B) else if (mc.fearGreedVal <= 40) colors.down else MaterialTheme.colorScheme.primary
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = fgColor.copy(alpha = 0.16f),
+                                        border = BorderStroke(1.dp, fgColor.copy(alpha = 0.45f)),
+                                        modifier = Modifier.weight(1f),
+                                    ) {
+                                        Column(Modifier.padding(horizontal = 6.dp, vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                            Text("Cripto", fontSize = 10.sp, color = fgColor, maxLines = 1)
+                                            Text("${mc.fearGreedVal}", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = fgColor, maxLines = 1)
+                                            Text(mc.fearGreedLabel, fontSize = 9.sp, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 1.7. Comparador Dólar Comercial × USDT Binance 24h (Ágio Cripto) nos modos Híbrido e Cripto
+            if (finMode != "traditional" && usdtHist != null && usdHistQuick != null && usdtHist!!.value > 0 && usdHistQuick!!.value > 0) {
+                item(key = "usd_vs_usdt") {
+                    val uCom = usdHistQuick!!
+                    val uCripto = usdtHist!!
+                    val diff = uCripto.value - uCom.value
+                    val diffSign = if (diff >= 0) "+" else "-"
+                    val diffFmt = String.format(Locale("pt", "BR"), "%.2f", kotlin.math.abs(diff))
+                    val subtleB = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = colors.card,
+                        border = BorderStroke(1.dp, subtleB),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                    ) {
+                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("Dólar Comercial × Cripto (USDT)", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                                if (!isProUser) {
+                                    Text("Pro ★", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                                }
+                            }
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("Dólar Comercial", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text("${uCom.display} (${pct(uCom.change)})", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                                }
+                                Text("vs", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 6.dp))
+                                Column(Modifier.weight(1f), horizontalAlignment = Alignment.End) {
+                                    Text("USDT Binance 24h", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text("${uCripto.display} (${pct(uCripto.change)})", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = colors.up)
+                                }
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(
+                                    if (isProUser) "Ágio cripto agora: ${diffSign}R$ $diffFmt (Binance negocia 24h)"
+                                    else "Assinantes Pro/VIP veem o cálculo de ágio cripto em tempo real e bolsas ilimitadas.",
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.padding(vertical = 6.dp, horizontal = 8.dp),
+                                )
+                            }
+                        }
+                    }
+                }
             }
 
             // 2. Carrossel deslizável de Bolsas (B3 · Ibovespa, Nasdaq, S&P 500, Dow, Euro Stoxx, Nikkei)
@@ -936,7 +1084,15 @@ private fun ExchangesCarouselSection(
     onAlert: (Mover, String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val exchanges = Store.selectedExchanges.value.ifEmpty { Store.DEFAULT_EXCHANGES }
+    val finMode = Store.financeMode.value
+    val isProUser = Store.isPro.value
+    val baseEx = Store.selectedExchanges.value.ifEmpty { Store.DEFAULT_EXCHANGES }
+    val modeEx = when (finMode) {
+        "crypto" -> (listOf("BINANCE") + baseEx.filter { it != "BINANCE" }).distinct()
+        "traditional" -> baseEx.filter { it != "BINANCE" }.ifEmpty { listOf("B3", "NASDAQ") }
+        else -> (baseEx + if ("BINANCE" !in baseEx) listOf("BINANCE") else emptyList()).distinct()
+    }
+    val exchanges = if (isProUser) modeEx else modeEx.take(2)
     val pagerState = rememberPagerState(pageCount = { exchanges.size })
     val boards = remember { mutableStateMapOf<String, ExchangeBoard>() }
     val loadingIds = remember { mutableStateMapOf<String, Boolean>() }

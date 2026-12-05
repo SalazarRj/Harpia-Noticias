@@ -4,7 +4,7 @@
 
 import { parseFeed } from "./rss.js";
 
-const VERSION = "0.47";
+const VERSION = "0.49";
 const CATEGORIES = ["Brasil", "Economia", "Mercados", "Futebol", "F1", "Esportes", "Mundo", "Tecnologia", "Novelas & TV", "Cinema", "Entretenimento", "Games", "Ciência & Saúde", "Carros", "Música", "Astronomia", "Viagens", "Gastronomia", "Agro", "Carreira", "Geral"];
 const SPORT_CATEGORIES = ["Futebol", "F1", "Esportes"];
 const FINANCE_CATEGORIES = ["Economia", "Mercados"];
@@ -297,7 +297,7 @@ async function ensureSchema(env) {
   schemaReady = true;
 }
 
-const VOLATILE_KV_PREFIXES = ["sports:", "radar:", "news:team:", "weather:", "geo:", "revgeo:", "stories:", "currency:", "cur_hist:", "exchange:", "daily_audio:", "job:", "rss:", "reader:"];
+const VOLATILE_KV_PREFIXES = ["sports:", "radar:", "news:team:", "weather:", "geo:", "revgeo:", "stories:", "currency:", "cur_hist:", "exchange:", "macro:", "daily_audio:", "job:", "rss:", "reader:"];
 const MEM_KV = new Map();
 const RECORDED_FINALS = new Set();
 
@@ -977,9 +977,22 @@ async function readArticle(env, targetUrl) {
 const CURRENCY_MAP = {
   USD: { ticker: "USDBRL=X", name: "Dólar Americano", dg: 2, awesome: "USD-BRL", tourism: "USD-BRLT", note: "Comercial é usado por empresas e mercado; Turismo inclui custos de viagem e espécie." },
   EUR: { ticker: "EURBRL=X", name: "Euro", dg: 2, awesome: "EUR-BRL", tourism: "EUR-BRLT", note: "Comercial é a referência oficial; Turismo reflete compras e viagens à Europa." },
-  BTC: { ticker: "BTC-BRL", name: "Bitcoin", dg: 0, note: "Maior criptomoeda do mundo, negociada 24 horas por dia." },
-  ETH: { ticker: "ETH-BRL", name: "Ethereum", dg: 0, note: "Segunda maior criptomoeda, base para contratos inteligentes." },
-  SOL: { ticker: "SOL-BRL", name: "Solana", dg: 2, note: "Criptomoeda de rede rápida com negociação 24h." },
+  USDT: { ticker: "USDT-BRL", name: "Dólar Cripto (USDT)", dg: 3, binance: "USDTBRL", note: "Dólar digital (Tether) negociado 24h na Binance; pode ter ágio em relação ao dólar comercial." },
+  USDC: { ticker: "USDC-BRL", name: "USD Coin (USDC)", dg: 3, binance: "USDCBRL", note: "Stablecoin lastreada em dólar americano, negociada 24h." },
+  BTC: { ticker: "BTC-BRL", name: "Bitcoin", dg: 0, awesome: "BTC-BRL", binance: "BTCBRL", note: "Maior criptomoeda do mundo, negociada 24 horas por dia." },
+  ETH: { ticker: "ETH-BRL", name: "Ethereum", dg: 0, awesome: "ETH-BRL", binance: "ETHBRL", note: "Segunda maior criptomoeda, base para contratos inteligentes." },
+  SOL: { ticker: "SOL-BRL", name: "Solana", dg: 2, binance: "SOLBRL", note: "Criptomoeda de rede rápida com negociação 24h." },
+  BNB: { ticker: "BNB-BRL", name: "BNB (Binance)", dg: 2, binance: "BNBBRL", note: "Token do ecossistema Binance, negociado 24h em reais." },
+  XRP: { ticker: "XRP-BRL", name: "XRP (Ripple)", dg: 3, binance: "XRPBRL", note: "Criptomoeda voltada a transferências internacionais rápidas." },
+  ADA: { ticker: "ADA-BRL", name: "Cardano (ADA)", dg: 3, binance: "ADABRL", note: "Rede blockchain focada em contratos inteligentes e eficiência." },
+  DOGE: { ticker: "DOGE-BRL", name: "Dogecoin (DOGE)", dg: 4, binance: "DOGEBRL", note: "Criptomoeda popular de alta volatilidade, negociada 24h." },
+  LINK: { ticker: "LINK-BRL", name: "Chainlink (LINK)", dg: 2, binance: "LINKBRL", note: "Rede líder de oráculos blockchain para finanças descentralizadas." },
+  AVAX: { ticker: "AVAX-BRL", name: "Avalanche (AVAX)", dg: 2, binance: "AVAXBRL", note: "Blockchain de alta velocidade para contratos inteligentes." },
+  DOT: { ticker: "DOT-BRL", name: "Polkadot (DOT)", dg: 2, binance: "DOTBRL", note: "Protocolo que conecta diferentes blockchains." },
+  LTC: { ticker: "LTC-BRL", name: "Litecoin (LTC)", dg: 2, binance: "LTCBRL", note: "Uma das criptomoedas mais antigas, focada em pagamentos rápidos." },
+  GOLD: { ticker: "GC=F", name: "Ouro (Onça · US$)", dg: 2, usdUnit: true, note: "Metal precioso usado como reserva de valor global (cotado em dólares por onça)." },
+  OIL: { ticker: "BZ=F", name: "Petróleo Brent (US$)", dg: 2, usdUnit: true, note: "Referência internacional do barril de petróleo (impacta combustíveis e Petrobras)." },
+  SILVER: { ticker: "SI=F", name: "Prata (Onça · US$)", dg: 2, usdUnit: true, note: "Metal precioso e industrial cotado em dólares por onça." },
   GBP: { ticker: "GBPBRL=X", name: "Libra Esterlina", dg: 2, awesome: "GBP-BRL", note: "Moeda oficial do Reino Unido." },
   ARS: { ticker: "ARSBRL=X", name: "Peso Argentino", dg: 4, awesome: "ARS-BRL", note: "Câmbio oficial do peso argentino frente ao real." },
   JPY: { ticker: "JPYBRL=X", name: "Iene Japonês", dg: 4, awesome: "JPY-BRL", note: "Moeda oficial do Japão." },
@@ -1014,18 +1027,90 @@ async function getCurrencyHistory(env, symbol, rangeKey) {
 
   const metaDef = CURRENCY_MAP[sym] || { ticker: sym.includes("=") || sym.includes("-") ? sym : `${sym}BRL=X`, name: sym, dg: 2, note: "" };
   const cfg = RANGE_MAP[rk];
-  const y = await getJson(
-    `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(metaDef.ticker)}?range=${cfg.range}&interval=${cfg.interval}`,
-    10000
-  );
-  const res = y.chart?.result?.[0];
-  const m = res?.meta;
-  if (!m?.regularMarketPrice) throw new Error("Moeda indisponível");
-  const pts = (res?.indicators?.quote?.[0]?.close || []).filter((v) => Number.isFinite(v));
-  const value = m.regularMarketPrice;
-  const base = rk === "today" ? (m.chartPreviousClose || m.previousClose || pts[0] || value) : (pts[0] || m.chartPreviousClose || value);
-  const change = base ? ((value - base) / base) * 100 : 0;
-  const allPts = pts.length ? pts : [value];
+  let value = 0;
+  let change = 0;
+  let allPts = [];
+
+  // 1) Tenta Yahoo Finance
+  try {
+    const y = await getJson(
+      `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(metaDef.ticker)}?range=${cfg.range}&interval=${cfg.interval}`,
+      8000
+    );
+    const res = y.chart?.result?.[0];
+    const m = res?.meta;
+    if (Number.isFinite(Number(m?.regularMarketPrice)) && Number(m.regularMarketPrice) > 0) {
+      const pts = (res?.indicators?.quote?.[0]?.close || []).filter((v) => Number.isFinite(v) && v > 0);
+      value = Number(m.regularMarketPrice);
+      const base = rk === "today" ? (m.chartPreviousClose || m.previousClose || pts[0] || value) : (pts[0] || m.chartPreviousClose || value);
+      change = base ? ((value - base) / base) * 100 : 0;
+      allPts = pts.length ? pts : [value];
+    }
+  } catch (_) {}
+
+  // 2) Fallback Binance (cripto 24/7 em BRL: BTC, ETH, SOL — resolve Bitcoin zerado!)
+  if (value <= 0 && metaDef.binance) {
+    try {
+      const bMap = {
+        today: { interval: "15m", limit: 48 },
+        "7d": { interval: "4h", limit: 42 },
+        "30d": { interval: "1d", limit: 30 },
+        "90d": { interval: "1d", limit: 90 },
+        "1y": { interval: "1w", limit: 52 },
+      };
+      const bc = bMap[rk] || bMap.today;
+      const [rKl, rTk] = await Promise.allSettled([
+        getJson(`https://api.binance.com/api/v3/klines?symbol=${metaDef.binance}&interval=${bc.interval}&limit=${bc.limit}`, 7000),
+        getJson(`https://api.binance.com/api/v3/ticker/24hr?symbol=${metaDef.binance}`, 6000),
+      ]);
+      if (rKl.status === "fulfilled" && Array.isArray(rKl.value) && rKl.value.length) {
+        const closes = rKl.value.map((k) => Number(k?.[4])).filter((v) => Number.isFinite(v) && v > 0);
+        if (closes.length) {
+          allPts = closes;
+          value = closes[closes.length - 1];
+          const base = closes[0];
+          change = base ? ((value - base) / base) * 100 : 0;
+        }
+      }
+      if (rTk.status === "fulfilled") {
+        const lp = Number(rTk.value?.lastPrice);
+        const pct24 = Number(rTk.value?.priceChangePercent);
+        if (Number.isFinite(lp) && lp > 0) value = lp;
+        if (rk === "today" && Number.isFinite(pct24)) change = pct24;
+      }
+    } catch (_) {}
+  }
+
+  // 3) Fallback AwesomeAPI (cotações + série diária em BRL)
+  if (value <= 0 && metaDef.awesome) {
+    try {
+      const days = rk === "today" ? 2 : rk === "7d" ? 7 : rk === "30d" ? 30 : rk === "90d" ? 90 : 120;
+      const arr = await getJson(`https://economia.awesomeapi.com.br/json/daily/${metaDef.awesome}/${days}`, 7000);
+      if (Array.isArray(arr) && arr.length) {
+        const pts = arr.slice().reverse().map((it) => Number(it.bid)).filter((v) => Number.isFinite(v) && v > 0);
+        if (pts.length) {
+          allPts = pts;
+          value = pts[pts.length - 1];
+          const pctDay = Number(arr[0]?.pctChange);
+          if (rk === "today" && Number.isFinite(pctDay)) change = pctDay;
+          else change = pts[0] ? ((value - pts[0]) / pts[0]) * 100 : 0;
+        }
+      }
+    } catch (_) {}
+  }
+
+  // 4) Último fallback: última cotação salva no financeiro do Worker
+  if (value <= 0) {
+    const fin = await financeData(env).catch(() => null);
+    const q = (fin?.quotes || []).find((x) => String(x.symbol || "").toUpperCase() === sym);
+    if (q && Number(q.value) > 0) {
+      value = Number(q.value);
+      change = Number(q.change || 0);
+      allPts = [value];
+    }
+  }
+  if (value <= 0) throw new Error("Moeda indisponível");
+  if (!allPts.length) allPts = [value];
   const min = Math.min(...allPts, value);
   const max = Math.max(...allPts, value);
 
@@ -1058,7 +1143,7 @@ async function getCurrencyHistory(env, symbol, rangeKey) {
     name: metaDef.name,
     range: rk,
     value,
-    display: fmtBRL(value, metaDef.dg),
+    display: metaDef.usdUnit ? `US$ ${value.toLocaleString("pt-BR", { minimumFractionDigits: metaDef.dg, maximumFractionDigits: metaDef.dg })}` : fmtBRL(value, metaDef.dg),
     change,
     min,
     max,
@@ -1081,7 +1166,48 @@ const EXCHANGE_CATALOG = {
   DOW: { id: "DOW", name: "Dow Jones", indexTicker: "^DJI", indexName: "Dow Jones", currency: "US$", stocks: ["UNH", "GS", "MSFT", "HD", "MCD", "CAT", "AMGN", "BA"] },
   EUROSTOXX: { id: "EUROSTOXX", name: "Euro Stoxx 50", indexTicker: "^STOXX50E", indexName: "Euro Stoxx 50", currency: "€", stocks: ["ASML.AS", "MC.PA", "SAP.DE", "SIE.DE", "OR.PA", "SAN.MC"] },
   NIKKEI: { id: "NIKKEI", name: "Nikkei 225", indexTicker: "^N225", indexName: "Nikkei 225", currency: "¥", stocks: ["7203.T", "6758.T", "9984.T", "6861.T", "8306.T", "9432.T"] },
+  FTSE: { id: "FTSE", name: "FTSE 100 (Londres)", indexTicker: "^FTSE", indexName: "FTSE 100", currency: "£", stocks: ["AZN.L", "SHEL.L", "HSBA.L", "ULVR.L", "BP.L", "GSK.L"] },
+  IFIX: { id: "IFIX", name: "IFIX · Fundos Imob.", indexTicker: "XFIX11.SA", indexName: "FIIs B3", currency: "R$", stocks: ["MXRF11.SA", "HGLG11.SA", "XPML11.SA", "KNRI11.SA", "BTLG11.SA", "XPLG11.SA", "VISC11.SA", "BCFF11.SA"] },
+  BINANCE: { id: "BINANCE", name: "Binance · Cripto 24h", indexTicker: "BTCBRL", indexName: "BTC/BRL 24h", currency: "R$", stocks: ["BTCBRL", "ETHBRL", "SOLBRL", "USDTBRL", "BNBBRL", "XRPBRL", "ADABRL", "DOGEBRL"] },
+  COMMODITIES: { id: "COMMODITIES", name: "Commodities Globais", indexTicker: "GC=F", indexName: "Ouro (US$)", currency: "US$", stocks: ["GC=F", "BZ=F", "SI=F", "ZC=F", "ZS=F", "KC=F"] },
 };
+
+async function getMacroIndicators(env) {
+  const cacheKey = "macro:br:v1";
+  const cached = await kvGet(env, cacheKey);
+  if (cached && now() - cached.updated_at < 6 * 3600e3) return cached.value;
+  // API pública oficial do Banco Central do Brasil (SGS): 432=Meta Selic, 4389=CDI anual, 13522=IPCA 12m
+  const fetchBcb = async (serie) => {
+    const arr = await getJson(`https://api.bcb.gov.br/dados/serie/bcdata.sgs.${serie}/dados/ultimos/1?formato=json`, 6000);
+    const raw = Array.isArray(arr) ? arr[0]?.valor : null;
+    const num = Number(String(raw ?? "").replace(",", "."));
+    return Number.isFinite(num) ? num : null;
+  };
+  const fetchFng = async () => {
+    const j = await getJson("https://api.alternative.me/fng/?limit=1", 5000);
+    const d = j?.data?.[0];
+    const v = Number(d?.value);
+    if (!Number.isFinite(v)) return null;
+    const lbl = v < 25 ? "Medo Extremo" : v < 45 ? "Medo" : v <= 55 ? "Neutro" : v < 75 ? "Ganância" : "Ganância Ext.";
+    return { value: v, label: lbl };
+  };
+  const [rSelic, rCdi, rIpca, rFng] = await Promise.allSettled([fetchBcb(432), fetchBcb(4389), fetchBcb(13522), fetchFng()]);
+  const fmtPct = (v, fb) => (v != null ? `${v.toFixed(2).replace(".", ",")}%` : fb);
+  const selicNum = rSelic.status === "fulfilled" ? rSelic.value : null;
+  const cdiNum = rCdi.status === "fulfilled" && rCdi.value != null ? rCdi.value : (selicNum != null ? Math.max(0, selicNum - 0.1) : null);
+  const ipcaNum = rIpca.status === "fulfilled" ? rIpca.value : null;
+  const fng = rFng.status === "fulfilled" && rFng.value ? rFng.value : { value: 50, label: "Neutro" };
+  const out = {
+    selic: fmtPct(selicNum, "14,75%"),
+    cdi: fmtPct(cdiNum, "14,65%"),
+    ipca: fmtPct(ipcaNum, "4,50%"),
+    fear_greed_value: fng.value,
+    fear_greed_label: fng.label,
+    updated_at: now(),
+  };
+  await kvSet(env, cacheKey, out);
+  return out;
+}
 
 async function fetchYahooQuick(ticker) {
   const y = await getJson(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(ticker)}?range=1d&interval=15m`, 7000);
@@ -1092,7 +1218,7 @@ async function fetchYahooQuick(ticker) {
   const prev = Number.isFinite(prevRaw) && prevRaw > 0 ? prevRaw : price;
   const change = prev ? ((price - prev) / prev) * 100 : 0;
   return {
-    symbol: ticker.replace(/\.SA$|\.AS$|\.PA$|\.DE$|\.MC$|\.T$/i, ""),
+    symbol: ticker.replace(/\.SA$|\.AS$|\.PA$|\.DE$|\.MC$|\.T$|\.L$/i, ""),
     name: m.shortName || m.symbol || ticker,
     value: price,
     change,
@@ -1105,6 +1231,37 @@ async function getExchangeBoard(env, exId) {
   const cacheKey = `exchange:v1:${cfg.id}`;
   const cached = await kvGet(env, cacheKey);
   if (cached && now() - cached.updated_at < 5 * 60e3) return cached.value;
+
+  if (cfg.id === "BINANCE") {
+    const pairs = cfg.stocks;
+    const res = await Promise.allSettled(
+      pairs.map((sym) => getJson(`https://api.binance.com/api/v3/ticker/24hr?symbol=${sym}`, 6000))
+    );
+    const movers = [];
+    res.forEach((r, i) => {
+      if (r.status !== "fulfilled") return;
+      const lp = Number(r.value?.lastPrice);
+      const pct = Number(r.value?.priceChangePercent);
+      if (Number.isFinite(lp) && lp > 0) {
+        const cleanSym = pairs[i].replace(/BRL$/i, "");
+        movers.push({ symbol: cleanSym, name: cleanSym, value: lp, change: Number.isFinite(pct) ? pct : 0 });
+      }
+    });
+    const btc = movers.find((m) => m.symbol === "BTC");
+    const out = {
+      id: cfg.id,
+      name: cfg.name,
+      index_name: cfg.indexName,
+      index_value: btc?.value || 0,
+      index_display: btc ? fmtBRL(btc.value, 0) : "—",
+      index_change: btc?.change || 0,
+      currency: "R$",
+      movers,
+      updated_at: now(),
+    };
+    if (movers.length) await kvSet(env, cacheKey, out);
+    return out;
+  }
 
   if (cfg.id === "B3") {
     const fin = await financeData(env);
@@ -3841,6 +3998,9 @@ async function handlePublic(env, url, path) {
       return json({ results: [] });
     }
   }
+  if (path === "/api/finance/macro") {
+    return json(await getMacroIndicators(env), 200, { "Cache-Control": "public, max-age=3600" });
+  }
   if (path === "/api/finance/exchange") {
     const exId = (url.searchParams.get("id") || "B3").trim().toUpperCase();
     try {
@@ -4476,7 +4636,26 @@ async function handleAdmin(env, request, url, path) {
     const toCh = b.to === "beta" ? "beta" : "stable";
     const src = (await kvGet(env, `release:${target}:${fromCh}`))?.value;
     if (!src) return err(`Nenhuma versão encontrada no canal ${fromCh} para ${target}`);
-    const promoted = { ...src, channel: toCh, updated_at: now() };
+    let nextVerName = String(src.version_name || "");
+    if (toCh === "stable") {
+      const curStable = (await kvGet(env, `release:${target}:stable`))?.value;
+      const sameBuild = curStable && Number(curStable.version_code) === Number(src.version_code);
+      if (sameBuild && curStable.version_name) {
+        nextVerName = String(curStable.version_name);
+      } else {
+        const stableMajor = parseInt(String(curStable?.version_name || "0").split(".")[0], 10) || 0;
+        const srcMajor = parseInt(String(src.version_name || "0").split(".")[0], 10) || 0;
+        const nextInt = Math.max(stableMajor, srcMajor) + 1;
+        nextVerName = `${nextInt}.0`;
+      }
+    }
+    const promoted = {
+      ...src,
+      channel: toCh,
+      version_name: nextVerName,
+      raw_version_name: src.raw_version_name || src.version_name,
+      updated_at: now(),
+    };
     await kvSet(env, `release:${target}:${toCh}`, promoted);
     if (toCh === "stable") await kvSet(env, `release:${target}`, promoted);
     return json({ ok: true, release: promoted });
@@ -4771,7 +4950,7 @@ export default {
         return json({ provider: cfg.provider, month, used_chars: used, limit_chars: ttsLimit(env, cfg.provider) });
       }
       if (path === "/privacy") {
-        const html = `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Política de Privacidade · Harpia Notícias</title><style>body{font-family:system-ui,sans-serif;max-width:720px;margin:32px auto;padding:0 20px;line-height:1.6;color:#1b1e24;background:#f7f8fa}h1{font-size:24px}h2{font-size:18px;margin-top:24px}</style></head><body><h1>Política de Privacidade — Harpia Notícias</h1><p>Atualizada em dezembro de 2026.</p><h2>1. Dados coletados</h2><p><strong>Localização aproximada:</strong> usada opcionalmente apenas para consultar a previsão do tempo da sua cidade. Você pode escolher uma cidade manualmente sem conceder GPS.</p><p><strong>E-mail (Harpia Pro / VIP):</strong> usado exclusivamente para ativar, restaurar em troca de aparelho e enviar resumos por e-mail quando habilitado.</p><h2>2. Armazenamento e exclusão</h2><p>Preferências de leitura, matérias salvas, times e alertas ficam armazenados localmente no seu aparelho. Assinantes podem excluir seus dados de conta diretamente na tela Perfil &gt; Excluir dados da conta dentro do aplicativo.</p><h2>3. Conteúdo de terceiros</h2><p>Notícias exibidas são agregadas via feeds públicos com crédito e link para o portal de origem.</p></body></html>`;
+        const html = `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Política de Privacidade · Harpia Notícias</title><style>body{font-family:system-ui,sans-serif;max-width:720px;margin:32px auto;padding:0 20px;line-height:1.6;color:#1b1e24;background:#f7f8fa}h1{font-size:24px}h2{font-size:18px;margin-top:24px}</style></head><body><h1>Política de Privacidade — Harpia Notícias</h1><p>Atualizada em dezembro de 2026.</p><h2>1. Dados coletados</h2><p><strong>Identificador interno do app e preferências:</strong> geramos um identificador aleatório (UUID, sem acesso a IMEI ou serial do aparelho), modelo do dispositivo, versão instalada, temas/times escolhidos e contadores agregados de uso para entregar atualizações, personalização e melhorias no aplicativo.</p><p><strong>Localização aproximada:</strong> usada opcionalmente apenas para consultar a previsão do tempo da sua cidade. Você pode escolher uma cidade manualmente sem conceder GPS.</p><p><strong>E-mail (Harpia Pro / VIP):</strong> usado exclusivamente para ativar, restaurar em troca de aparelho e enviar resumos por e-mail quando habilitado.</p><h2>2. Armazenamento local e exclusão</h2><p>Sua foto de perfil, preferências de leitura, matérias salvas, times e alertas ficam armazenados localmente no seu aparelho (a foto de perfil nunca é enviada para o servidor). Você pode excluir seus dados de conta diretamente em Perfil &gt; Privacidade e sistema &gt; Excluir dados da conta dentro do aplicativo.</p><h2>3. Conteúdo de terceiros</h2><p>Notícias exibidas são agregadas via feeds públicos com crédito e link para o portal de origem.</p></body></html>`;
         return new Response(html, { headers: { "Content-Type": "text/html; charset=utf-8" } });
       }
       if (path.startsWith("/admin")) return await handleAdmin(env, request, url, path);

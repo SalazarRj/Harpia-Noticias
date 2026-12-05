@@ -63,6 +63,10 @@ class PushWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
             com.harpia.noticias.widget.ScoreWidgetProvider.refresh(applicationContext)
             com.harpia.noticias.widget.FinanceWidgetProvider.refresh(applicationContext)
             com.harpia.noticias.widget.HeadlinesWidgetProvider.refresh(applicationContext)
+            com.harpia.noticias.widget.WeatherWidgetProvider.refresh(applicationContext)
+            com.harpia.noticias.widget.ConverterWidgetProvider.refresh(applicationContext)
+            com.harpia.noticias.widget.AudioWidgetProvider.refresh(applicationContext)
+            com.harpia.noticias.widget.CopilotWidgetProvider.refresh(applicationContext)
             Result.success()
         } catch (e: Exception) {
             Result.retry()
